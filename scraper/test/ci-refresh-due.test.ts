@@ -1,0 +1,417 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+/**
+ * The program that decides, for each of the runs GitHub is asked for every
+ * hour, whether the day's refresh is still to do
+ * (.github/scripts/refresh-due.mjs) — run here the way the workflow runs it,
+ * with `--now` standing in for the clock and a stand-in for GitHub's answer
+ * to "how many of today's scheduled runs failed?".
+ *
+ * 1 Dec 2026 is a Tuesday in winter: 8:00 in the morning in Chicago is
+ * 14:00 UTC.
+ */
+const REPO = join(__dirname, "..", "..");
+const PROGRAM = join(REPO, ".github", "scripts", "refresh-due.mjs");
+const ALL = ["1225-old-town", "old-town-park-1", "old-town-park-2", "old-town-park-3", "the-leo", "stead-220"];
+const DIRS: string[] = [];
+afterAll(() => {
+  for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A snapshot on the branch: when it was taken, and (unless every building) which buildings it covers, or its text as it stands. */
+type Taken = string | { at: string; buildings?: string[]; text?: string };
+const fileName = (at: string): string => `${at.replace(/:/g, "-")}.json`;
+
+/** A project with these snapshots, and this list of buildings (null: no readable list). */
+function tree(taken: Taken[], buildings: string[] | null = ALL): string {
+  const root = mkdtempSync(join(tmpdir(), "chiapartment-due-"));
+  DIRS.push(root);
+  mkdirSync(join(root, "data", "snapshots"), { recursive: true });
+  if (buildings !== null) writeFileSync(join(root, "buildings.json"), JSON.stringify({ schemaVersion: 1, buildings: buildings.map((id) => ({ id })) }));
+  for (const t of taken) {
+    const at = typeof t === "string" ? t : t.at;
+    const covered = typeof t === "string" ? ALL : (t.buildings ?? ALL);
+    const text =
+      typeof t !== "string" && t.text !== undefined
+        ? t.text
+        : JSON.stringify({ schemaVersion: 1, timestamp: at, buildings: covered.map((buildingId) => ({ buildingId, status: buildingId === "the-leo" ? "error" : "ok" })) });
+    writeFileSync(join(root, "data", "snapshots", fileName(at)), text);
+  }
+  return root;
+}
+
+interface Asked {
+  code: number;
+  /** What it wrote for the workflow. */
+  wrote: string;
+  said: string;
+  complained: string;
+  /** What it wrote on the run's summary page. */
+  summary: string;
+}
+let n = 0;
+/** Run the program in `root` at `now`, as a run started by `event` (the schedule, unless said). */
+function ask(root: string, now: string, opts: { event?: string; env?: Record<string, string>; args?: string[]; plainOutput?: boolean } = {}): Promise<Asked> {
+  const output = join(root, `output-${++n}.txt`);
+  const summary = join(root, `summary-${n}.md`);
+  for (const file of [output, summary]) writeFileSync(file, "");
+  const env: Record<string, string> = {
+    PATH: process.env["PATH"] ?? "",
+    GITHUB_ACTIONS: "true",
+    GITHUB_EVENT_NAME: opts.event ?? "schedule",
+    GITHUB_REPOSITORY: "example/tracker",
+    GITHUB_STEP_SUMMARY: summary,
+    ...(opts.plainOutput ? {} : { GITHUB_OUTPUT: output }),
+    ...opts.env,
+  };
+  return new Promise((resolve) => {
+    execFile("node", [PROGRAM, ...(opts.args ?? [`--now=${now}`])], { cwd: root, env, encoding: "utf8" }, (error, stdout, stderr) => {
+      resolve({
+        code: error === null ? 0 : typeof error.code === "number" ? error.code : 1,
+        wrote: readFileSync(output, "utf8"),
+        said: stdout,
+        complained: stderr,
+        summary: readFileSync(summary, "utf8"),
+      });
+    });
+  });
+}
+
+type FailedRun = { created_at: string; conclusion?: string; event?: string };
+/** A stand-in for GitHub: answers the one question with these runs, or in the way named, and writes down what it was asked. */
+function github(answer: FailedRun[] | "down" | "not json" | "silent" | "no list"): Promise<{ env: Record<string, string>; asked: URL[]; tokens: string[]; close: () => Promise<void> }> {
+  const asked: URL[] = [];
+  const tokens: string[] = [];
+  const server: Server = createServer((req, res) => {
+    asked.push(new URL(req.url ?? "/", "http://localhost"));
+    tokens.push(String(req.headers["authorization"] ?? ""));
+    if (answer === "silent") return;
+    if (answer === "down") return void res.writeHead(503, { "content-type": "text/plain" }).end("unavailable");
+    if (answer === "not json") return void res.writeHead(200, { "content-type": "text/html" }).end("<html>sign in</html>");
+    if (answer === "no list") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ message: "ok" }));
+    const workflow_runs = answer.map((run) => ({ conclusion: "failure", event: "schedule", ...run }));
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ total_count: workflow_runs.length, workflow_runs }));
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      const close = () =>
+        new Promise<void>((done) => {
+          server.close(() => done());
+          server.closeAllConnections();
+        });
+      resolve({ env: { GITHUB_API_URL: `http://127.0.0.1:${port}`, GH_TOKEN: "stand-in-token" }, asked, tokens, close });
+    });
+  });
+}
+
+const YESTERDAY = "2026-11-30T21:47:26Z"; // Mon 30 Nov, 3:47 PM in Chicago
+const THIS_MORNING = "2026-12-01T14:12:05Z"; // Tue 1 Dec, 8:12 AM in Chicago
+
+describe("a run GitHub started on the schedule", () => {
+  it("does the day's refresh when it starts at or after 8 in the morning in Chicago, and not a second before", async () => {
+    const root = tree([YESTERDAY]);
+    const early = await ask(root, "2026-12-01T13:59:59Z"); // 7:59:59 AM: still Monday's refresh day
+    expect(early).toMatchObject({ code: 0, wrote: "due=false\n", complained: "" });
+    expect(early.said).toContain("Nothing to do: the refresh for Mon, Nov 30 was done at Nov 30, 3:47 PM, Chicago time (2026-11-30T21-47-26Z.json).");
+
+    const onTime = await ask(root, "2026-12-01T14:00:00Z"); // 8:00:00 AM
+    expect(onTime).toMatchObject({ code: 0, wrote: "due=true\n", complained: "" });
+    expect(onTime.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.");
+    // The same sentence is on the run's summary page, for whoever opens one of the twenty-four.
+    expect(onTime.summary).toBe("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.\n");
+    expect(early.summary).toMatch(/^Nothing to do: the refresh for Mon, Nov 30 was done /);
+  });
+
+  it("finds it done for the rest of the refresh day, which lasts until 8 the next morning", async () => {
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    for (const later of ["2026-12-01T14:12:06Z", "2026-12-01T15:17:40Z", "2026-12-02T05:59:00Z", "2026-12-02T13:59:59Z"]) {
+      const run = await ask(root, later);
+      expect(run.wrote, later).toBe("due=false\n");
+      expect(run.said, later).toContain("Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 8:12 AM, Chicago time (2026-12-01T14-12-05Z.json).");
+    }
+    expect((await ask(root, "2026-12-02T14:00:00Z")).wrote).toBe("due=true\n");
+  });
+
+  it("counts the day by Chicago's clock in summer too, and across the days the clocks change", async () => {
+    // Summer: 8:00 AM in Chicago is 13:00 UTC.
+    const summer = tree(["2026-07-03T13:20:00Z"]);
+    expect((await ask(summer, "2026-07-04T12:59:59Z")).wrote).toBe("due=false\n");
+    expect((await ask(summer, "2026-07-04T13:00:00Z")).wrote).toBe("due=true\n");
+    // 8 March 2026: the clocks go forward at 2 AM. 8 AM that day is 13:00 UTC; the day before it was 14:00.
+    const spring = tree(["2026-03-07T14:30:00Z"]);
+    expect((await ask(spring, "2026-03-08T12:59:59Z")).wrote).toBe("due=false\n");
+    expect((await ask(spring, "2026-03-08T13:00:00Z")).wrote).toBe("due=true\n");
+    // 1 November 2026: the clocks go back. 8 AM that day is 14:00 UTC; the day before it was 13:00.
+    const autumn = tree(["2026-10-31T13:30:00Z"]);
+    expect((await ask(autumn, "2026-11-01T13:59:59Z")).wrote).toBe("due=false\n");
+    expect((await ask(autumn, "2026-11-01T14:00:00Z")).wrote).toBe("due=true\n");
+  });
+
+  it("does not take a snapshot from before 8 this morning for today's, whatever its date", async () => {
+    // 02:02 UTC on the 1st is 8:02 PM on Monday in Chicago: Monday's refresh day.
+    const root = tree([YESTERDAY, "2026-12-01T02:02:23Z", "2026-12-01T13:30:00Z"]);
+    const run = await ask(root, "2026-12-01T14:17:30Z");
+    expect(run.wrote).toBe("due=true\n");
+    expect(run.said).toContain("no snapshot has been taken yet for Tue, Dec 1; the newest is from Dec 1, 7:30 AM.");
+  });
+
+  it("takes for the day's refresh only a snapshot of every building — read or not", async () => {
+    // A manual run for two buildings this morning is not the day's refresh.
+    const some = tree([YESTERDAY, { at: THIS_MORNING, buildings: ["the-leo", "stead-220"] }]);
+    const partial = await ask(some, "2026-12-01T15:17:00Z");
+    expect(partial.wrote).toBe("due=true\n");
+    expect(partial.said).toContain("A refresh is due: no snapshot of every building has been taken yet for Tue, Dec 1 (what was taken covers only some of them, or cannot be read).");
+    // Every building asked, one of them refusing (the stand-in snapshot records The Leo as an error): done. It is asked again tomorrow, not every hour.
+    expect((await ask(tree([YESTERDAY, THIS_MORNING]), "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
+    // A snapshot that cannot be read cannot be shown to cover anything.
+    for (const text of ["", "{", "null", '{"buildings":"all"}', '{"schemaVersion":1}']) {
+      expect((await ask(tree([YESTERDAY, { at: THIS_MORNING, text }]), "2026-12-01T15:17:00Z")).wrote, JSON.stringify(text)).toBe("due=true\n");
+    }
+    // A partial one, then the full one: done.
+    const both = tree([YESTERDAY, { at: THIS_MORNING, buildings: ["the-leo"] }, "2026-12-01T14:40:00Z"]);
+    expect((await ask(both, "2026-12-01T15:17:00Z")).said).toContain("was done at Dec 1, 8:40 AM, Chicago time (2026-12-01T14-40-00Z.json).");
+    // A building added to the list since: yesterday's kind of snapshot no longer covers every building.
+    expect((await ask(tree([YESTERDAY, THIS_MORNING], [...ALL, "a-new-building"]), "2026-12-01T15:17:00Z")).wrote).toBe("due=true\n");
+  });
+
+  it("goes by any snapshot of the day when the list of buildings cannot be read, and says so", async () => {
+    const root = tree([YESTERDAY, { at: THIS_MORNING, buildings: ["the-leo"] }], null);
+    const run = await ask(root, "2026-12-01T15:17:00Z");
+    expect(run.wrote).toBe("due=false\n");
+    expect(run.said).toContain("buildings.json could not be read, so any snapshot taken today counts as the day's refresh.");
+  });
+
+  it("is due on a branch with no snapshot at all, and ignores files that are not snapshots", async () => {
+    const empty = tree([]);
+    const first = await ask(empty, "2026-12-01T03:00:00Z");
+    expect(first.wrote).toBe("due=true\n");
+    expect(first.said).toContain("A refresh is due: no snapshot has been taken yet for Mon, Nov 30.");
+    rmSync(join(empty, "data"), { recursive: true });
+    expect((await ask(empty, "2026-12-01T03:00:00Z")).wrote).toBe("due=true\n");
+    // Each of these holds a snapshot of every building, under a name that is not a snapshot's name.
+    const odd = tree([YESTERDAY]);
+    const full = JSON.stringify({ schemaVersion: 1, timestamp: THIS_MORNING, buildings: ALL.map((buildingId) => ({ buildingId, status: "ok" })) });
+    for (const name of [
+      "notes.txt",
+      "2026-12-01T14-12-05Z.json.bak",
+      "copy-of-2026-12-01T14-12-05Z.json",
+      "2026-12-01T14-12-05.json",
+      "2026-12-01.json",
+      "2026-13-45T99-99-99Z.json",
+      ".gitkeep",
+    ]) {
+      writeFileSync(join(odd, "data", "snapshots", name), full);
+    }
+    const run = await ask(odd, "2026-12-01T15:17:00Z");
+    expect(run.wrote).toBe("due=true\n");
+    expect(run.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.");
+  });
+
+  it("in a rehearsal set before a snapshot was taken, that snapshot has not happened yet", async () => {
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    const before = await ask(root, "2026-12-01T14:12:04Z");
+    expect(before.wrote).toBe("due=true\n");
+    expect(before.said).toContain("the newest is from Nov 30, 3:47 PM.");
+    expect((await ask(root, "2026-12-01T14:12:05Z")).wrote).toBe("due=false\n");
+  });
+});
+
+describe("after scheduled runs that tried and failed", () => {
+  const root = (): string => tree([YESTERDAY]);
+  const failedAt = (...times: string[]): FailedRun[] => times.map((created_at) => ({ created_at }));
+
+  it("asks GitHub for the scheduled runs of this workflow that failed, with its token", async () => {
+    const gh = await github([]);
+    try {
+      const run = await ask(root(), "2026-12-01T15:17:30Z", { env: gh.env });
+      expect(run).toMatchObject({ code: 0, wrote: "due=true\n" });
+      expect(gh.asked).toHaveLength(1);
+      expect(gh.asked[0]!.pathname).toBe("/repos/example/tracker/actions/workflows/refresh.yml/runs");
+      expect(Object.fromEntries(gh.asked[0]!.searchParams)).toEqual({ event: "schedule", status: "failure", per_page: "50", created: ">=2026-11-30T13:17:30Z" });
+      expect(gh.tokens).toEqual(["Bearer stand-in-token"]);
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("waits an hour longer after each failure: about one hour after the first, two after the second", async () => {
+    // One failure, at 8:17 AM.
+    const one = await github(failedAt("2026-12-01T14:17:10Z"));
+    try {
+      const soon = await ask(root(), "2026-12-01T14:40:00Z", { env: one.env });
+      expect(soon.wrote).toBe("due=false\n");
+      expect(soon.said).toContain(
+        "Nothing to do: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM, but 1 scheduled refresh has failed since 8 AM (the last started at Dec 1, 8:17 AM); the next try waits until Dec 1, 9:07 AM, Chicago time.",
+      );
+      expect((await ask(root(), "2026-12-01T15:07:09Z", { env: one.env })).wrote).toBe("due=false\n");
+      // The run GitHub starts an hour after the failed one is in time.
+      const next = await ask(root(), "2026-12-01T15:07:10Z", { env: one.env });
+      expect(next.wrote).toBe("due=true\n");
+      expect(next.said).toContain("1 scheduled refresh has failed since 8 AM (the last started at Dec 1, 8:17 AM), and the wait after it is over.");
+    } finally {
+      await one.close();
+    }
+    // Two failures, the second at 9:17 AM: the third try waits until 11:07.
+    const two = await github(failedAt("2026-12-01T15:17:20Z", "2026-12-01T14:17:10Z"));
+    try {
+      const waiting = await ask(root(), "2026-12-01T16:17:30Z", { env: two.env });
+      expect(waiting.wrote).toBe("due=false\n");
+      expect(waiting.said).toContain("2 scheduled refreshes have failed since 8 AM (the last started at Dec 1, 9:17 AM); the next try waits until Dec 1, 11:07 AM, Chicago time.");
+      expect((await ask(root(), "2026-12-01T17:07:19Z", { env: two.env })).wrote).toBe("due=false\n");
+      expect((await ask(root(), "2026-12-01T17:07:20Z", { env: two.env })).wrote).toBe("due=true\n");
+    } finally {
+      await two.close();
+    }
+    // Six failures: the seventh try is the last there is room for before the next morning.
+    const six = await github(failedAt("2026-12-02T03:00:00Z", "2026-12-01T22:00:00Z", "2026-12-01T19:00:00Z", "2026-12-01T17:00:00Z", "2026-12-01T15:17:20Z", "2026-12-01T14:17:10Z"));
+    try {
+      expect((await ask(root(), "2026-12-02T08:49:59Z", { env: six.env })).wrote).toBe("due=false\n");
+      expect((await ask(root(), "2026-12-02T08:50:00Z", { env: six.env })).wrote).toBe("due=true\n");
+    } finally {
+      await six.close();
+    }
+  });
+
+  it("counts only this refresh day's failures, of scheduled runs, that have happened", async () => {
+    // Yesterday's failures (before 8 this morning) are yesterday's; a run that was started by hand, or was cancelled, is not a failed try.
+    const gh = await github([
+      { created_at: "2026-12-01T13:40:00Z" },
+      { created_at: "2026-11-30T23:10:00Z" },
+      { created_at: "2026-12-01T14:30:00Z", event: "workflow_dispatch" },
+      { created_at: "2026-12-01T14:31:00Z", conclusion: "cancelled" },
+      { created_at: "2026-12-01T14:32:00Z", conclusion: "success" },
+      { created_at: "2026-12-01T16:00:00Z" }, // later than now: not something that has happened
+      { created_at: "not a time" },
+    ]);
+    try {
+      const run = await ask(root(), "2026-12-01T14:45:00Z", { env: gh.env });
+      expect(run.wrote).toBe("due=true\n");
+      expect(run.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.\n");
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("is not asked when the refresh is done, or when the run was not started by the schedule", async () => {
+    const gh = await github(failedAt("2026-12-01T14:17:10Z"));
+    try {
+      expect((await ask(tree([YESTERDAY, THIS_MORNING]), "2026-12-01T14:40:00Z", { env: gh.env })).wrote).toBe("due=false\n");
+      expect((await ask(root(), "2026-12-01T14:40:00Z", { env: gh.env, event: "push" })).wrote).toBe("due=true\n");
+      expect(gh.asked).toHaveLength(0);
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("assumes no failure when GitHub cannot be asked, and says why", async () => {
+    for (const [answer, why] of [
+      ["down", "HTTP 503"],
+      ["not json", "Unexpected token"],
+      ["no list", "Cannot read properties of undefined"],
+    ] as const) {
+      const gh = await github(answer);
+      try {
+        const run = await ask(root(), "2026-12-01T14:40:00Z", { env: gh.env });
+        expect(run, answer).toMatchObject({ code: 0, wrote: "due=true\n" });
+        expect(run.said, answer).toContain("GitHub could not be asked whether earlier tries failed (");
+        expect(run.said, answer).toContain(why);
+        expect(run.said, answer).toContain("): none is assumed.");
+      } finally {
+        await gh.close();
+      }
+    }
+    // No token, or no repository named: not asked at all.
+    const gh = await github(failedAt("2026-12-01T14:17:10Z"));
+    try {
+      for (const env of [{ ...gh.env, GH_TOKEN: "" }, { ...gh.env, GITHUB_REPOSITORY: "" }]) {
+        const run = await ask(root(), "2026-12-01T14:40:00Z", { env });
+        expect(run.wrote).toBe("due=true\n");
+        expect(run.said).toContain("GitHub was not asked whether earlier tries failed (no token, or no repository named): none is assumed.");
+      }
+      expect(gh.asked).toHaveLength(0);
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("does not wait long for a GitHub that takes the call and says nothing", { timeout: 30_000 }, async () => {
+    const gh = await github("silent");
+    try {
+      const started = Date.now();
+      const run = await ask(root(), "2026-12-01T14:40:00Z", { env: gh.env });
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(run).toMatchObject({ code: 0, wrote: "due=true\n" });
+      expect(run.said).toContain("GitHub could not be asked whether earlier tries failed (");
+    } finally {
+      await gh.close();
+    }
+  });
+});
+
+describe("a run somebody asked for", () => {
+  it("is always due, whatever has been taken today, and says who asked", async () => {
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    const pushed = await ask(root, "2026-12-01T15:00:00Z", { event: "push" });
+    expect(pushed).toMatchObject({ code: 0, wrote: "due=true\n" });
+    expect(pushed.said).toBe("A refresh is due: this run was started by a commit that changes .github/refresh-trigger.\n");
+    const byHand = await ask(root, "2026-12-01T15:00:00Z", { event: "workflow_dispatch" });
+    expect(byHand.wrote).toBe("due=true\n");
+    expect(byHand.said).toBe("A refresh is due: this run was started by hand (workflow_dispatch).\n");
+    expect((await ask(root, "2026-12-01T15:00:00Z", { event: "" })).said).toBe("A refresh is due: this run was started by hand (no event named).\n");
+  });
+});
+
+describe("the program itself", () => {
+  it("must never be the reason there is no refresh: when it cannot work the answer out, it says so and goes by a plainer rule", async () => {
+    // The snapshots folder is a file: nothing in it can be listed.
+    const broken = tree([]);
+    rmSync(join(broken, "data", "snapshots"), { recursive: true });
+    writeFileSync(join(broken, "data", "snapshots"), "not a folder");
+    const run = await ask(broken, "2026-12-01T15:00:00Z");
+    expect(run).toMatchObject({ code: 0, wrote: "due=true\n", complained: "" });
+    expect(run.said).toContain("::warning::Whether the day's refresh is still to do could not be worked out at all (");
+    expect(run.said).toContain("The refresh goes ahead.");
+    expect(run.said).toContain("A refresh is due: it could not be worked out whether one is due, and a refresh too many is better than none.\n");
+  });
+
+  it("writes its answer where the workflow reads it, or prints it when run by hand", async () => {
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    const byHand = await ask(root, "2026-12-01T15:00:00Z", { plainOutput: true });
+    expect(byHand.wrote).toBe("");
+    expect(byHand.said.endsWith("due=false\n")).toBe(true);
+  });
+
+  it("takes the clock and the event from the run unless a rehearsal says otherwise, and refuses a call it does not understand", async () => {
+    // Without --now it goes by the real clock: a snapshot taken this minute means the refresh is done.
+    const fresh = tree([new Date().toISOString().replace(/\.\d{3}Z$/, "Z")]);
+    expect((await ask(fresh, "", { args: [] })).wrote).toBe("due=false\n");
+    expect((await ask(tree([]), "", { args: [] })).wrote).toBe("due=true\n");
+    // By the run's own clock every snapshot on the branch is in the past: one stamped a few
+    // seconds ahead (two runners' clocks differ by a moment) is the day's refresh all the same.
+    // (Not asked in the few seconds before 8 in the morning in Chicago, when "ahead" is another day.)
+    const chicago = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const hms = (when: number): string => chicago.format(new Date(when));
+    if (!(hms(Date.now()) < "08:00:00" && hms(Date.now() + 20_000) >= "08:00:00")) {
+      const ahead = tree([new Date(Date.now() + 8_000).toISOString().replace(/\.\d{3}Z$/, "Z")]);
+      expect((await ask(ahead, "", { args: [] })).wrote).toBe("due=false\n");
+    }
+    // --event stands in for the event that started the run.
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    expect((await ask(root, "", { args: ["--now=2026-12-01T15:00:00Z", "--event=schedule"], event: "push" })).wrote).toBe("due=false\n");
+    expect((await ask(root, "", { args: ["--now=2026-12-01T15:00:00Z", "--event=push"] })).wrote).toBe("due=true\n");
+    for (const args of [["--now=soon"], ["--now=2026-12-01"], ["--now=2026-12-01T15:00:00"], ["--now=2026-12-01T15:00:00+01:00"], ["--event=Push now"], ["--then=2026-12-01T15:00:00Z"], ["2026-12-01T15:00:00Z"]]) {
+      const refused = await ask(root, "", { args });
+      expect(refused.code, args.join(" ")).toBe(2);
+      expect(refused.complained, args.join(" ")).toContain("usage: refresh-due.mjs [--now=2026-12-01T14:05:00Z] [--event=schedule]");
+      expect(refused.wrote, args.join(" ")).toBe("");
+    }
+    expect(existsSync(PROGRAM)).toBe(true);
+  });
+});

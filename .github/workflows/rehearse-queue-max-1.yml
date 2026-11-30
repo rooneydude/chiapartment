@@ -1,0 +1,21 @@
+name: Rehearse a longer queue, run 1 of 3 (temporary)
+
+# NOT part of the tracker, and removed before this pull request is merged.
+# The same three runs with `queue: max`, which GitHub's documentation says
+# keeps every waiting run. It is not used in refresh.yml or deploy.yml: this
+# is only to see whether GitHub takes it, for a later decision.
+on:
+  pull_request:
+
+concurrency:
+  group: rehearse-queue-max
+  queue: max
+
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "run 1 started at $(date -u +%H:%M:%S)"
+          sleep 25
+          echo "run 1 ended at $(date -u +%H:%M:%S)"

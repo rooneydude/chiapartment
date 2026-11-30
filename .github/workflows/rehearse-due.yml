@@ -1,0 +1,121 @@
+name: Rehearse the first job (temporary)
+
+# NOT part of the tracker, and removed before this pull request is merged.
+#
+# refresh.yml gets a first job that decides whether the others run. Whether a
+# job runs is GitHub's to decide, which nothing in this repository can run;
+# so the same wiring is run here on GitHub's runners, with stand-ins, both
+# ways. The real program is run too, on a real runner, asking the real GitHub.
+on:
+  pull_request:
+
+# A queue for whole runs, written as refresh.yml writes it.
+concurrency:
+  group: rehearse-due-main
+
+jobs:
+  # ---- A. The first job says a refresh is due: the scrape and the deployment run; the last job does not (six of six were read).
+  a-due:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - id: due
+        run: echo "due=true" >> "$GITHUB_OUTPUT"
+  a-scrape:
+    needs: a-due
+    if: needs.a-due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.scrape.outputs.ok }}
+    steps:
+      - id: scrape
+        run: echo "ok=6" >> "$GITHUB_OUTPUT"
+  a-deploy:
+    needs: a-scrape
+    uses: ./.github/workflows/rehearse-due-called.yml
+  a-health:
+    needs: a-scrape
+    if: needs.a-scrape.outputs.ok == '0'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "this must not run"
+
+  # ---- B. The first job says there is nothing to do: everything after it is skipped.
+  b-due:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - id: due
+        run: echo "due=false" >> "$GITHUB_OUTPUT"
+  b-scrape:
+    needs: b-due
+    if: needs.b-due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.scrape.outputs.ok }}
+    steps:
+      - id: scrape
+        run: echo "this must not run"
+  b-deploy:
+    needs: b-scrape
+    uses: ./.github/workflows/rehearse-due-called.yml
+  b-health:
+    needs: b-scrape
+    if: needs.b-scrape.outputs.ok == '0'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "this must not run"
+
+  verdict:
+    needs: [a-due, a-scrape, a-deploy, a-health, b-due, b-scrape, b-deploy, b-health]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each ended as refresh.yml needs
+        env:
+          A: ${{ needs.a-due.result }} ${{ needs.a-scrape.result }} ${{ needs.a-deploy.result }} ${{ needs.a-health.result }}
+          B: ${{ needs.b-due.result }} ${{ needs.b-scrape.result }} ${{ needs.b-deploy.result }} ${{ needs.b-health.result }}
+        run: |
+          echo "A (a refresh is due): $A"
+          echo "B (nothing to do):    $B"
+          test "$A" = "success success success skipped"
+          test "$B" = "success skipped skipped skipped"
+          echo "As refresh.yml needs, both."
+
+  # ---- C. The real program on a real runner, with the rights the first job has, asking the real GitHub.
+  c-real:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: As this run was started (by a pull request, so somebody asked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs
+      - name: As the schedule would start it now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs --event=schedule
+      - name: As the schedule would have started it on 29 Nov at 2 PM in Chicago, before that day's refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-29T20:00:00Z
+      - name: As the schedule would have started it on 24 Nov, seven seconds after the run that failed that day
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-24T23:29:40Z
+      - name: The same, an hour later (the wait after one failure is over)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-25T00:19:40Z
+      - name: Without the right to ask about runs, nothing is assumed to have failed
+        env:
+          GH_TOKEN: not-a-token
+        run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-24T23:29:40Z

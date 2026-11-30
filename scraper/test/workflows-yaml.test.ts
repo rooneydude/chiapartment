@@ -67,7 +67,13 @@ describe("the workflow files are YAML, and say to YAML what they say to the test
     });
   });
 
-  for (const file of ["deploy.yml", "refresh.yml"]) {
+  // What each of the two has at its top, beside its jobs. The refresh alone
+  // has a queue of its own for the whole run (one refresh at a time).
+  const TOP: Record<string, string[]> = {
+    "deploy.yml": ["jobs", "name", "on", "permissions"],
+    "refresh.yml": ["concurrency", "jobs", "name", "on", "permissions"],
+  };
+  for (const [file, top] of Object.entries(TOP)) {
     it(`${file}: every job and step reads the same to YAML as to the tests' own reader`, () => {
       const workflow = yamlOf(file);
       const jobs = asMap(workflow["jobs"]);
@@ -91,8 +97,8 @@ describe("the workflow files are YAML, and say to YAML what they say to the test
           expect(step.keys, where).toEqual(eachWritten(keys));
         });
       }
-      // What starts the workflow and what it may do are blocks the reader does not open; YAML has to find them where they are expected.
-      expect(Object.keys(workflow).sort(), file).toEqual(["jobs", "name", "on", "permissions"]);
+      // What starts the workflow, what it may do and how its runs queue are blocks the reader does not open; YAML has to find them where they are expected.
+      expect(Object.keys(workflow).sort(), file).toEqual(top);
     });
   }
 });

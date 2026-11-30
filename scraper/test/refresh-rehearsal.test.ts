@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
@@ -31,6 +31,8 @@ import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type S
  */
 
 const SCRAPE_JOB = jobSteps("refresh.yml", "scrape");
+/** The refresh workflow's first job has one step of our own. */
+const DUE = "Is the day's refresh still to do?";
 const BROWSER = "Does any building need a browser?";
 const FLAGS = "Resolve flags (inputs or trigger file)";
 const SCRAPE = "Scrape";
@@ -281,22 +283,39 @@ describe("the refresh workflow keeps no logic of its own", () => {
     }
   });
 
-  it("has three jobs, none conditional but the alarm", () => {
-    expect(jobNames("refresh.yml")).toEqual(["scrape", "deploy", "health"]);
-    // The scrape always runs, on a plain runner; its outputs feed the alarm.
-    expect(readJob("refresh.yml", "scrape").keys).toEqual({ "runs-on": "ubuntu-latest", concurrency: "", outputs: "", steps: "" });
-    // One scrape at a time, never cut short, and the queue is the scrape's
-    // alone: a refresh does not wait for another's deployment or its check.
+  it("has four jobs, and the first decides whether the others run", () => {
+    expect(jobNames("refresh.yml")).toEqual(["due", "scrape", "deploy", "health"]);
     const refreshText = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
-    expect(refreshText).toMatch(/\n  scrape:\n    runs-on: ubuntu-latest\n(?:    #.*\n)*    concurrency:\n      group: refresh\n    outputs:\n/);
-    expect(refreshText).not.toMatch(/^concurrency:/m);
+    // A run is asked for every hour; which of them does the day's refresh is
+    // the first job's to say. And a push starts one only when it changes the
+    // trigger file: every other push to the branch is not a refresh.
+    expect(bare(refreshText)).toContain(
+      '\n  push:\n    branches: [claude/repo-reset-4my0gv, main]\n    paths: [".github/refresh-trigger"]\n  schedule:\n    - cron: "17 * * * *"\n\npermissions:\n',
+    );
+    // What the run may do; then the queue; then the first job. Whole,
+    // comments aside. One refresh RUN at a time, from its first job to its
+    // last, and none cut short: the first job decides from what is on the
+    // branch, so of two runs GitHub starts together the second has to wait
+    // until the first has committed its snapshot, or both would scrape. No
+    // job has a queue of its own (the same name on a run and on one of its
+    // jobs would have the job wait for its own run).
+    expect(bare(refreshText)).toContain(
+      "\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\nconcurrency:\n  group: refresh\n\njobs:\n  due:\n",
+    );
+    expect(refreshText.match(/^ *concurrency:.*$/gm)).toEqual(["concurrency:"]);
     expect(refreshText).not.toContain("cancel-in-progress");
-    // The site is rebuilt after every scrape, by the deploy workflow.
+    // The scrape runs when the first job says a refresh is due, and only
+    // then; its outputs feed the last job.
+    expect(readJob("refresh.yml", "scrape").keys).toEqual({ needs: "due", if: "needs.due.outputs.due == 'true'", "runs-on": "ubuntu-latest", outputs: "", steps: "" });
+    expect(bare(refreshText)).toContain(
+      "\n  scrape:\n    needs: due\n    if: needs.due.outputs.due == 'true'\n    runs-on: ubuntu-latest\n    outputs:\n      ok: ${{ steps.scrape.outputs.ok }}\n      total: ${{ steps.scrape.outputs.total }}\n      failed: ${{ steps.scrape.outputs.failed }}\n    steps:\n",
+    );
+    // The site is rebuilt after every scrape, by the deploy workflow — and
+    // not when there was none: a job is skipped when the job it needs was.
     expect(readJob("refresh.yml", "deploy").keys).toEqual({ needs: "scrape", uses: "./.github/workflows/deploy.yml", permissions: "" });
-    // What the run may do, and what of that it hands the deployment, whole:
-    // without `pages` or `id-token` no try at publishing can work, and a
-    // called workflow may be handed no more than its caller has.
-    expect(refreshText).toContain("\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\njobs:\n");
+    // What of its rights the run hands the deployment, whole: without
+    // `pages` or `id-token` no try at publishing can work, and a called
+    // workflow may be handed no more than its caller has.
     // (The fourth is for the alarm at the end of the deployment: a called
     // workflow whose job asks for a right its caller did not hand on is
     // refused by GitHub before anything runs, the scrape included.)
@@ -330,6 +349,15 @@ describe("the refresh workflow keeps no logic of its own", () => {
     '  --repo "$GITHUB_REPOSITORY"',
   ].join("\n");
 
+  /** One job of refresh.yml as text, from its name to the next job's, comments included. */
+  const refreshJobText = (job: string): string => {
+    const text = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
+    const start = text.indexOf(`\n  ${job}:\n`);
+    expect(start, `refresh.yml has a job "${job}"`).toBeGreaterThan(-1);
+    const next = text.slice(start + 1).search(/\n  [a-z][\w-]*:\n/);
+    return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
+  };
+
   /** A workflow's text without the lines that are only a comment. */
   const bare = (text: string): string =>
     text
@@ -346,6 +374,34 @@ describe("the refresh workflow keeps no logic of its own", () => {
     const next = text.slice(start + 1).search(/\n  [a-z][\w-]*:\n/);
     return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
   };
+
+  it("every run starts by asking whether the day's refresh is still to do, with nothing installed", () => {
+    // GitHub is asked for a run every hour because it starts them hours
+    // late, and by how much drifts; the first to start at or after 8 in the
+    // morning in Chicago does the refresh. What "done" means is the
+    // program's to say (.github/scripts/refresh-due.mjs, run by its own
+    // test and, with the real scraper, further down). Held here: that the
+    // job runs it, on the branch as it is now, with what it needs to ask
+    // GitHub how many of the day's runs failed — and nothing more.
+    const due = readJob("refresh.yml", "due");
+    expect(due.keys).toEqual({ "runs-on": "ubuntu-latest", permissions: "", outputs: "", steps: "" });
+    expect(bare(refreshJobText("due"))).toContain(
+      "\n  due:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      actions: read # to ask how many of today's scheduled runs have failed\n    outputs:\n      due: ${{ steps.due.outputs.due }}\n    steps:\n",
+    );
+    // No `npm ci`: twenty-three runs in twenty-four end here, and a package
+    // registry that is down must not be why the question cannot be answered.
+    expect(due.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "node .github/scripts/refresh-due.mjs"]);
+    // The branch, not the commit the run started from: a run that waited its
+    // turn has to see the snapshot the run before it committed.
+    expect(due.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}" }, { "node-version": "22" }, {}]);
+    const ask = stepNamed(due.steps, DUE);
+    expect(ask.keys).toEqual({ name: DUE, id: "due" });
+    // No flags: the clock and the event are the run's own (the program takes others for rehearsals only).
+    expect(ask.run).toBe("node .github/scripts/refresh-due.mjs");
+    expect(ask.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    expect(quietOrConditional(due)).toEqual([]);
+    expect(existsSync(join(REPO, ".github", "scripts", "refresh-due.mjs"))).toBe(true);
+  });
 
   it("the site is built by one command, whose first half this file runs, and then looked at", () => {
     expect(jobNames("deploy.yml")).toEqual(["publish", "verify", "alarm"]);
@@ -955,6 +1011,46 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     } finally {
       await site.close();
     }
+  });
+
+  it("the first job says a refresh is due until the scraper has taken the day's snapshot, and then that there is nothing to do", async () => {
+    const p = project("due");
+    mkdirSync(join(p.root, ".github", "scripts"));
+    copyFileSync(join(REPO, ".github", "scripts", "refresh-due.mjs"), join(p.root, ".github", "scripts", "refresh-due.mjs"));
+    const ask = stepNamed(jobSteps("refresh.yml", "due"), DUE);
+    // No token here, so GitHub is not asked how many runs failed: the program's own test stands in for GitHub.
+    const noToken = { "github.token": "" };
+
+    // A run GitHub started on the schedule, on a branch with no snapshot: due.
+    const first = await p.run(ask, "schedule", noToken);
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.written).toBe("due=true\n");
+    expect(first.stdout).toContain("A refresh is due: no snapshot has been taken yet for ");
+
+    // So the scrape job runs. The real scraper (kept offline) writes the day's snapshot…
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const scrape = await scrapeOffline(p, "schedule", flags);
+    expect(scrape.code, scrape.stderr).toBe(0);
+    expect(snapshots(p)).toHaveLength(1);
+    const file = snapshots(p)[0]!;
+    const taken = readSnapshot(p, file).timestamp;
+
+    // …and the next run GitHub starts finds it. This is the join between the
+    // two programs: the file name and the list of buildings the scraper
+    // writes are what the first job reads.
+    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${taken}` });
+    expect(next.code, next.stderr).toBe(0);
+    expect(next.written).toBe("due=false\n");
+    expect(next.stdout).toContain(`Chicago time (${file}).`);
+    expect(readFileSync(p.summary, "utf8")).toContain("Nothing to do: the refresh for ");
+
+    // A run somebody asked for is due all the same…
+    expect((await p.run(ask, "push", noToken, { append: ` --now=${taken}` })).written).toBe("due=true\n");
+    expect((await p.run(ask, "workflow_dispatch", noToken, { append: ` --now=${taken}` })).written).toBe("due=true\n");
+    // …and so is the first scheduled run of the next morning.
+    const aDayOn = new Date(Date.parse(taken) + 26 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    expect((await p.run(ask, "schedule", noToken, { append: ` --now=${aDayOn}` })).written).toBe("due=true\n");
   });
 
   /**
