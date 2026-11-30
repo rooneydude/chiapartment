@@ -170,7 +170,10 @@ export function lookOnce(
   opts: { fetch?: typeof fetch; timeoutMs?: number; now?: () => number } = {},
 ): Promise<{ copy: BuiltCopy } | { seen: string }> {
   const url = liveDataUrl(siteUrl);
-  // An address not asked for before, for any cache in between that goes by the whole address.
+  // An address not asked for before, for any cache in between that goes by
+  // the whole address. (GitHub Pages' own cache may not: a copy can be up to
+  // ten minutes old, which is why a caller that needs to be sure looks more
+  // than once.)
   url.searchParams.set("checked", `${(opts.now ?? Date.now)()}-once`);
   return look(url, opts.fetch ?? fetch, Math.max(1, Math.floor(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)));
 }

@@ -1,0 +1,131 @@
+name: Rehearse the page alarm, second time (temporary)
+
+# NOT part of the tracker, and removed before this pull request is merged.
+# What the first rehearsal left out: the alarm's condition inside a called
+# workflow; the last step that speaks when a step before it failed; and the
+# program as it now is, run on a real runner against the real page and the
+# real GitHub — with a stand-in for `gh`, so that no issue is opened.
+on:
+  pull_request:
+
+jobs:
+  # ---- The three jobs inside a called workflow, three ways. In the first two the called workflow fails, as it should.
+  called-publish-fails:
+    uses: ./.github/workflows/rehearse-alarm2-called.yml
+    with:
+      fail: publish
+    permissions:
+      contents: read
+      issues: write
+  called-verify-fails:
+    uses: ./.github/workflows/rehearse-alarm2-called.yml
+    with:
+      fail: verify
+    permissions:
+      contents: read
+      issues: write
+  called-nothing-fails:
+    uses: ./.github/workflows/rehearse-alarm2-called.yml
+    with:
+      fail: none
+    permissions:
+      contents: read
+      issues: write
+
+  # ---- A step that fails, and after it the step that runs only then.
+  last-step:
+    runs-on: ubuntu-latest
+    outputs:
+      said: ${{ steps.say.outputs.said }}
+    steps:
+      - name: A stand-in for the program, failing
+        run: |
+          echo "::error::a stand-in for the program, failing"
+          exit 1
+      - name: If the alert could not be written, say that much
+        id: say
+        if: failure()
+        run: echo "said=that much" >> "$GITHUB_OUTPUT"
+  last-step-not-needed:
+    runs-on: ubuntu-latest
+    outputs:
+      said: ${{ steps.say.outputs.said }}
+    steps:
+      - name: A stand-in for the program, working
+        run: echo "an alarm was raised"
+      - name: If the alert could not be written, say that much
+        id: say
+        if: failure()
+        run: echo "said=that much" >> "$GITHUB_OUTPUT"
+
+  verdict:
+    needs: [called-publish-fails, called-verify-fails, called-nothing-fails, last-step, last-step-not-needed]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each ended as deploy.yml needs
+        env:
+          CALLED: ${{ needs.called-publish-fails.result }} ${{ needs.called-verify-fails.result }} ${{ needs.called-nothing-fails.result }}
+          LAST: ${{ needs.last-step.result }} [${{ needs.last-step.outputs.said }}] | ${{ needs.last-step-not-needed.result }} [${{ needs.last-step-not-needed.outputs.said }}]
+        run: |
+          echo "called workflows (publish fails, the check fails, nothing fails): $CALLED"
+          echo "the last step (after a failed step | after none):                  $LAST"
+          test "$CALLED" = "failure failure success"
+          test "$LAST" = "failure [that much] | success []"
+          echo "As deploy.yml needs. (Whether the alarm job ran inside each called workflow is in that job's own log.)"
+
+  # ---- The program as it now is, on a real runner, against the real page and the real GitHub. `gh` is a stand-in: no issue is opened.
+  real-program:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: A stand-in for gh, first on the path
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '%s\n' '#!/usr/bin/env bash' 'echo "stand-in gh was called with:"; printf "  [%s]\n" "$@"' 'echo "https://github.com/example/stand-in/issues/0"' > "$RUNNER_TEMP/bin/gh"
+          chmod +x "$RUNNER_TEMP/bin/gh"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Publishing failed before it had built anything (one look, then the alarm)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: failure
+          VERIFY: skipped
+          BUILT_AT: ""
+          SITE_URL: https://rooneydude.github.io/chiapartment/
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
+          echo "--- title:"; cat "$RUNNER_TEMP/page-alarm-title.txt"; echo
+          echo "--- body:"; cat "$RUNNER_TEMP/page-alarm-body.md"
+      - name: The check failed, and the page has this run's copy after all (no alarm)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: success
+          VERIFY: failure
+          BUILT_AT: "2026-11-20T00:00:00.000Z"
+          SITE_URL: https://rooneydude.github.io/chiapartment/
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
+          test ! -e "$RUNNER_TEMP/page-alarm-body.md"
+      - name: The check failed, and the page never gets this run's copy (three looks, then the alarm)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: success
+          VERIFY: failure
+          BUILT_AT: "2099-01-01T00:00:00.000Z"
+          SITE_URL: https://rooneydude.github.io/chiapartment/
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          npm run -s ci:page-alarm -- --out="$RUNNER_TEMP" --looks=3 --wait-ms=2000
+          echo "--- title:"; cat "$RUNNER_TEMP/page-alarm-title.txt"; echo

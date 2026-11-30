@@ -107,7 +107,7 @@ try {
       else process.stdout.write(line);
       break;
     }
-    // The deploy workflow's last job: does the site serve what was just deployed?
+    // The deploy workflow's check: does the site serve what was just deployed?
     case "verify-live": {
       const { DEFAULT_ATTEMPTS, DEFAULT_TIMEOUT_MS, DEFAULT_WAIT_MS, describeCopy, instant, liveDataUrl, staleSiteMessage, verifyLive } = await import(
         "./verify-live"
@@ -147,11 +147,7 @@ try {
         timeoutMs,
         log: (line) => console.log(line),
       });
-      if (!result.ok) {
-        // Which of the three things was found, for the alarm that follows a failed check.
-        if (process.env["GITHUB_OUTPUT"]) appendFileSync(process.env["GITHUB_OUTPUT"], `found=${result.found}\n`);
-        throw new Error(staleSiteMessage({ siteUrl, builtAt }, result));
-      }
+      if (!result.ok) throw new Error(staleSiteMessage({ siteUrl, builtAt }, result));
       console.log(`The site serves ${describeCopy(result.served)} (look ${result.attempts}).`);
       break;
     }
@@ -168,19 +164,25 @@ try {
       if (!hasAlerts) process.exit(0);
       break;
     }
-    // The deploy workflow's alarm job, which runs when publishing or the check
-    // after it failed: the title and body of the issue that tells the owner —
-    // or nothing, when the page has caught up since. Exit 0 either way; the
-    // workflow checks for the body file.
+    // The deploy workflow's last job, the page alarm, which runs when
+    // publishing or the check after it failed: it watches the page for a few
+    // minutes and, unless the page catches up or today's alarm has been
+    // raised already, opens the issue that tells the owner. Exit 0 in each of
+    // those cases; non-zero only if the issue could not be opened.
     case "page-alarm": {
-      const { runPageAlarm } = await import("./page-alarm");
+      const { DEFAULT_LOOKS, DEFAULT_WAIT_MS, runPageAlarm } = await import("./page-alarm");
       const { DEFAULT_TIMEOUT_MS } = await import("./verify-live");
-      const known = ["out", "timeout-ms"];
+      const known = ["out", "looks", "wait-ms", "timeout-ms"];
       for (const name of flags.keys()) {
         if (!known.includes(name)) throw new Error(`page-alarm does not know --${name}. It takes ${known.map((k) => `--${k}=…`).join(", ")}.`);
       }
+      // Where the issue's words are written. Not given, or given without a
+      // folder, is refused: the words would land where nothing looks for them.
       const outFlag = flags.get("out");
-      await runPageAlarm(root, typeof outFlag === "string" ? outFlag : root, process.env, {
+      if (typeof outFlag !== "string" || outFlag.trim() === "") throw new Error("page-alarm needs a folder to write the issue's words into, written like this: --out=/some/folder");
+      await runPageAlarm(root, outFlag, process.env, {
+        looks: numberFlag("looks", DEFAULT_LOOKS, 1, 60),
+        waitMs: numberFlag("wait-ms", DEFAULT_WAIT_MS, 0, 600_000),
         timeoutMs: numberFlag("timeout-ms", DEFAULT_TIMEOUT_MS, 1, 120_000),
       });
       break;
@@ -199,7 +201,7 @@ try {
     }
     default:
       console.error(
-        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--wait-ms=n] [--timeout-ms=n]`,
+        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n]`,
       );
       process.exit(2);
   }

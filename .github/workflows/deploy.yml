@@ -125,10 +125,6 @@ jobs:
   verify:
     needs: publish
     runs-on: ubuntu-latest
-    outputs:
-      # What the look found when it failed ("older", "lacks-newest" or
-      # "unread"), for the alarm below.
-      found: ${{ steps.look.outputs.found }}
     steps:
       # The branch as it is now, not the commit this run started from: the
       # newest snapshot on it is what the page has to show.
@@ -141,20 +137,22 @@ jobs:
           cache: npm
       - run: npm ci
       - name: The site serves what was deployed
-        id: look
         env:
           SITE_URL: ${{ needs.publish.outputs.page_url }}
           BUILT_AT: ${{ needs.publish.outputs.built_at }}
         run: npm run -s ci:verify-live
 
-  # A run that cannot publish the site, or cannot see the published copy on
-  # the page, ends red, and that used to be all: on 24 Nov 2026 two runs in a
-  # row ended red here, the page stayed behind for a day, and nothing told
-  # the owner. This job runs only when one of the two jobs before it failed.
-  # It looks at the page once and, unless the page has caught up since, opens
-  # a GitHub issue saying what happened, what the page shows, and that
-  # nothing is lost (scraper/src/page-alarm.ts, which `npm test` covers). An
-  # issue reaches a phone through the GitHub app, as the price alerts do.
+  # The page alarm. A run that cannot publish the site, or cannot see the
+  # published copy on the page, ends red, and that used to be all: on 24 Nov
+  # 2026 two runs in a row ended red here, the page stayed behind for a day,
+  # and nothing told the owner. This job runs only when one of the two jobs
+  # before it failed. It watches the page for a few minutes, in case another
+  # deployment is on its way; if the page does not catch up, and today's
+  # alarm has not been raised already, it opens a GitHub issue saying what
+  # happened, what the page shows, and that nothing is lost
+  # (scraper/src/page-alarm.ts, which `npm test` covers). An issue reaches a
+  # phone where the owner has the GitHub app and watches the repository, as
+  # the price alerts do.
   #
   # `failure()` and not `always()`: a run that someone cancels is not an
   # alarm. The job asks for the right to open issues itself, so the two jobs
@@ -168,9 +166,13 @@ jobs:
       contents: read
       issues: write
     steps:
+      # The branch as it is now: the newest snapshot on it is what the alarm
+      # reports. The job's token is not left in the checkout: only the two
+      # steps that open an issue are handed it.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -181,15 +183,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ needs.publish.result }}
           VERIFY: ${{ needs.verify.result }}
-          FOUND: ${{ needs.verify.outputs.found }}
           BUILT_AT: ${{ needs.publish.outputs.built_at }}
           SITE_URL: ${{ needs.publish.outputs.page_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
+      # An alarm must not be the thing that fails silently. If any step above
+      # failed — the install, the program, or its three tries at opening the
+      # issue — this says what little can be said without them.
+      - name: If the alert could not be written, say that much
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
-          if [ -f "$RUNNER_TEMP/page-alarm-body.md" ]; then
-            gh issue create \
-              --title "$(cat "$RUNNER_TEMP/page-alarm-title.txt")" \
-              --body-file "$RUNNER_TEMP/page-alarm-body.md" \
-              --repo "$GITHUB_REPOSITORY"
-          fi
+          gh issue create \
+            --title "Tracker problem: the page may be behind, and the alert about it could not be written" \
+            --body "A run could not publish the page, or could not check it, and the step that writes the alert failed as well. What went wrong is on the run's page: $RUN_URL" \
+            --repo "$GITHUB_REPOSITORY"
