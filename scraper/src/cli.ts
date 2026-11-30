@@ -147,7 +147,11 @@ try {
         timeoutMs,
         log: (line) => console.log(line),
       });
-      if (!result.ok) throw new Error(staleSiteMessage({ siteUrl, builtAt }, result));
+      if (!result.ok) {
+        // Which of the three things was found, for the alarm that follows a failed check.
+        if (process.env["GITHUB_OUTPUT"]) appendFileSync(process.env["GITHUB_OUTPUT"], `found=${result.found}\n`);
+        throw new Error(staleSiteMessage({ siteUrl, builtAt }, result));
+      }
       console.log(`The site serves ${describeCopy(result.served)} (look ${result.attempts}).`);
       break;
     }
@@ -164,6 +168,23 @@ try {
       if (!hasAlerts) process.exit(0);
       break;
     }
+    // The deploy workflow's alarm job, which runs when publishing or the check
+    // after it failed: the title and body of the issue that tells the owner —
+    // or nothing, when the page has caught up since. Exit 0 either way; the
+    // workflow checks for the body file.
+    case "page-alarm": {
+      const { runPageAlarm } = await import("./page-alarm");
+      const { DEFAULT_TIMEOUT_MS } = await import("./verify-live");
+      const known = ["out", "timeout-ms"];
+      for (const name of flags.keys()) {
+        if (!known.includes(name)) throw new Error(`page-alarm does not know --${name}. It takes ${known.map((k) => `--${k}=…`).join(", ")}.`);
+      }
+      const outFlag = flags.get("out");
+      await runPageAlarm(root, typeof outFlag === "string" ? outFlag : root, process.env, {
+        timeoutMs: numberFlag("timeout-ms", DEFAULT_TIMEOUT_MS, 1, 120_000),
+      });
+      break;
+    }
     case "unitmap": {
       const { generateUnitmaps } = await import("./unitmap");
       const buildingsFlag = flags.get("buildings");
@@ -178,7 +199,7 @@ try {
     }
     default:
       console.error(
-        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--wait-ms=n] [--timeout-ms=n]`,
+        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--wait-ms=n] [--timeout-ms=n]`,
       );
       process.exit(2);
   }

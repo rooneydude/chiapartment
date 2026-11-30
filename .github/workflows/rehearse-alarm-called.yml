@@ -1,0 +1,49 @@
+name: Rehearse the alarm, the called half (temporary)
+
+# NOT part of the tracker, and removed before this pull request is merged.
+# It stands in for deploy.yml as the refresh calls it: a workflow that itself
+# may only read, with one job that asks for the right to open issues.
+on:
+  workflow_call:
+    outputs:
+      plain:
+        value: ${{ jobs.plain.outputs.status }}
+      alarm:
+        value: ${{ jobs.alarm.outputs.status }}
+
+permissions:
+  contents: read
+
+jobs:
+  # A job that asks for nothing of its own, like deploy.yml's publish and verify.
+  plain:
+    runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.probe.outputs.status }}
+    steps:
+      # Asks to open an issue with no title: refused as "not allowed" (403) without the right,
+      # and as "no title" (422) with it. Nothing is opened either way.
+      - id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "authorization: Bearer $GH_TOKEN" -H "accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues" -d '{}')"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "asked to open an issue with no title: HTTP $status"
+
+  # The job that asks for the right itself, like deploy.yml's alarm.
+  alarm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      status: ${{ steps.probe.outputs.status }}
+    steps:
+      - id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "authorization: Bearer $GH_TOKEN" -H "accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues" -d '{}')"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "asked to open an issue with no title: HTTP $status"

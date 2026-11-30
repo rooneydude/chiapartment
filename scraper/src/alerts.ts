@@ -13,6 +13,9 @@ import { chicagoDate } from "../../shared/src/time";
 import { SnapshotSchema, type Snapshot, type UnitListing } from "../../shared/src/types";
 import { loadConfig } from "./run";
 
+/** Where the dashboard is: the link at the foot of every alert. */
+export const DASHBOARD_URL = "https://rooneydude.github.io/chiapartment/";
+
 /**
  * Compare the last two *successful* scrapes per building and produce a
  * GitHub-issue-ready markdown alert covering only the bed counts the user
@@ -284,7 +287,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   if (dateLines.length) parts.push(`## 📅 Move-in dates changed\n${dateLines.join("\n")}`);
   if (errorLines.length) parts.push(`## Scrape problems\n${errorLines.join("\n")}`);
   parts.push(
-    `\n[Open the dashboard](https://rooneydude.github.io/chiapartment/) · snapshot ${latest.timestamp} · weekday brief: [brief.json](https://rooneydude.github.io/chiapartment/data/brief.json)`,
+    `\n[Open the dashboard](${DASHBOARD_URL}) · snapshot ${latest.timestamp} · weekday brief: [brief.json](${DASHBOARD_URL}data/brief.json)`,
   );
 
   const titleBits: string[] = [];

@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { chicagoDate } from "../../shared/src/time";
 import { SnapshotSchema, type BuildingHistory, type CompiledConfig, type Snapshot } from "../../shared/src/types";
 import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type Step } from "./helpers/workflow";
 
@@ -39,6 +40,7 @@ const BUILT = "Note what was built";
 const PAUSE = "Give GitHub a moment to list the archive";
 const WAIT = "Wait before publishing a second time";
 const LIVE = "The site serves what was deployed";
+const ALARM = "Tell the owner the page is behind";
 
 /** What a stand-in site was asked: the path, the rest of the address, a header the check sends, and when. */
 interface Asked {
@@ -252,8 +254,11 @@ describe("the refresh workflow keeps no logic of its own", () => {
     // without `pages` or `id-token` no try at publishing can work, and a
     // called workflow may be handed no more than its caller has.
     expect(refreshText).toContain("\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\njobs:\n");
+    // (The fourth is for the alarm at the end of the deployment: a called
+    // workflow whose job asks for a right its caller did not hand on is
+    // refused by GitHub before anything runs, the scrape included.)
     expect(refreshText).toContain(
-      "\n  deploy:\n    needs: scrape\n    uses: ./.github/workflows/deploy.yml\n    permissions:\n      contents: read\n      pages: write\n      id-token: write\n\n",
+      "\n  deploy:\n    needs: scrape\n    uses: ./.github/workflows/deploy.yml\n    permissions:\n      contents: read\n      pages: write\n      id-token: write\n      issues: write # the alarm when the page could not be updated\n\n",
     );
     expect(readJob("refresh.yml", "health").keys).toEqual({
       needs: "scrape",
@@ -273,6 +278,17 @@ describe("the refresh workflow keeps no logic of its own", () => {
   const quietOrConditional = (job: { steps: { name: string; keys: Record<string, string> }[] }): string[] =>
     job.steps.filter((s) => "if" in s.keys || "continue-on-error" in s.keys).map((s) => s.keys["id"] ?? s.name);
 
+  /** The alarm's one step of our own: the issue's words from the program, and the issue opened only if there are any. */
+  const TELL_THE_OWNER = [
+    'npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"',
+    'if [ -f "$RUNNER_TEMP/page-alarm-body.md" ]; then',
+    "  gh issue create \\",
+    '    --title "$(cat "$RUNNER_TEMP/page-alarm-title.txt")" \\',
+    '    --body-file "$RUNNER_TEMP/page-alarm-body.md" \\',
+    '    --repo "$GITHUB_REPOSITORY"',
+    "fi",
+  ].join("\n");
+
   /** A workflow's text without the lines that are only a comment. */
   const bare = (text: string): string =>
     text
@@ -291,7 +307,7 @@ describe("the refresh workflow keeps no logic of its own", () => {
   };
 
   it("the site is built by one command, whose first half this file runs, and then looked at", () => {
-    expect(jobNames("deploy.yml")).toEqual(["publish", "verify"]);
+    expect(jobNames("deploy.yml")).toEqual(["publish", "verify", "alarm"]);
     // Started three ways and no other — by a push to the published branch, by
     // hand, and by the refresh — and allowed three things and no others:
     // without `pages` or `id-token` no try at publishing can work. The top
@@ -305,7 +321,7 @@ describe("the refresh workflow keeps no logic of its own", () => {
     const publish = readJob("deploy.yml", "publish");
     const verify = readJob("deploy.yml", "verify");
     expect(publish.keys).toEqual({ "runs-on": "ubuntu-latest", concurrency: "", environment: "", outputs: "", steps: "" });
-    expect(verify.keys).toEqual({ needs: "publish", "runs-on": "ubuntu-latest", steps: "" });
+    expect(verify.keys).toEqual({ needs: "publish", "runs-on": "ubuntu-latest", outputs: "", steps: "" });
     // Every step of both jobs, in order: one added, removed or moved has to be
     // put right here, and so be thought about, before this passes again. (A
     // second checkout after the first would put the tree back to the commit
@@ -355,7 +371,9 @@ describe("the refresh workflow keeps no logic of its own", () => {
     expect(bare(jobText("publish"))).toContain(
       `\n  publish:\n    runs-on: ubuntu-latest\n    concurrency:\n      group: pages\n      cancel-in-progress: false\n    environment:\n      name: github-pages\n      url: ${PUBLISHED_AT}\n    outputs:\n      built_at: \${{ steps.built.outputs.built_at }}\n      page_url: ${PUBLISHED_AT}\n    steps:\n`,
     );
-    expect(bare(jobText("verify"))).toContain("\n  verify:\n    needs: publish\n    runs-on: ubuntu-latest\n    steps:\n");
+    expect(bare(jobText("verify"))).toContain(
+      "\n  verify:\n    needs: publish\n    runs-on: ubuntu-latest\n    outputs:\n      found: ${{ steps.look.outputs.found }}\n    steps:\n",
+    );
     // None of the steps conditional and none allowed to fail quietly — but
     // for the first try at publishing, the wait and the second try, which
     // are named here and held in the test below. A page that is behind turns
@@ -371,7 +389,7 @@ describe("the refresh workflow keeps no logic of its own", () => {
     expect(text).toContain("      built_at: ${{ steps.built.outputs.built_at }}\n");
     expect(text).toContain(`      page_url: ${PUBLISHED_AT}\n`);
     const look = stepNamed(verify.steps, LIVE);
-    expect(look.keys).toEqual({ name: LIVE });
+    expect(look.keys).toEqual({ name: LIVE, id: "look" });
     expect(look.env).toEqual({ SITE_URL: "${{ needs.publish.outputs.page_url }}", BUILT_AT: "${{ needs.publish.outputs.built_at }}" });
   });
 
@@ -468,6 +486,56 @@ describe("the refresh workflow keeps no logic of its own", () => {
     } finally {
       p.remove();
     }
+  });
+
+  it("the alarm runs when publishing or the check failed, and only then; it alone may open issues", () => {
+    // Whether the job runs is GitHub's to decide, from `needs` and `if`, so
+    // that is not something a test here can run. What is held is the wiring.
+    // (That a job written this way runs after a failure of either job
+    // before it and is skipped after two successes, that it is handed what
+    // a failed check found, and that a called workflow gets the right to
+    // open issues only when its caller hands it on, were each seen on
+    // GitHub's runners before this was merged: see AUDIT.md, 30 Nov 2026.)
+    const alarm = readJob("deploy.yml", "alarm");
+    expect(alarm.keys).toEqual({ needs: "[publish, verify]", if: "failure()", "runs-on": "ubuntu-latest", permissions: "", steps: "" });
+    // The job's own settings whole, comments aside. `failure()`, not
+    // `always()`: a run that someone cancelled is not an alarm. To read the
+    // repository and to open issues, and nothing else — asked for by this
+    // job alone, so that the two jobs before it stay without it.
+    expect(bare(jobText("alarm"))).toContain(
+      "\n  alarm:\n    needs: [publish, verify]\n    if: failure()\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n",
+    );
+    expect(bare(jobText("publish"))).not.toContain("issues:");
+    expect(bare(jobText("verify"))).not.toContain("issues:");
+    expect(bare(deployText()).match(/^ *issues: .*$/gm)).toEqual(["      issues: write"]);
+
+    // Its steps, in order, and what each is handed: the branch as it is now
+    // (the newest snapshot on it is what the alarm reports), Node, the
+    // dependencies, and the one step of our own. None conditional, none
+    // allowed to fail quietly: an alarm that could not be raised is itself
+    // a red job.
+    expect(alarm.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "npm ci", TELL_THE_OWNER]);
+    expect(alarm.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}" }, { "node-version": "22", cache: "npm" }, {}, {}]);
+    expect(quietOrConditional(alarm)).toEqual([]);
+    const tell = stepNamed(alarm.steps, ALARM);
+    expect(tell.keys).toEqual({ name: ALARM });
+    expect(alarm.steps.filter((s) => Object.keys(s.env).length > 0).map((s) => s.name)).toEqual([ALARM]);
+    // How the two jobs ended, what the check found, when this run's copy was
+    // built and where the site is — each from the job that knows it — and
+    // the run's own address, for the person who wants the details.
+    expect(tell.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      PUBLISH: "${{ needs.publish.result }}",
+      VERIFY: "${{ needs.verify.result }}",
+      FOUND: "${{ needs.verify.outputs.found }}",
+      BUILT_AT: "${{ needs.publish.outputs.built_at }}",
+      SITE_URL: "${{ needs.publish.outputs.page_url }}",
+      RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+    });
+    // The check hands on what it found through a job output, written by the step that looks.
+    expect(stepNamed(readJob("deploy.yml", "verify").steps, LIVE).keys).toEqual({ name: LIVE, id: "look" });
+    expect(scripts["ci:page-alarm"]).toBe("tsx scraper/src/cli.ts page-alarm");
+    expect(readFileSync(join(REPO, "scraper", "src", "cli.ts"), "utf8")).toContain('case "page-alarm": {');
   });
 
   it("deployments wait for one another; none is cancelled while it publishes, and none waits for another's check", () => {
@@ -729,6 +797,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       const handed = { "needs.publish.outputs.page_url": behind.url, "needs.publish.outputs.built_at": builtAt };
       const stale = await p.run(look, "schedule", handed, { append: " -- --attempts=3 --wait-ms=20" });
       expect(stale.code).toBe(1);
+      expect(stale.written).toBe("found=older\n"); // for the alarm that follows a failed check
       expect(stale.stderr).toContain(
         `::error::The site does not serve what this run deployed. This run's copy was built at ${builtAt}; after 3 looks at ${behind.url} the site serves a copy built at ${earlier}, from the snapshot of ${yesterday.timestamp}.`,
       );
@@ -783,6 +852,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       const handed = { "needs.publish.outputs.page_url": wrongCommit.url, "needs.publish.outputs.built_at": builtAt };
       const lacking = await p.run(look, "schedule", handed, { append: " -- --attempts=2 --wait-ms=20" });
       expect(lacking.code).toBe(1);
+      expect(lacking.written).toBe("found=lacks-newest\n");
       expect(lacking.stdout).toContain(`The newest snapshot on the branch is that of ${today.timestamp}.`);
       // The whole line: it does not say this run's deployment was lost (it was not), but what is missing.
       expect(lacking.stderr).toContain(
@@ -829,6 +899,161 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     }
   });
 
+  it("after a failed deployment the alarm opens one issue that says what the page shows, and none once the page has caught up", async () => {
+    const p = project("alarm");
+    // Two snapshots on the branch, as on 24 Nov 2026, and the site's data compiled from them.
+    const OLD = "2026-11-23T17:01:39Z"; // 11:01 AM in Chicago
+    const NEW = "2026-11-24T23:29:46Z"; // 5:29 PM in Chicago
+    for (const timestamp of [OLD, NEW]) {
+      writeFileSync(join(p.root, "data", "snapshots", `${timestamp.replace(/:/g, "-")}.json`), JSON.stringify({ schemaVersion: 1, timestamp, buildings: [] }));
+    }
+    const build = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(build.code, build.stderr).toBe(0);
+    const dataDir = join(p.root, "web", "public", "data");
+    const config = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as CompiledConfig;
+    const builtAt = config.health!.generated;
+    expect(config.health!.latestSnapshot).toBe(NEW);
+    // The page as it stayed that day: the copy from before, built from the older snapshot.
+    const earlier = new Date(Date.parse(builtAt) - 30 * 3_600_000).toISOString();
+    const before = JSON.stringify({ ...config, health: { ...config.health, generated: earlier, snapshots: 1, latestSnapshot: OLD } });
+
+    const tell = stepNamed(jobSteps("deploy.yml", "alarm"), ALARM);
+    const gh = standInForGh(p);
+    const title = join(p.temp, "page-alarm-title.txt");
+    const body = join(p.temp, "page-alarm-body.md");
+    /** A new job starts with an empty folder; so does each run here. */
+    const afresh = (): void => {
+      for (const file of [gh.called, title, body]) rmSync(file, { force: true });
+    };
+    /** The step, after a run whose publishing failed (so its check was skipped); `over` changes how the run went. */
+    const run = (site: string, over: Record<string, string> = {}): Promise<Ran> => {
+      afresh();
+      const handed = {
+        "github.token": "stand-in-token",
+        "needs.publish.result": "failure",
+        "needs.verify.result": "skipped",
+        "needs.verify.outputs.found": "",
+        "needs.publish.outputs.built_at": builtAt,
+        "needs.publish.outputs.page_url": site,
+        "github.server_url": "https://github.com",
+        "github.repository": "example/tracker",
+        "github.run_id": "45510402909",
+        ...over,
+      };
+      return p.run(tell, "schedule", handed, { env: { GH_CALLED: gh.called }, path: gh.path });
+    };
+    const opened = (): string[] => readFileSync(gh.called, "utf8").trimEnd().split("\n");
+    const today = chicagoDate(new Date());
+    const failedCheck = { "needs.publish.result": "success", "needs.verify.result": "failure", "needs.verify.outputs.found": "older" };
+
+    const behind = await serveData(dataDir, { "config.json": before });
+    try {
+      // Publishing failed and the page is still on the old copy: one issue, in the owner's words.
+      const failed = await run(behind.url);
+      expect(failed.code, failed.stderr).toBe(0);
+      expect(failed.stdout).toContain(`Alarm: Page alert ${today}: the page could not be updated`);
+      expect(opened()).toEqual([
+        "token=stand-in-token",
+        "issue",
+        "create",
+        "--title",
+        `Page alert ${today}: the page could not be updated`,
+        "--body-file",
+        body,
+        "--repo",
+        "example/tracker",
+      ]);
+      expect(readFileSync(body, "utf8")).toBe(
+        [
+          "**The apartment page may be behind.** This run could not build and publish the page.",
+          "",
+          "- **On the page now:** prices collected Nov 23, 11:01 AM, Chicago time.",
+          "- **Newest prices collected:** Nov 24, 5:29 PM, Chicago time. They are saved in the tracker's history: nothing is lost.",
+          "- **What happens next:** the next refresh publishes everything collected so far. There is nothing you need to do. If this alert comes again after the next refresh, the tracker needs a look.",
+          "",
+          `[What went wrong, step by step](https://github.com/example/tracker/actions/runs/45510402909) · [Open the dashboard](${behind.url})`,
+          "",
+        ].join("\n"),
+      );
+      expect(behind.asked).toHaveLength(1); // it looked at the page once
+
+      // The check failed, having read an older copy from the page: said as that.
+      const stale = await run(behind.url, failedCheck);
+      expect(stale.code, stale.stderr).toBe(0);
+      expect(opened()[4]).toBe(`Page alert ${today}: the page is not showing the newest prices`);
+      expect(readFileSync(body, "utf8")).toContain("The page was published, but it was still serving an older copy when the run stopped looking.");
+
+      // Asked after a run in which nothing failed, it refuses and opens nothing: the job's condition is broken, not the page.
+      const fine = await run(behind.url, { "needs.publish.result": "success", "needs.verify.result": "success" });
+      expect(fine.code).toBe(1);
+      expect(fine.stderr).toContain("::error::Neither job failed (publishing: success; the check: success), so there is nothing to raise an alarm about.");
+      expect(existsSync(gh.called)).toBe(false);
+      // …and so it does when it is not told how a job ended.
+      const untold = await run(behind.url, { "needs.publish.result": "" });
+      expect(untold.code).toBe(1);
+      expect(untold.stderr).toContain('::error::PUBLISH should say how a job ended (success, failure, cancelled, skipped); it says "".');
+      expect(existsSync(gh.called)).toBe(false);
+      expect(behind.asked).toHaveLength(2); // neither of those two looked at the page
+    } finally {
+      await behind.close();
+    }
+
+    // The page has caught up — another deployment got there, or this one arrived late: no issue.
+    const current = await serveData(dataDir);
+    try {
+      const quiet = await run(current.url, failedCheck);
+      expect(quiet.code, quiet.stderr).toBe(0);
+      expect(quiet.stdout).toContain("No alarm: the page has caught up since.");
+      expect(existsSync(gh.called)).toBe(false);
+      expect(existsSync(body)).toBe(false);
+      // A run that never said when its copy was built cannot be shown to have caught up: that is an alarm.
+      const unknown = await run(current.url, { "needs.publish.outputs.built_at": "" });
+      expect(unknown.code, unknown.stderr).toBe(0);
+      expect(opened()[4]).toBe(`Page alert ${today}: the page could not be updated`);
+    } finally {
+      await current.close();
+    }
+
+    // A page that cannot be read: the issue says that it is not known what the page shows.
+    const gone = await serveData(join(p.root, "no-such-folder"));
+    try {
+      const unread = await run(gone.url);
+      expect(unread.code, unread.stderr).toBe(0);
+      expect(opened()[4]).toBe(`Page alert ${today}: the page could not be updated`);
+      expect(readFileSync(body, "utf8")).toContain("- **On the page now:** not known. Looked at just now, the page answered HTTP 404 for its data.\n");
+    } finally {
+      await gone.close();
+    }
+
+    // The command's own flags. A page that takes the call and says nothing is
+    // given as long as it is told and no longer; a mistyped flag is refused
+    // rather than ignored (the words would land where no step looks for them).
+    const told = { PUBLISH: "failure", VERIFY: "skipped", BUILT_AT: builtAt, RUN_URL: "https://github.com/example/tracker/actions/runs/1" };
+    const command = (flags: string): Step => ({ name: "page-alarm", run: `npm run -s ci:page-alarm -- ${flags}`, env: {}, with: {}, keys: {} });
+    const silent = await serveSilence();
+    try {
+      afresh();
+      const started = Date.now();
+      const waited = await p.run(command('--out="$RUNNER_TEMP" --timeout-ms=300'), "schedule", {}, { env: { ...told, SITE_URL: silent.url } });
+      expect(waited.code, waited.stderr).toBe(0);
+      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(readFileSync(body, "utf8")).toContain("- **On the page now:** not known. Looked at just now, the page did not answer within 0.3 s.\n");
+      expect(silent.asked).toHaveLength(1);
+
+      afresh();
+      const mistyped = await p.run(command('--otu="$RUNNER_TEMP"'), "schedule", {}, { env: { ...told, SITE_URL: silent.url } });
+      expect(mistyped.code).toBe(1);
+      expect(mistyped.stderr).toContain("::error::page-alarm does not know --otu. It takes --out=…, --timeout-ms=….");
+      const tooLong = await p.run(command('--out="$RUNNER_TEMP" --timeout-ms=soon'), "schedule", {}, { env: { ...told, SITE_URL: silent.url } });
+      expect(tooLong.code).toBe(1);
+      expect(tooLong.stderr).toContain("::error::--timeout-ms takes a whole number from 1 to 120000, written like this: --timeout-ms=20000");
+      expect(existsSync(body)).toBe(false);
+      expect(silent.asked).toHaveLength(1); // neither of those two looked at the page
+    } finally {
+      await silent.close();
+    }
+  });
+
   it("a site that says nothing does not hold the run, and a mistyped flag is refused rather than ignored", async () => {
     const p = project("silent");
     const look = stepNamed(jobSteps("deploy.yml", "verify"), LIVE);
@@ -838,6 +1063,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       const started = Date.now();
       const silent = await p.run(look, "schedule", handed, { append: " -- --attempts=2 --wait-ms=10 --timeout-ms=300" });
       expect(silent.code).toBe(1);
+      expect(silent.written).toBe("found=unread\n");
       expect(silent.stdout).toContain("Look 1 of 2: the site did not answer within 0.3 s;");
       expect(silent.stderr).toContain(`after 2 looks at ${site.url} the site did not answer within 0.3 s.`);
       // The line opens with what was found: nothing was read, so nothing is said about the page.

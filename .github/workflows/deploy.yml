@@ -125,6 +125,10 @@ jobs:
   verify:
     needs: publish
     runs-on: ubuntu-latest
+    outputs:
+      # What the look found when it failed ("older", "lacks-newest" or
+      # "unread"), for the alarm below.
+      found: ${{ steps.look.outputs.found }}
     steps:
       # The branch as it is now, not the commit this run started from: the
       # newest snapshot on it is what the page has to show.
@@ -137,7 +141,55 @@ jobs:
           cache: npm
       - run: npm ci
       - name: The site serves what was deployed
+        id: look
         env:
           SITE_URL: ${{ needs.publish.outputs.page_url }}
           BUILT_AT: ${{ needs.publish.outputs.built_at }}
         run: npm run -s ci:verify-live
+
+  # A run that cannot publish the site, or cannot see the published copy on
+  # the page, ends red, and that used to be all: on 24 Nov 2026 two runs in a
+  # row ended red here, the page stayed behind for a day, and nothing told
+  # the owner. This job runs only when one of the two jobs before it failed.
+  # It looks at the page once and, unless the page has caught up since, opens
+  # a GitHub issue saying what happened, what the page shows, and that
+  # nothing is lost (scraper/src/page-alarm.ts, which `npm test` covers). An
+  # issue reaches a phone through the GitHub app, as the price alerts do.
+  #
+  # `failure()` and not `always()`: a run that someone cancels is not an
+  # alarm. The job asks for the right to open issues itself, so the two jobs
+  # before it stay without it; the refresh, when it calls this workflow, has
+  # to hand that right on (refresh.yml), or GitHub refuses the whole run.
+  alarm:
+    needs: [publish, verify]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tell the owner the page is behind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ needs.publish.result }}
+          VERIFY: ${{ needs.verify.result }}
+          FOUND: ${{ needs.verify.outputs.found }}
+          BUILT_AT: ${{ needs.publish.outputs.built_at }}
+          SITE_URL: ${{ needs.publish.outputs.page_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
+          if [ -f "$RUNNER_TEMP/page-alarm-body.md" ]; then
+            gh issue create \
+              --title "$(cat "$RUNNER_TEMP/page-alarm-title.txt")" \
+              --body-file "$RUNNER_TEMP/page-alarm-body.md" \
+              --repo "$GITHUB_REPOSITORY"
+          fi

@@ -15,6 +15,7 @@
     "ci:flags": "tsx scraper/src/cli.ts ci-flags",
     "ci:built-at": "tsx scraper/src/cli.ts built-at",
     "ci:verify-live": "tsx scraper/src/cli.ts verify-live",
+    "ci:page-alarm": "tsx scraper/src/cli.ts page-alarm",
     "dev": "npm run build:data && npm run -w web dev",
     "build": "npm run build:data && npm run -w web build",
     "preview": "npm run -w web preview",

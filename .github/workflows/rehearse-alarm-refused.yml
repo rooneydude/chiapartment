@@ -1,0 +1,16 @@
+name: Rehearse the alarm, a caller that does not hand the right on (temporary)
+
+# NOT part of the tracker, and removed before this pull request is merged.
+# This file is MEANT to be refused by GitHub: it calls the workflow whose job
+# asks for the right to open issues, and does not hand that right on. If
+# GitHub refuses it before any job runs, then refresh.yml has to hand the
+# right on to deploy.yml, as it now does, or the whole refresh would be
+# refused the same way.
+on:
+  pull_request:
+
+jobs:
+  called:
+    uses: ./.github/workflows/rehearse-alarm-called.yml
+    permissions:
+      contents: read
