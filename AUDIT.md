@@ -760,6 +760,60 @@ in the browser:
   used: it has only been read about, and a key GitHub refused would stop
   every deployment and, very likely, every refresh with them.
 
+- **30 Nov 2026 — the tracker tells its owner when the page is behind.**
+  On 24 Nov two runs ended red and the page stayed behind for a day (the
+  entry above); the runs said so to anyone who opened them, and nothing
+  said so to the owner. Now the deploy workflow ends with a job that runs
+  only when publishing, or the check after it, failed. It looks at the
+  page once. If the page has caught up since — it serves this run's copy
+  or a later one, with the newest snapshot on the branch, which is what
+  the check itself asks — it opens nothing. Otherwise it opens an issue
+  in the owner's words: what happened, what the page shows now, what the
+  newest prices collected are, that nothing is lost, and what happens
+  next. An issue reaches a phone through the GitHub app, the way the
+  price alerts do.
+
+  The check hands on which of its three findings it made, so the alert
+  can say whether the page showed an older copy, lacked the newest
+  snapshot, or could not be read. The job asks for the right to open
+  issues itself, so the two jobs before it stay without it, and the
+  refresh hands that right on when it calls the deployment.
+
+  How far it is known to work. The words and the "caught up" rule have
+  unit tests; the alarm step's own command is run in a test with
+  stand-ins for the site and for `gh`; the wiring is held whole. 56
+  deliberate breaks of the wiring and the logic were each caught. What
+  no test here can run — whether GitHub runs such a job — was run on
+  GitHub's runners before merging, with stand-ins for the two jobs (pull
+  request 110, run 46468458943):
+
+  - publishing fails, so the check is skipped: the alarm runs;
+  - publishing works and the check fails, having said "older": the alarm
+    runs, and is handed "older" and the time the copy was built (a failed
+    job's outputs do reach the job after it);
+  - nothing fails: the alarm is skipped;
+  - a called workflow whose one job asks for the right to open issues:
+    that job has the right when the caller hands it on (asked to open an
+    issue with no title it was refused for the missing title, HTTP 422),
+    and the job beside it, which asks for nothing, has not (HTTP 403);
+  - a caller that does not hand the right on is refused by GitHub before
+    any job runs (run 46468458960, "startup failure"). This is why
+    refresh.yml hands it on: without that line the whole refresh, scrape
+    included, would be refused.
+
+  And the real command opened one issue, marked as a test (issue 111,
+  closed at once): the token, the right and the call work.
+
+  Not exercised: the real job after a real failure; a run that is
+  cancelled (the alarm is written not to run then, by GitHub's own
+  account of `failure()`); and whether the issue's notification reaches
+  the owner's phone, which only the owner can see.
+
+  Left as they are: a refresh that fails before it has saved anything
+  (it is red, and raises no alarm; nothing of the kind has happened since
+  17 Nov); and a building whose site refuses the tracker, which the price
+  alert already reports from the second night on.
+
 ---
 
 # Previous audit — 8 Sep 2026

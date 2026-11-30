@@ -60,7 +60,11 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   likely unchanged; a red **verify** job means the page is behind or could
   not be read. Neither ever means that data was lost: every snapshot is
   committed before anything is deployed, and the next deployment
-  publishes all of them.
+  publishes all of them. When either job fails, the run's last job tells
+  the owner: it looks at the page once and, unless the page has caught up
+  by then, opens an issue saying what happened, what the page shows, and
+  that nothing is lost (`scraper/src/page-alarm.ts`). An issue reaches a
+  phone through the GitHub app, as the price alerts do.
 - **Weekday brief.** Compiled at build time as
   [`brief.json`](https://rooneydude.github.io/chiapartment/data/brief.json)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
@@ -167,7 +171,9 @@ request. The two tries at publishing are GitHub's own steps under GitHub's
 own conditions, which nothing here can run: the test holds their wiring —
 every step, what it is handed, its conditions, and the permissions at the
 top of the file — and says what each part is for; the pause and the wait
-between the tries are run, with a stand-in for `sleep`. The check that
+between the tries are run, with a stand-in for `sleep`. Whether the alarm
+runs is GitHub's to decide as well, and is held the same way; what the
+alarm does is run, with stand-ins for the site and for `gh`. The check that
 follows a deployment is rehearsed too, against a stand-in for the live
 site: one that serves what was built, one that is a snapshot behind, one
 whose copy arrives a moment late, one built from the wrong commit, and one
