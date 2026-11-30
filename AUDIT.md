@@ -760,59 +760,113 @@ in the browser:
   used: it has only been read about, and a key GitHub refused would stop
   every deployment and, very likely, every refresh with them.
 
-- **30 Nov 2026 — the tracker tells its owner when the page is behind.**
-  On 24 Nov two runs ended red and the page stayed behind for a day (the
-  entry above); the runs said so to anyone who opened them, and nothing
-  said so to the owner. Now the deploy workflow ends with a job that runs
-  only when publishing, or the check after it, failed. It looks at the
-  page once. If the page has caught up since — it serves this run's copy
-  or a later one, with the newest snapshot on the branch, which is what
-  the check itself asks — it opens nothing. Otherwise it opens an issue
-  in the owner's words: what happened, what the page shows now, what the
-  newest prices collected are, that nothing is lost, and what happens
-  next. An issue reaches a phone through the GitHub app, the way the
-  price alerts do.
+- **30 Nov 2026 — the tracker tells its owner when a run could not
+  update the page.** On 24 Nov two runs ended red and the page stayed
+  behind for a day (the entry above); the runs said so to anyone who
+  opened them, and nothing said so to the owner. Now the deploy workflow
+  ends with a job, the page alarm, that runs only when publishing, or
+  the check after it, failed (`scraper/src/page-alarm.ts`).
 
-  The check hands on which of its three findings it made, so the alert
-  can say whether the page showed an older copy, lacked the newest
-  snapshot, or could not be read. The job asks for the right to open
-  issues itself, so the two jobs before it stay without it, and the
-  refresh hands that right on when it calls the deployment.
+  It does not speak at once. Another deployment may be waiting its turn
+  (a merge that also starts a refresh asks for two), so it looks at the
+  page ten times over five minutes and says nothing if the page catches
+  up: if it serves this run's copy or a later one, with the newest
+  snapshot on the branch, which is what the check itself asks. It does
+  not speak twice in a day: when one failure shows in two runs, the
+  second finds the first one's issue and stays silent. Otherwise it
+  opens an issue, "Tracker problem <day>: …", in the owner's words: what
+  happened, what the page shows now, what the newest prices collected
+  are, that nothing is lost, and what happens next. The words go by
+  what the alarm itself reads from the page. After a deployment that
+  changes only the page, the prices on it are the newest there are, and
+  the alarm says "a change to the page could not be published", not
+  that prices are old. An issue reaches a phone where the owner has the
+  GitHub app and watches the repository, as the price alerts do.
 
-  How far it is known to work. The words and the "caught up" rule have
-  unit tests; the alarm step's own command is run in a test with
-  stand-ins for the site and for `gh`; the wiring is held whole. 56
-  deliberate breaks of the wiring and the logic were each caught. What
-  no test here can run — whether GitHub runs such a job — was run on
-  GitHub's runners before merging, with stand-ins for the two jobs (pull
-  request 110, run 46468458943):
+  An alarm must not be what fails silently. It tries three times to
+  open the issue. And the job's last step runs only when a step before
+  it failed — the install, the program, all three tries — and says with
+  `gh` alone that the page may be behind and the alert could not be
+  written.
 
-  - publishing fails, so the check is skipped: the alarm runs;
-  - publishing works and the check fails, having said "older": the alarm
-    runs, and is handed "older" and the time the copy was built (a failed
-    job's outputs do reach the job after it);
-  - nothing fails: the alarm is skipped;
-  - a called workflow whose one job asks for the right to open issues:
-    that job has the right when the caller hands it on (asked to open an
-    issue with no title it was refused for the missing title, HTTP 422),
-    and the job beside it, which asks for nothing, has not (HTTP 403);
-  - a caller that does not hand the right on is refused by GitHub before
-    any job runs (run 46468458960, "startup failure"). This is why
-    refresh.yml hands it on: without that line the whole refresh, scrape
-    included, would be refused.
+  The job asks for the right to open issues itself, so the two jobs
+  before it stay without it; the refresh hands that right on when it
+  calls the deployment.
 
-  And the real command opened one issue, marked as a test (issue 111,
-  closed at once): the token, the right and the call work.
+  How far it is known to work. The words, the "caught up" rule, the one
+  alarm a day and the three tries have unit tests; the alarm step's own
+  command is run in a test with stand-ins for the site, for GitHub's
+  list of issues and for `gh`; the wiring is held whole. 81 deliberate
+  breaks of the wiring and the logic were each caught. Whether GitHub
+  runs such a job is not something a test here can run, so that was run
+  on GitHub's own runners, twice, with stand-ins for the two jobs before
+  it (pull request 110):
+
+  - in a workflow started directly (run 46468458943): publishing fails,
+    so the check is skipped, and the alarm runs; the check fails, and the
+    alarm runs, handed how each job ended and what the publishing job
+    wrote before the other failed; nothing fails, and the alarm is
+    skipped;
+  - inside a called workflow, which is how every refresh runs it (run
+    46485644835): the same three, with the same results;
+  - a called workflow's job that asks for the right to open issues has
+    it when the caller hands it on (asked to open an issue with no title,
+    it was refused for the missing title, HTTP 422), and the job beside
+    it, which asks for nothing, has not (HTTP 403). A caller that does
+    not hand the right on is refused by GitHub before any job runs (run
+    46468458960, "startup failure"): this is why refresh.yml hands it
+    on, for without that line the whole refresh would be refused;
+  - a step that runs only after a failed step did run after one, and did
+    not after none;
+  - the program itself, on a real runner, looked at the real page, asked
+    the real GitHub whether the day's alarm had been raised, and called
+    `gh issue create` with the right title, file and repository — `gh`
+    being a stand-in that time, so that no issue was opened.
+
+  In the first of those runs an earlier form of the program, followed by
+  a `gh issue create` of the same form, did open one issue, marked as a
+  test (issue 111, closed at once): the token, the right and the call
+  work.
 
   Not exercised: the real job after a real failure; a run that is
   cancelled (the alarm is written not to run then, by GitHub's own
-  account of `failure()`); and whether the issue's notification reaches
-  the owner's phone, which only the owner can see.
+  account of `failure()`); the last step with the real `gh`; and whether
+  an issue's notification reaches the owner's phone, which only the
+  owner can see.
 
-  Left as they are: a refresh that fails before it has saved anything
-  (it is red, and raises no alarm; nothing of the kind has happened since
-  17 Nov); and a building whose site refuses the tracker, which the price
-  alert already reports from the second night on.
+  One thing went wrong on the way, and changed the tests. The last step
+  was first written on one line, with a colon and a space inside it
+  ("Tracker problem: the page …"). That is not YAML, and GitHub refuses
+  a workflow file that is not: deploy.yml refused is no deployment and,
+  since the refresh calls it, no refresh. The tests' own reader, which
+  goes line by line, took the line for a command. It was caught here by
+  a second look, not by a test. So every workflow file is now parsed by
+  a YAML parser in the tests (`yaml`, a new development dependency), and
+  what the reader makes of each job and step is compared with what the
+  parser makes of it.
+
+  An independent review (two reviewers; each of nine findings challenged
+  by a third) found no realistic way for a page that is behind to go
+  unreported, and none for the change to stop a refresh or a deployment.
+  What it did find is in the paragraphs above: two issues for one
+  failure, an alarm half a minute before a waiting deployment put the
+  page right, one try and nothing behind it, old prices spoken of when
+  only the page had changed, a title too like a price alert's, a first
+  rehearsal that had left the called workflow out.
+
+  Left as they are:
+
+  - A refresh that fails before it has saved anything is red and raises
+    no alarm, and neither does a day on which no refresh starts at all.
+    The alarm is for a run that got as far as publishing.
+  - A job that GitHub itself stops at its time limit ends "cancelled",
+    which is not an alarm; and until it is stopped (six hours) a hung
+    publishing job holds the queue.
+  - Nothing closes the issue, or says when the page is right again: the
+    next refresh puts the page right, and the dashboard shows when its
+    data is from.
+  - A building whose site refuses the tracker is reported by the price
+    alert, from the second night on.
 
 ---
 

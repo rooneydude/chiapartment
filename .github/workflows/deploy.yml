@@ -168,7 +168,7 @@ jobs:
     steps:
       # The branch as it is now: the newest snapshot on it is what the alarm
       # reports. The job's token is not left in the checkout: only the two
-      # steps that open an issue are handed it.
+      # steps that may open an issue are handed it.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
