@@ -166,13 +166,15 @@ try {
     }
     // The deploy workflow's last job, the page alarm, which runs when
     // publishing or the check after it failed: it watches the page for a few
-    // minutes and, unless the page catches up or today's alarm has been
-    // raised already, opens the issue that tells the owner. Exit 0 in each of
-    // those cases; non-zero only if the issue could not be opened.
+    // minutes and, unless the page catches up or the same has been said
+    // already today, opens the issue that tells the owner. Exit 0 in each of
+    // those cases; non-zero if the issue could not be opened, and when it is
+    // called wrongly (a flag it does not know, a hand-over that does not say
+    // how the two jobs ended, or in which neither failed).
     case "page-alarm": {
       const { DEFAULT_LOOKS, DEFAULT_WAIT_MS, runPageAlarm } = await import("./page-alarm");
       const { DEFAULT_TIMEOUT_MS } = await import("./verify-live");
-      const known = ["out", "looks", "wait-ms", "timeout-ms"];
+      const known = ["out", "looks", "wait-ms", "timeout-ms", "retry-ms"];
       for (const name of flags.keys()) {
         if (!known.includes(name)) throw new Error(`page-alarm does not know --${name}. It takes ${known.map((k) => `--${k}=…`).join(", ")}.`);
       }
@@ -180,10 +182,14 @@ try {
       // folder, is refused: the words would land where nothing looks for them.
       const outFlag = flags.get("out");
       if (typeof outFlag !== "string" || outFlag.trim() === "") throw new Error("page-alarm needs a folder to write the issue's words into, written like this: --out=/some/folder");
+      // For rehearsals: one pause, in place of the two the job keeps before
+      // the second and the third try at opening the issue.
+      const retryMs = flags.get("retry-ms") === undefined ? null : numberFlag("retry-ms", 15_000, 0, 600_000);
       await runPageAlarm(root, outFlag, process.env, {
         looks: numberFlag("looks", DEFAULT_LOOKS, 1, 60),
         waitMs: numberFlag("wait-ms", DEFAULT_WAIT_MS, 0, 600_000),
         timeoutMs: numberFlag("timeout-ms", DEFAULT_TIMEOUT_MS, 1, 120_000),
+        ...(retryMs === null ? {} : { pausesMs: [retryMs, retryMs] }),
       });
       break;
     }
@@ -201,7 +207,7 @@ try {
     }
     default:
       console.error(
-        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n]`,
+        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n] [--retry-ms=n]`,
       );
       process.exit(2);
   }

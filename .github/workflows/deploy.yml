@@ -147,8 +147,8 @@ jobs:
   # 2026 two runs in a row ended red here, the page stayed behind for a day,
   # and nothing told the owner. This job runs only when one of the two jobs
   # before it failed. It watches the page for a few minutes, in case another
-  # deployment is on its way; if the page does not catch up, and today's
-  # alarm has not been raised already, it opens a GitHub issue saying what
+  # deployment is on its way; if the page does not catch up, and the same
+  # has not been said already today, it opens a GitHub issue saying what
   # happened, what the page shows, and that nothing is lost
   # (scraper/src/page-alarm.ts, which `npm test` covers). An issue reaches a
   # phone where the owner has the GitHub app and watches the repository, as
@@ -178,6 +178,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The program keeps its own time: twenty seconds for a look at the
+      # page, ten for a question to GitHub, a minute for a try at opening the
+      # issue — about twelve minutes if every one of them runs out.
       - name: Tell the owner the page is behind
         env:
           GH_TOKEN: ${{ github.token }}

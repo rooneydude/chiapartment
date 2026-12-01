@@ -171,14 +171,16 @@ function standInForSleep(p: Project): { path: string; slept: string } {
 
 /**
  * A stand-in for `gh` that writes down every call, one after another, and
- * answers as `gh issue create` does: with the new issue's address.
+ * answers as `gh issue create` does: with the new issue's address. With
+ * GH_FAILS set it fails instead, as `gh` does: those words on its error
+ * stream, and a status that is not 0.
  */
 function standInForGhThatCounts(p: Project): { path: string; called: string; calls: () => string[][] } {
   const bin = join(p.root, ".stand-in-gh-counting");
   mkdirSync(bin);
   writeFileSync(
     join(bin, "gh"),
-    '#!/usr/bin/env bash\n{ printf -- "--- token=%s\\n" "$GH_TOKEN"; printf "%s\\n" "$@"; } >> "$GH_CALLED"\necho "https://github.com/example/tracker/issues/121"\n',
+    '#!/usr/bin/env bash\n{ printf -- "--- token=%s\\n" "$GH_TOKEN"; printf "%s\\n" "$@"; } >> "$GH_CALLED"\nif [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi\necho "https://github.com/example/tracker/issues/121"\n',
   );
   chmodSync(join(bin, "gh"), 0o755);
   const called = join(p.temp, "gh-calls.txt");
@@ -550,6 +552,9 @@ describe("the refresh workflow keeps no logic of its own", () => {
     expect(alarm.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "npm ci", TELL_THE_OWNER, SAY_THAT_MUCH]);
     expect(alarm.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}", "persist-credentials": "false" }, { "node-version": "22", cache: "npm" }, {}, {}, {}]);
     const tell = stepNamed(alarm.steps, ALARM);
+    // No time limit here: the program keeps its own for everything it waits
+    // for (a look, a question to GitHub, a try at opening the issue), about
+    // twelve minutes if every one runs out.
     expect(tell.keys).toEqual({ name: ALARM });
     // One command, with no flag but where to write: how long it watches the
     // page and how often it tries to open the issue are the program's own.
@@ -951,8 +956,13 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     }
   });
 
-  it("after a failed deployment the page alarm opens one issue that says what the page shows; none once the page has caught up, and none twice in a day", async () => {
-    const p = project("alarm");
+  /**
+   * The alarm's step, run as the job runs it, with stand-ins for the site,
+   * for GitHub's list of issues and for `gh`. `today` is the day in Chicago
+   * that the alarm's titles carry.
+   */
+  async function rehearseTheAlarm(name: string, today: string): Promise<void> {
+    const p = project(name);
     // Two snapshots on the branch, as on 24 Nov 2026, and the site's data compiled from them.
     const OLD = "2026-11-23T17:01:39Z"; // 11:01 AM in Chicago
     const NEW = "2026-11-24T23:29:46Z"; // 5:29 PM in Chicago
@@ -974,15 +984,15 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const gh = standInForGhThatCounts(p);
     const title = join(p.temp, "page-alarm-title.txt");
     const body = join(p.temp, "page-alarm-body.md");
-    const today = chicagoDate(new Date());
     const failedCheck = { "needs.publish.result": "success", "needs.verify.result": "failure" };
     /**
      * The step, after a run whose publishing failed (so its check was
      * skipped); `over` changes how the run went. The command is the
-     * workflow's own, with the watching shortened: two looks, a moment
-     * apart, where the job waits five minutes.
+     * workflow's own, with the watching shortened unless `flags` says
+     * otherwise: two looks, a moment apart, where the job waits five
+     * minutes.
      */
-    const run = (site: string, github: string, over: Record<string, string> = {}, flags = " --looks=2 --wait-ms=20"): Promise<Ran> => {
+    const run = (site: string, github: string, over: Record<string, string> = {}, flags = " --looks=2 --wait-ms=20", env: Record<string, string> = {}): Promise<Ran> => {
       rmSync(gh.called, { force: true });
       const handed = {
         "github.token": "stand-in-token",
@@ -995,18 +1005,31 @@ describe("the job from start to compiled data, command by command", { timeout: 3
         "github.run_id": "45510402909",
         ...over,
       };
-      return p.run(tell, "schedule", handed, { env: { GH_CALLED: gh.called, GITHUB_API_URL: github }, path: gh.path, append: flags });
+      return p.run(tell, "schedule", handed, { env: { GH_CALLED: gh.called, GITHUB_API_URL: github, ...env }, path: gh.path, append: flags });
     };
+    const OLD_COPY = `a copy built at ${earlier}, from the snapshot of ${OLD}`;
 
-    const none = await serveIssues([{ number: 109, title: "Price alert 2026-11-29: 1 error" }]);
+    const none = await serveIssues([{ number: 109, title: "Price alert 2026-11-29: 1 error", body: "…" }]);
     const behind = await serveData(dataDir, { "config.json": before });
     try {
       // Publishing failed and the page stays on the old copy: it is looked at twice, and one issue is opened, in the owner's words.
       const failed = await run(behind.url, none.url);
       expect(failed.code, failed.stderr).toBe(0);
       expect(behind.asked).toHaveLength(2);
-      expect(failed.stdout).toContain("Look 1 of 2: the page has not caught up; looking again in 0 s, in case a deployment is on its way.");
-      expect(failed.stdout).toContain(`Alarm: Tracker problem ${today}: the page could not be updated`);
+      // The run's log, whole: what it is held to, each look as it was found, what GitHub answered, the alarm, and what `gh` said.
+      expect(failed.stdout).toBe(
+        [
+          "Up to 2 looks at the page, 0.02 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.",
+          `The page has caught up when it serves this run's copy (built at ${builtAt}) or a later one, with the newest snapshot on the branch (${NEW}).`,
+          `Look 1 of 2: the page serves ${OLD_COPY}.`,
+          "It has not caught up; looking again in 0.02 s, in case a deployment is on its way.",
+          `Look 2 of 2: the page serves ${OLD_COPY}.`,
+          "GitHub was asked whether this has been said already today: it has not.",
+          `Alarm: Tracker problem ${today}: the page could not be updated`,
+          "https://github.com/example/tracker/issues/121",
+          "",
+        ].join("\n"),
+      );
       expect(gh.calls()).toEqual([["token=stand-in-token", "issue", "create", "--title", `Tracker problem ${today}: the page could not be updated`, "--body-file", body, "--repo", "example/tracker"]]);
       expect(readFileSync(title, "utf8")).toBe(`Tracker problem ${today}: the page could not be updated`);
       expect(readFileSync(body, "utf8")).toBe(
@@ -1021,27 +1044,37 @@ describe("the job from start to compiled data, command by command", { timeout: 3
           "",
         ].join("\n"),
       );
-      // GitHub was asked once whether today's alarm had been raised already, about this repository.
+      // GitHub was asked once whether this had been said already, about this repository.
       expect(none.asked).toHaveLength(1);
       expect(none.asked[0]).toMatch(/^\/repos\/example\/tracker\/issues\?state=all&per_page=100&since=/);
 
-      // The check failed: said by what the page shows.
-      const stale = await run(behind.url, none.url, failedCheck);
-      expect(stale.code, stale.stderr).toBe(0);
-      expect(gh.calls()).toHaveLength(1);
-      expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: the page is not showing the newest prices`);
-
-      // Today's alarm has been raised already (by the other run of a merge, say): no second issue.
-      const told = await serveIssues([{ number: 121, title: `Tracker problem ${today}: the page could not be updated` }]);
+      // The same failure shows in a second run (the other run of a merge, say), which would say the same: no second issue.
+      // The issue is as the first run opened it: its title, and its words with that run's own address in the line of links.
+      const said = { number: 121, title: readFileSync(title, "utf8"), body: readFileSync(body, "utf8").replace("/runs/45510402909", "/runs/45510402000") };
+      const told = await serveIssues([said]);
       try {
-        const second = await run(behind.url, told.url, failedCheck);
+        const second = await run(behind.url, told.url);
         expect(second.code, second.stderr).toBe(0);
-        expect(second.stdout).toContain("No second alarm: today's has been raised already (issue 121).");
+        expect(second.stdout).toContain("No second alarm: the same has been said already today (issue 121).");
         expect(gh.calls()).toEqual([]);
         expect(existsSync(body)).toBe(false); // and nothing left of the alarm before it
+        // Another kind of failure on the same day is not held back by it: the check failed, said by what the page shows.
+        const stale = await run(behind.url, told.url, failedCheck);
+        expect(stale.code, stale.stderr).toBe(0);
+        expect(gh.calls()).toHaveLength(1);
+        expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: the page is not showing the newest prices`);
       } finally {
         await told.close();
       }
+
+      // A `gh` that fails, every time: three tries, and then the step ends red — which is what makes the job's last step speak.
+      const failing = await run(behind.url, none.url, {}, " --looks=1 --retry-ms=20", { GH_FAILS: "HTTP 502: Bad Gateway" });
+      expect(failing.code).toBe(1);
+      expect(gh.calls()).toHaveLength(3);
+      expect(failing.stdout).toContain("then up to 3 tries at opening the issue, after pauses of 0.02 s and 0.02 s.");
+      expect(failing.stdout).toContain("Opening the issue failed (try 1 of 3): HTTP 502: Bad Gateway\n");
+      expect(failing.stdout).toContain("Opening the issue failed (try 3 of 3): HTTP 502: Bad Gateway\n");
+      expect(failing.stderr).toContain("::error::The issue could not be opened in 3 tries (HTTP 502: Bad Gateway).");
 
       // Asked after a run in which nothing failed, it refuses and opens nothing: the job's condition is broken, not the page.
       const looked = behind.asked.length;
@@ -1058,7 +1091,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       // The command's own flags: a mistyped one is refused rather than ignored, and so is a missing folder to write into.
       const mistyped = await run(behind.url, none.url, {}, " --loks=2");
       expect(mistyped.code).toBe(1);
-      expect(mistyped.stderr).toContain("::error::page-alarm does not know --loks. It takes --out=…, --looks=…, --wait-ms=…, --timeout-ms=….");
+      expect(mistyped.stderr).toContain("::error::page-alarm does not know --loks. It takes --out=…, --looks=…, --wait-ms=…, --timeout-ms=…, --retry-ms=….");
       const tooMany = await run(behind.url, none.url, {}, " --looks=61");
       expect(tooMany.code).toBe(1);
       expect(tooMany.stderr).toContain("::error::--looks takes a whole number from 1 to 60, written like this: --looks=10");
@@ -1078,7 +1111,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       const quiet = await run(late.url, none.url, failedCheck);
       expect(quiet.code, quiet.stderr).toBe(0);
       expect(late.asked).toHaveLength(2);
-      expect(quiet.stdout).toContain("No alarm: the page has caught up (look 2).");
+      expect(quiet.stdout).toContain(`Look 2 of 2: the page serves a copy built at ${builtAt}, from the snapshot of ${NEW}.\nNo alarm: the page has caught up (look 2).\n`);
       expect(gh.calls()).toEqual([]);
       expect(existsSync(body)).toBe(false);
     } finally {
@@ -1087,15 +1120,41 @@ describe("the job from start to compiled data, command by command", { timeout: 3
 
     const current = await serveData(dataDir);
     try {
-      // A run that never said when its copy was built cannot be shown to have caught up: one look, and an alarm
-      // that does not speak of old prices, because the page shows the newest.
+      // The command exactly as the workflow writes it — no flag but where to write — on a page that has caught up. It
+      // stops at the first look, and has said first what it would have kept to: ten looks half a minute apart, twenty
+      // seconds for each, and its three tries. (Every other run here shortens the watch; this one holds the job's own.)
+      const asWritten = await run(current.url, none.url, {}, "");
+      expect(asWritten.code, asWritten.stderr).toBe(0);
+      expect(asWritten.stdout.split("\n")[0]).toBe("Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.");
+      expect(asWritten.stdout).toContain("No alarm: the page has caught up (look 1).\n");
+      expect(gh.calls()).toEqual([]);
+
+      // A run that failed before it built its copy never said when that was built. It is watched all the same, held to
+      // the moment the alarm began. This page's copy was built before that, so the alarm is raised — and it does not
+      // speak of old prices, because the page shows the newest.
+      const lookedSoFar = current.asked.length;
       const unknown = await run(current.url, none.url, { "needs.publish.outputs.built_at": "" });
       expect(unknown.code, unknown.stderr).toBe(0);
-      expect(current.asked).toHaveLength(1);
-      expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: a change to the page could not be published`);
+      expect(current.asked).toHaveLength(lookedSoFar + 2);
+      expect(unknown.stdout).toMatch(
+        /\nThe page has caught up when it serves a copy built after this alarm began to watch \(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\): the run failed before it had built its own, with the newest snapshot on the branch \(2026-11-24T23:29:46Z\)\.\n/,
+      );
+      expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: a newer copy of the page could not be published`);
       expect(readFileSync(body, "utf8")).toContain("- **On the page now:** the newest prices collected (Nov 24, 5:29 PM, Chicago time).\n");
     } finally {
       await current.close();
+    }
+
+    // …and when a later deployment's copy is on the page — built after the alarm began to watch — such a run's page has caught up.
+    const afterwards = JSON.stringify({ ...config, health: { ...config.health, generated: new Date(Date.now() + 3_600_000).toISOString() } });
+    const landed = await serveData(dataDir, { "config.json": afterwards });
+    try {
+      const quiet = await run(landed.url, none.url, { "needs.publish.outputs.built_at": "" });
+      expect(quiet.code, quiet.stderr).toBe(0);
+      expect(quiet.stdout).toContain("No alarm: the page has caught up (look 1).\n");
+      expect(gh.calls()).toEqual([]);
+    } finally {
+      await landed.close();
     }
 
     // A page that cannot be read: the issue says that it is not known what the page shows.
@@ -1141,6 +1200,22 @@ describe("the job from start to compiled data, command by command", { timeout: 3
         "example/tracker",
       ],
     ]);
+  }
+
+  it("after a failed deployment the page alarm opens one issue that says what the page shows; none once the page has caught up, and none that says the same again", async () => {
+    // The alarm's titles carry the day in Chicago, taken from this machine's
+    // clock, which no flag of the command replaces. A rehearsal that ran
+    // across midnight there cannot know which day each title got: it is done
+    // again, and any other failure is a failure.
+    for (let go = 1; ; go++) {
+      const day = chicagoDate(new Date());
+      try {
+        await rehearseTheAlarm(`alarm-${go}`, day);
+        return;
+      } catch (error) {
+        if (chicagoDate(new Date()) === day) throw error;
+      }
+    }
   });
 
   it("a site that says nothing does not hold the run, and a mistyped flag is refused rather than ignored", async () => {

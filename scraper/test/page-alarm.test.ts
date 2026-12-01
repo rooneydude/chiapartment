@@ -1,20 +1,24 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   alreadyTold,
+  ASK_TIMEOUT_MS,
   caughtUp,
   chicagoMoment,
   DEFAULT_LOOKS,
   DEFAULT_WAIT_MS,
   FALLBACK_TITLE,
+  GH_TIMEOUT_MS,
+  ghWithin,
   OPEN_PAUSES_MS,
   OPEN_TRIES,
   openIssue,
   pageAlarm,
   runPageAlarm,
   titleStart,
+  whatItSays,
   type PageAlarmInput,
   type RunGh,
   type Seen,
@@ -77,21 +81,24 @@ describe("what the alarm says", () => {
     });
   });
 
-  it("does not speak of old prices when the page shows the newest: what is missing then is a change to the page itself", () => {
-    // A deployment after a merge that changed only the code: an older copy, with the newest snapshot in it.
+  it("does not speak of old prices when the page shows the newest, nor claim that a change to the page was lost", () => {
+    // A deployment after a merge that changed only the code — or only the notes, in which case no visitor would
+    // see a difference: an older copy, with the newest snapshot in it. "A newer copy" is true of both; "at most".
     const codeOnly = serving(OLD_BUILD, NEWEST);
     expect(said({ live: codeOnly })).toEqual({
-      title: "Tracker problem 2026-11-24: a change to the page could not be published",
-      opening: "**The apartment page may be behind.** This run could not publish the page. The prices on it are the newest there are; what did not get out is a change to the page itself.",
+      title: "Tracker problem 2026-11-24: a newer copy of the page could not be published",
+      opening:
+        "**The apartment page may be behind.** This run could not publish a newer copy of the page. The prices on the page are the newest there are; at most, a change to the page itself did not get out.",
       list: ["- **On the page now:** the newest prices collected (Nov 24, 5:29 PM, Chicago time).", NEXT],
     });
     expect(said({ ...failedCheck, live: codeOnly })).toEqual({
-      title: "Tracker problem 2026-11-24: a change to the page has not appeared",
-      opening: "**The apartment page may be behind.** The page was published, but it is still serving an older copy. The prices on it are the newest there are.",
+      title: "Tracker problem 2026-11-24: a newer copy of the page has not appeared",
+      opening:
+        "**The apartment page may be behind.** The page was published, but it is still serving an older copy. The prices on it are the newest there are; at most, a change to the page itself has not appeared.",
       list: ["- **On the page now:** the newest prices collected (Nov 24, 5:29 PM, Chicago time).", NEXT],
     });
     // A page ahead of the branch (it cannot be, but if it says so): still "the newest", never "older".
-    expect(said({ ...failedCheck, live: serving(OLD_BUILD, "2026-11-25T02:02:23Z") }).title).toBe("Tracker problem 2026-11-24: a change to the page has not appeared");
+    expect(said({ ...failedCheck, live: serving(OLD_BUILD, "2026-11-25T02:02:23Z") }).title).toBe("Tracker problem 2026-11-24: a newer copy of the page has not appeared");
   });
 
   it("says after a failed check what its own look at the page shows, and no more", () => {
@@ -164,7 +171,7 @@ describe("what the alarm says", () => {
     // In summer Chicago is five hours behind, not six.
     expect(chicagoMoment("2026-07-04T13:05:00Z")).toBe("Jul 4, 8:05 AM");
     expect(chicagoMoment(new Date("2026-11-25T05:59:59Z"))).toBe("Nov 24, 11:59 PM");
-    // The issue the workflow opens when this program could not run carries no date: it is never taken for the day's alarm.
+    // The issue the workflow opens when this program could not run carries no date: it is never taken for an alarm of this program's.
     expect(FALLBACK_TITLE).toBe("Tracker problem: the page may be behind, and the alert about it could not be written");
     expect(FALLBACK_TITLE.startsWith(titleStart(NOW))).toBe(false);
   });
@@ -229,87 +236,177 @@ describe("no alarm when the page has caught up", () => {
   });
 });
 
-/** A stand-in for the web: the site's data file at SITE (or wherever asked), GitHub's list of issues at its API. Writes down what it was asked. */
+/** A page that cannot be reached: Node's fetch throws, with its reason behind a bare "fetch failed". */
+const UNREACHABLE: Seen = { seen: "could not be reached" };
+
+/**
+ * A stand-in for the web: the site's data file at SITE (or wherever asked),
+ * GitHub's list of issues at its API. Writes down what it was asked. `site`
+ * is what each look finds, the last entry for every look after it; `issues`
+ * is GitHub's answer, or what makes it from the number of the question.
+ */
 function web(opts: { site?: Seen[] | Seen; issues?: unknown; issuesStatus?: number } = {}) {
   const asked: string[] = [];
   const tokens: string[] = [];
   const copies = opts.site === undefined ? [behind] : Array.isArray(opts.site) ? opts.site : [opts.site];
   let looks = 0;
+  let questions = 0;
   const doFetch = (async (url: URL | string, init?: RequestInit) => {
     const address = String(url);
     asked.push(address);
     if (address.includes("/issues?")) {
       tokens.push(String((init?.headers as Record<string, string> | undefined)?.["authorization"] ?? ""));
-      return new Response(JSON.stringify(opts.issues ?? []), { status: opts.issuesStatus ?? 200, headers: { "content-type": "application/json" } });
+      questions++;
+      const issues = typeof opts.issues === "function" ? (opts.issues as (question: number) => unknown)(questions) : (opts.issues ?? []);
+      return new Response(JSON.stringify(issues), { status: opts.issuesStatus ?? 200, headers: { "content-type": "application/json" } });
     }
     const copy = copies[Math.min(looks++, copies.length - 1)]!;
+    if (copy === UNREACHABLE) throw Object.assign(new TypeError("fetch failed"), { cause: new Error("getaddrinfo ENOTFOUND example.github.io") });
     if (!("copy" in copy)) return new Response("no", { status: 503 });
     return new Response(JSON.stringify({ health: { generated: copy.copy.builtAt, latestSnapshot: copy.copy.latestSnapshot } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
-  return { fetch: doFetch, asked, tokens, lookedAt: () => asked.filter((a) => a.includes("/data/config.json")) };
+  return {
+    fetch: doFetch,
+    asked,
+    tokens,
+    lookedAt: () => asked.filter((a) => a.includes("/data/config.json")),
+    questions: () => asked.filter((a) => a.includes("/issues?")),
+  };
 }
 const GITHUB = { GH_TOKEN: "stand-in-token", GITHUB_REPOSITORY: "example/tracker", GITHUB_API_URL: "https://api.github.example" };
+/** The same alarm as another run wrote it: only the run's own address, in the line of links, differs. */
+const OTHER_RUN = "https://github.com/example/tracker/actions/runs/45510402000";
 
-describe("one alarm a day", () => {
-  const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({ number, title, ...extra });
+describe("the same thing is not said twice in a day", () => {
+  /** The alarm of 24 Nov: "the page could not be updated", with what the page shows and what was collected. */
+  const ALARM = pageAlarm(input())!;
+  const SAME = ALARM.body.replace(RUN, OTHER_RUN);
+  /** An issue as GitHub lists it. */
+  const issue = (number: number, title: string, body: string | null, extra: Record<string, unknown> = {}) => ({ number, title, body, ...extra });
+  const told = (issues: unknown, alarm = ALARM, now = NOW): Promise<number | null> => alreadyTold(GITHUB, now, alarm, { fetch: web({ issues }).fetch });
 
-  it("asks GitHub for the issues of the last day and a half, with its token, and finds today's alarm among them", async () => {
-    const net = web({
-      issues: [
-        issue(120, "Price alert 2026-11-24: 1 drop"),
-        issue(119, "Tracker problem 2026-11-24: the page could not be updated"),
-        issue(118, "Tracker problem 2026-11-23: the page could not be updated"),
-      ],
-    });
-    expect(await alreadyTold(GITHUB, NOW, { fetch: net.fetch })).toBe(119);
+  it("goes by an alarm's words without the line of links under them", () => {
+    expect(SAME).not.toBe(ALARM.body);
+    expect(whatItSays(ALARM.body)).toBe(
+      [
+        "**The apartment page may be behind.** This run could not publish the page.",
+        "",
+        "- **On the page now:** prices collected Nov 23, 11:01 AM, Chicago time.",
+        "- **Newest prices collected:** Nov 24, 5:29 PM, Chicago time. They are saved in the tracker's history: nothing is lost.",
+        NEXT,
+      ].join("\n"),
+    );
+    expect(whatItSays(SAME)).toBe(whatItSays(ALARM.body));
+    // As GitHub may hand a body back: other line ends, nothing after the last line.
+    expect(whatItSays(SAME.replace(/\n/g, "\r\n").trimEnd())).toBe(whatItSays(ALARM.body));
+    // Words with no line of links under them are taken whole.
+    expect(whatItSays("One paragraph.\n")).toBe("One paragraph.");
+    expect(whatItSays("")).toBe("");
+  });
+
+  it("asks GitHub for the issues of the last day and a half, with its token, and finds the one that says the same under the same title", async () => {
+    const net = web({ issues: [issue(120, "Price alert 2026-11-24: 1 drop", "…"), issue(119, ALARM.title, SAME), issue(118, "Tracker problem 2026-11-23: the page could not be updated", SAME)] });
+    const said: string[] = [];
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: net.fetch, log: (line) => said.push(line) })).toBe(119);
     expect(net.asked).toEqual(["https://api.github.example/repos/example/tracker/issues?state=all&per_page=100&since=2026-11-23T11%3A33%3A00.000Z"]);
     expect(net.tokens).toEqual(["Bearer stand-in-token"]);
+    expect(said).toEqual([]);
+    // A closed issue has said it all the same.
+    expect(await told([issue(119, ALARM.title, SAME, { state: "closed" })])).toBe(119);
+    expect(await told([issue(119, ALARM.title, SAME.replace(/\n/g, "\r\n").trimEnd())])).toBe(119);
+    // The day is in the title, and it is Chicago's: at 02:00 UTC on the 25th an alarm is still dated the 24th…
+    const at = (when: string) => pageAlarm(input({ now: new Date(when) }))!;
+    expect(await told([issue(9, ALARM.title, SAME)], at("2026-11-25T02:00:00Z"), new Date("2026-11-25T02:00:00Z"))).toBe(9);
+    // …and at 06:00 UTC it is dated the 25th, and yesterday's does not stand in for it.
+    expect(await told([issue(9, ALARM.title, SAME)], at("2026-11-25T06:00:00Z"), new Date("2026-11-25T06:00:00Z"))).toBeNull();
   });
 
-  it("does not take for today's alarm: yesterday's, a price alert, a pull request, the fallback issue, or a title that only mentions one", async () => {
+  it("is not held back by an alarm that said something else: other prices, another kind of failure, another day", async () => {
+    // Prices collected since, which the page does not show either: the same title over other words.
+    const later = pageAlarm(input({ newestSnapshot: "2026-11-25T02:02:23Z" }))!;
+    expect(later.title).toBe(ALARM.title);
+    expect(await told([issue(119, ALARM.title, SAME)], later)).toBeNull();
+    // A morning's "the prices on the page are the newest there are" does not stand over an evening's prices that could not be published.
+    const morning = pageAlarm(input({ live: serving(OLD_BUILD, NEWEST) }))!;
+    expect(await told([issue(119, morning.title, morning.body)])).toBeNull();
+    // The check failed, where now publishing has: another kind of failure, under another title.
+    const check = pageAlarm(input({ ...failedCheck }))!;
+    expect(await told([issue(119, check.title, check.body)])).toBeNull();
+    // Yesterday's alarm, word for word (the page still behind, nothing collected since): today it is said again.
+    expect(await told([issue(118, "Tracker problem 2026-11-23: the page could not be updated", SAME)])).toBeNull();
+    // Both are asked for, the title and the words: either alone is not it.
+    expect(await told([issue(119, ALARM.title, SAME.replace("11:01 AM", "11:02 AM"))])).toBeNull();
+    expect(await told([issue(119, check.title, SAME)])).toBeNull();
+  });
+
+  it("does not take for it: a pull request, the workflow's own last word, an issue with no words or no number, a title that only mentions it", async () => {
+    const said: string[] = [];
     const net = web({
       issues: [
-        issue(1, "Tracker problem 2026-11-23: the page could not be updated"),
-        issue(2, "Price alert 2026-11-24: 1 drop"),
-        issue(3, "Tracker problem 2026-11-24: fix the alarm", { pull_request: { url: "x" } }),
-        issue(4, "Tracker problem: the page may be behind, and the alert about it could not be written"),
-        issue(5, "Re: Tracker problem 2026-11-24: the page could not be updated"),
-        { title: "Tracker problem 2026-11-24: an issue with no number" },
-        { number: 7, title: 42 },
+        issue(3, ALARM.title, SAME, { pull_request: { url: "x" } }),
+        issue(4, FALLBACK_TITLE, SAME),
+        issue(5, `Re: ${ALARM.title}`, SAME),
+        issue(6, ALARM.title, null),
+        issue(7, ALARM.title, ""),
+        { title: ALARM.title, body: SAME },
+        { number: 8, title: 42, body: SAME },
+        { number: "9", title: ALARM.title, body: SAME },
       ],
     });
-    expect(await alreadyTold(GITHUB, NOW, { fetch: net.fetch })).toBeNull();
-    // The day is Chicago's: at 02:00 UTC on the 25th an alarm dated the 24th is still today's.
-    const late = web({ issues: [issue(9, "Tracker problem 2026-11-24: the page could not be updated")] });
-    expect(await alreadyTold(GITHUB, new Date("2026-11-25T02:00:00Z"), { fetch: late.fetch })).toBe(9);
-    expect(await alreadyTold(GITHUB, new Date("2026-11-25T06:00:00Z"), { fetch: late.fetch })).toBeNull();
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: net.fetch, log: (line) => said.push(line) })).toBeNull();
+    // That GitHub answered, and what, is in the run's log.
+    expect(said).toEqual(["GitHub was asked whether this has been said already today: it has not."]);
   });
 
-  it("takes the alarm not to have been raised when GitHub cannot be asked, and says why: an alarm too many is better than none", async () => {
+  it("takes it not to have been said when GitHub cannot be asked, and says why: an alarm too many is better than none", async () => {
     const reasons: string[] = [];
     const log = (line: string) => reasons.push(line);
-    expect(await alreadyTold(GITHUB, NOW, { fetch: web({ issuesStatus: 502 }).fetch, log })).toBeNull();
-    expect(await alreadyTold(GITHUB, NOW, { fetch: web({ issues: { message: "not a list" } }).fetch, log })).toBeNull();
+    const there = [issue(119, ALARM.title, SAME)];
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: web({ issues: there, issuesStatus: 502 }).fetch, log })).toBeNull();
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: web({ issues: { message: "not a list" } }).fetch, log })).toBeNull();
     const down = (async () => {
       throw new TypeError("fetch failed");
     }) as unknown as typeof fetch;
-    expect(await alreadyTold(GITHUB, NOW, { fetch: down, log })).toBeNull();
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: down, log })).toBeNull();
     expect(reasons).toEqual([
-      "GitHub could not be asked whether today's alarm has been raised already (HTTP 502): it is taken not to have been.",
-      "GitHub could not be asked whether today's alarm has been raised already (the answer is not a list of issues): it is taken not to have been.",
-      "GitHub could not be asked whether today's alarm has been raised already (fetch failed): it is taken not to have been.",
+      "GitHub could not be asked whether this has been said already today (HTTP 502): it is taken not to have been.",
+      "GitHub could not be asked whether this has been said already today (the answer is not a list of issues): it is taken not to have been.",
+      "GitHub could not be asked whether this has been said already today (fetch failed): it is taken not to have been.",
     ]);
     // No token, or no repository named: not asked at all.
-    const net = web({ issues: [issue(1, "Tracker problem 2026-11-24: x")] });
+    const net = web({ issues: there });
     reasons.length = 0;
-    expect(await alreadyTold({ ...GITHUB, GH_TOKEN: "" }, NOW, { fetch: net.fetch, log })).toBeNull();
-    expect(await alreadyTold({ ...GITHUB, GITHUB_REPOSITORY: undefined }, NOW, { fetch: net.fetch, log })).toBeNull();
+    expect(await alreadyTold({ ...GITHUB, GH_TOKEN: "" }, NOW, ALARM, { fetch: net.fetch, log })).toBeNull();
+    expect(await alreadyTold({ ...GITHUB, GITHUB_REPOSITORY: undefined }, NOW, ALARM, { fetch: net.fetch, log })).toBeNull();
     expect(net.asked).toEqual([]);
-    expect(reasons[0]).toBe("GitHub was not asked whether today's alarm has been raised already (no token, or no repository named): it is taken not to have been.");
+    expect(reasons[0]).toBe("GitHub was not asked whether this has been said already today (no token, or no repository named): it is taken not to have been.");
     // With no address given for GitHub, its own.
     const real = web({});
-    await alreadyTold({ ...GITHUB, GITHUB_API_URL: "" }, NOW, { fetch: real.fetch });
+    await alreadyTold({ ...GITHUB, GITHUB_API_URL: "" }, NOW, ALARM, { fetch: real.fetch });
     expect(real.asked[0]).toMatch(/^https:\/\/api\.github\.com\/repos\/example\/tracker\/issues\?/);
+  });
+
+  it("gives GitHub ten seconds to answer, and no longer", async () => {
+    expect(ASK_TIMEOUT_MS).toBe(10_000);
+    /** A GitHub that answers after a while, unless it is told to stop waiting first. */
+    const slow = (ms: number) =>
+      ((_url: URL | string, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response(JSON.stringify([issue(119, ALARM.title, SAME)]), { status: 200 })), ms);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(init.signal!.reason);
+          });
+        })) as typeof fetch;
+    const reasons: string[] = [];
+    // Given 50 ms, an answer that takes 400 is not waited for…
+    const started = Date.now();
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: slow(400), timeoutMs: 50, log: (line) => reasons.push(line) })).toBeNull();
+    expect(Date.now() - started).toBeLessThan(350);
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/^GitHub could not be asked whether this has been said already today \(.+\): it is taken not to have been\.$/);
+    // …and left with its own ten seconds, it is.
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: slow(400) })).toBe(119);
   });
 });
 
@@ -332,9 +429,11 @@ describe("opening the issue", () => {
   it("opens it the way the price alerts are opened, once, when that works", async () => {
     const { gh, calls } = ghThatFails(0);
     const { slept, sleep } = pauses();
-    expect(await openIssue(alarm, "/tmp/body.md", "example/tracker", { gh, sleep })).toBe("https://github.com/example/tracker/issues/121");
+    let asked = 0;
+    expect(await openIssue(alarm, "/tmp/body.md", "example/tracker", { gh, sleep, already: async () => (asked++, null) })).toBe("https://github.com/example/tracker/issues/121");
     expect(calls).toEqual([["issue", "create", "--title", alarm.title, "--body-file", "/tmp/body.md", "--repo", "example/tracker"]]);
     expect(slept).toEqual([]);
+    expect(asked).toBe(0); // nothing failed, so there is nothing to ask about
   });
 
   it("tries again after a pause when it fails, three times in all, and then says it could not", async () => {
@@ -355,17 +454,93 @@ describe("opening the issue", () => {
 
     const never = ghThatFails(99);
     const p4 = pauses();
-    await expect(openIssue(alarm, "b.md", "example/tracker", { gh: never.gh, sleep: p4.sleep })).rejects.toThrow("The issue could not be opened in 3 tries (HTTP 502: Bad Gateway (try 3)).");
+    const tries: string[] = [];
+    await expect(openIssue(alarm, "b.md", "example/tracker", { gh: never.gh, sleep: p4.sleep, log: (line) => tries.push(line) })).rejects.toThrow(
+      "The issue could not be opened in 3 tries (HTTP 502: Bad Gateway (try 3)).",
+    );
     expect(never.calls).toHaveLength(3);
     expect(p4.slept).toEqual([15_000, 45_000]);
+    expect(tries).toEqual([1, 2, 3].map((n) => `Opening the issue failed (try ${n} of 3): HTTP 502: Bad Gateway (try ${n})`));
     // Each try is the same call.
     expect(new Set(never.calls.map((call) => call.join(" "))).size).toBe(1);
+    // Other pauses, handed in (a rehearsal's), are the ones kept.
+    const quick = ghThatFails(99);
+    const p5 = pauses();
+    await expect(openIssue(alarm, "b.md", "example/tracker", { gh: quick.gh, sleep: p5.sleep, pausesMs: [20, 30] })).rejects.toThrow("The issue could not be opened in 3 tries");
+    expect(p5.slept).toEqual([20, 30]);
+  });
+
+  it("asks, before it tries again, whether the try that failed had opened the issue after all, and opens no other", async () => {
+    /** Whether the issue is there, by the number of the question. */
+    const asking = (answers: Array<number | null>) => {
+      let asked = 0;
+      return { already: async () => answers[asked++] ?? null, asked: () => asked };
+    };
+    // `gh` fails every time (its answer is lost on the way back). The issue is there by the first question: one call, and no more.
+    const lost = ghThatFails(99);
+    const p1 = pauses();
+    const first = asking([121]);
+    const log: string[] = [];
+    expect(await openIssue(alarm, "b.md", "example/tracker", { gh: lost.gh, sleep: p1.sleep, log: (line) => log.push(line), already: first.already })).toBe("");
+    expect([lost.calls.length, first.asked(), p1.slept]).toEqual([1, 1, [15_000]]);
+    expect(log).toEqual([
+      "Opening the issue failed (try 1 of 3): HTTP 502: Bad Gateway (try 1)",
+      "The issue is there after all (issue 121): the try that seemed to fail had opened it. No other is opened.",
+    ]);
+    // There only by the second question: two calls. It is asked after the pause, which gives GitHub time to list it.
+    const twice = ghThatFails(99);
+    const p2 = pauses();
+    const second = asking([null, 121]);
+    expect(await openIssue(alarm, "b.md", "example/tracker", { gh: twice.gh, sleep: p2.sleep, already: second.already })).toBe("");
+    expect([twice.calls.length, second.asked(), p2.slept]).toEqual([2, 2, [15_000, 45_000]]);
+    // Never there: three calls, asked before the second and before the third, and then it says it could not.
+    const never = ghThatFails(99);
+    const none = asking([]);
+    await expect(openIssue(alarm, "b.md", "example/tracker", { gh: never.gh, sleep: pauses().sleep, already: none.already })).rejects.toThrow("The issue could not be opened in 3 tries");
+    expect([never.calls.length, none.asked()]).toEqual([3, 2]);
   });
 
   it("refuses when the run does not say which repository it is in, without calling anything", async () => {
     const { gh, calls } = ghThatFails(0);
     await expect(openIssue(alarm, "b.md", "", { gh })).rejects.toThrow("The run did not say which repository it is in (GITHUB_REPOSITORY is empty), so the issue could not be opened.");
     expect(calls).toEqual([]);
+  });
+
+  it("runs `gh` itself, takes how it ended for how the try went, and stops one that does not finish", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chiapartment-gh-"));
+    try {
+      const program = (name: string, script: string): string => {
+        const file = join(dir, name);
+        writeFileSync(file, `#!/usr/bin/env bash\n${script}\n`);
+        chmodSync(file, 0o755);
+        return file;
+      };
+      // What it is handed reaches the program as it was handed; what the program prints comes back.
+      const works = program("works", 'printf "%s|" "$@"; echo; echo "https://github.com/example/tracker/issues/121"');
+      expect(await ghWithin(10_000, works)(["issue", "create", "--title", "a title: with a colon"])).toEqual({
+        code: 0,
+        said: "issue|create|--title|a title: with a colon|\nhttps://github.com/example/tracker/issues/121",
+      });
+      // A `gh` that fails has failed, with its own status and its own words. (The three tries, and the workflow's last step, rest on this.)
+      const fails = program("fails", 'echo "HTTP 502: Bad Gateway" >&2; exit 3');
+      expect(await ghWithin(10_000, fails)(["issue", "create"])).toEqual({ code: 3, said: "HTTP 502: Bad Gateway" });
+      // One that hangs is stopped, and counts as a try that failed…
+      const hangs = program("hangs", "exec sleep 10");
+      const started = Date.now();
+      expect(await ghWithin(300, hangs)(["issue", "create"])).toEqual({ code: 1, said: "gh had not finished after 0.3 s and was stopped" });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      // …also when something it started holds on to its output.
+      const lingers = program("lingers", "sleep 10 &\nwait");
+      const again = Date.now();
+      expect(await ghWithin(300, lingers)(["issue", "create"])).toEqual({ code: 1, said: "gh had not finished after 0.3 s and was stopped" });
+      expect(Date.now() - again).toBeLessThan(5_000);
+      // A program that is not there is a try that failed, not a crash.
+      expect((await ghWithin(10_000, join(dir, "no-such-program"))(["issue", "create"])).code).not.toBe(0);
+      // The real one is given a minute.
+      expect(GH_TIMEOUT_MS).toBe(60_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -388,7 +563,7 @@ describe("the command the workflow runs", () => {
   };
   const ENV = { PUBLISH: "failure", VERIFY: "skipped", BUILT_AT, SITE_URL: SITE, RUN_URL: RUN, ...GITHUB };
   /** What a run of the command did, with stand-ins for the web, for `gh`, for waiting, and for the clock. */
-  async function run(t: ReturnType<typeof tree>, env: Record<string, string | undefined>, net: ReturnType<typeof web>, opts: { looks?: number; ghFails?: number } = {}) {
+  async function run(t: ReturnType<typeof tree>, env: Record<string, string | undefined>, net: ReturnType<typeof web>, opts: { looks?: number; ghFails?: number; pausesMs?: number[] } = {}) {
     const log: string[] = [];
     const slept: number[] = [];
     const opened: string[][] = [];
@@ -405,14 +580,19 @@ describe("the command the workflow runs", () => {
         now: () => NOW,
         log: (line) => log.push(line),
         ...(opts.looks !== undefined ? { looks: opts.looks } : {}),
+        ...(opts.pausesMs !== undefined ? { pausesMs: opts.pausesMs } : {}),
       });
     } catch (error) {
       outcome = `threw: ${error instanceof Error ? error.message : String(error)}`;
     }
     return { outcome, log, slept, opened };
   }
+  /** What the run is held to when nothing else is handed in: the watch the job keeps, and its tries. */
+  const HELD = "Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.";
+  const OLD_COPY = `a copy built at ${OLD_BUILD}, from the snapshot of ${OLD_SNAPSHOT}`;
+  const NOT_REACHED = "the page could not be reached (fetch failed: getaddrinfo ENOTFOUND example.github.io).";
 
-  it("watches the page for five minutes before it speaks, and then opens one issue with what the last look showed", async () => {
+  it("watches the page for five minutes before it speaks, and then opens one issue; the run's log has every look", async () => {
     expect([DEFAULT_LOOKS, DEFAULT_WAIT_MS]).toEqual([10, 30_000]);
     const t = tree([OLD_SNAPSHOT, NEWEST]);
     const net = web({ site: behind });
@@ -427,8 +607,44 @@ describe("the command the workflow runs", () => {
     expect(body).toContain("- **On the page now:** prices collected Nov 23, 11:01 AM, Chicago time.\n");
     expect(body).toContain("- **Newest prices collected:** Nov 24, 5:29 PM, Chicago time.");
     expect(ran.opened).toEqual([["issue", "create", "--title", "Tracker problem 2026-11-24: the page could not be updated", "--body-file", t.body, "--repo", "example/tracker"]]);
-    expect(ran.log[0]).toBe("Look 1 of 10: the page has not caught up; looking again in 30 s, in case a deployment is on its way.");
-    expect(ran.log.slice(-2)).toEqual(["Alarm: Tracker problem 2026-11-24: the page could not be updated", "https://github.com/example/tracker/issues/121"]);
+    // The log: what the run is held to, every look as it was found (the last too), and what came of it.
+    expect(ran.log.slice(0, 4)).toEqual([
+      HELD,
+      `The page has caught up when it serves this run's copy (built at ${BUILT_AT}) or a later one, with the newest snapshot on the branch (${NEWEST}).`,
+      `Look 1 of 10: the page serves ${OLD_COPY}.`,
+      "It has not caught up; looking again in 30 s, in case a deployment is on its way.",
+    ]);
+    expect(ran.log.slice(-4)).toEqual([
+      `Look 10 of 10: the page serves ${OLD_COPY}.`,
+      "GitHub was asked whether this has been said already today: it has not.",
+      "Alarm: Tracker problem 2026-11-24: the page could not be updated",
+      "https://github.com/example/tracker/issues/121",
+    ]);
+    expect(ran.log).toHaveLength(2 + 10 + 9 + 3);
+  });
+
+  it("says what the last look showed, not an earlier one; and what Node said about a look stays in the run's log", async () => {
+    // The first look cannot reach the page; the two after it read an older copy. The issue goes by the last.
+    const t = tree([OLD_SNAPSHOT, NEWEST]);
+    const ran = await run(t, ENV, web({ site: [UNREACHABLE, behind, behind] }), { looks: 3 });
+    expect(ran.outcome).toBe("raised");
+    const body = readFileSync(t.body, "utf8");
+    expect(body).toContain("- **On the page now:** prices collected Nov 23, 11:01 AM, Chicago time.\n");
+    expect(body).not.toContain("not known");
+    expect(ran.log[2]).toBe(`Look 1 of 3: ${NOT_REACHED}`);
+    expect(ran.log).toContain(`Look 3 of 3: the page serves ${OLD_COPY}.`);
+    // The other way round: it is the last look that cannot reach it. The issue says so in plain words; the reason is in the log, for the last look too.
+    const t2 = tree([OLD_SNAPSHOT, NEWEST]);
+    const lost = await run(t2, ENV, web({ site: [behind, behind, UNREACHABLE] }), { looks: 3 });
+    expect(lost.outcome).toBe("raised");
+    const words = readFileSync(t2.body, "utf8");
+    expect(words).toContain("- **On the page now:** not known. Looked at just now, the page could not be reached.\n");
+    expect(words).not.toContain("ENOTFOUND");
+    expect(lost.log).toContain(`Look 3 of 3: ${NOT_REACHED}`);
+    // A single look is in the log all the same.
+    const once = await run(tree([NEWEST]), ENV, web({ site: UNREACHABLE }), { looks: 1 });
+    expect(once.log[2]).toBe(`Look 1 of 1: ${NOT_REACHED}`);
+    expect(once.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.");
   });
 
   it("says nothing when the page catches up while it is watched: a deployment was on its way", async () => {
@@ -440,35 +656,64 @@ describe("the command the workflow runs", () => {
     expect(ran.slept).toEqual([30_000, 30_000]);
     expect(ran.opened).toEqual([]);
     expect(existsSync(t.title) || existsSync(t.body)).toBe(false);
-    expect(ran.log.at(-1)).toBe("No alarm: the page has caught up (look 3). It serves this run's copy or a later one, with the newest snapshot on the branch.");
+    expect(ran.log.slice(-2)).toEqual([`Look 3 of 10: the page serves a copy built at ${BUILT_AT}, from the snapshot of ${NEWEST}.`, "No alarm: the page has caught up (look 3)."]);
     // GitHub is not asked about earlier alarms when there is none to raise.
-    expect(net.asked.filter((a) => a.includes("/issues?"))).toEqual([]);
+    expect(net.questions()).toEqual([]);
     // Caught up at the first look: no waiting at all.
     const atOnce = await run(tree([NEWEST]), ENV, web({ site: current }));
     expect([atOnce.outcome, atOnce.slept]).toEqual(["caught-up", []]);
   });
 
-  it("does not wait when the run never said when its copy was built: such a run cannot be shown to have caught up", async () => {
+  it("watches as long after a run that failed before it built its copy, held to the moment the alarm began", async () => {
+    // Such a run never said when its copy was built. A copy built before the alarm began is not a later deployment's…
     const t = tree([OLD_SNAPSHOT, NEWEST]);
-    const net = web({ site: current });
+    const net = web({ site: current }); // built at 23:31:50; the alarm begins at 23:33:00
     const ran = await run(t, { ...ENV, BUILT_AT: "" }, net);
     expect(ran.outcome).toBe("raised");
-    expect(net.lookedAt()).toHaveLength(1);
-    expect(ran.slept).toEqual([]);
-    // The page shows the newest prices, so the alarm does not say otherwise.
-    expect(readFileSync(t.title, "utf8")).toBe("Tracker problem 2026-11-24: a change to the page could not be published");
+    expect(net.lookedAt()).toHaveLength(10);
+    expect(ran.slept).toHaveLength(9);
+    expect(ran.log[1]).toBe(
+      `The page has caught up when it serves a copy built after this alarm began to watch (2026-11-24T23:33:00.000Z): the run failed before it had built its own, with the newest snapshot on the branch (${NEWEST}).`,
+    );
+    // …and since the page shows the newest prices, the alarm does not say otherwise.
+    expect(readFileSync(t.title, "utf8")).toBe("Tracker problem 2026-11-24: a newer copy of the page could not be published");
+    // A deployment that lands while it watches, built after it began and with the newest snapshot: no alarm.
+    const after = "2026-11-24T23:34:10.000Z";
+    const landed = await run(tree([OLD_SNAPSHOT, NEWEST]), { ...ENV, BUILT_AT: "" }, web({ site: [behind, serving(after, NEWEST)] }));
+    expect([landed.outcome, landed.slept, landed.opened]).toEqual(["caught-up", [30_000], []]);
+    // Built at the very moment it began is late enough; a moment before is not.
+    expect((await run(tree([NEWEST]), { ...ENV, BUILT_AT: "" }, web({ site: serving("2026-11-24T23:33:00.000Z", NEWEST) }))).outcome).toBe("caught-up");
+    expect((await run(tree([NEWEST]), { ...ENV, BUILT_AT: "" }, web({ site: serving("2026-11-24T23:32:59.999Z", NEWEST) }), { looks: 2 })).outcome).toBe("raised");
+    // One built after it began that lacks the newest snapshot is not enough.
+    expect((await run(tree([OLD_SNAPSHOT, NEWEST]), { ...ENV, BUILT_AT: "" }, web({ site: serving(after, OLD_SNAPSHOT) }), { looks: 2 })).outcome).toBe("raised");
+    // A build time that is no time is no build time.
+    expect((await run(tree([OLD_SNAPSHOT, NEWEST]), { ...ENV, BUILT_AT: "soon" }, web({ site: [behind, serving(after, NEWEST)] }))).outcome).toBe("caught-up");
+    expect((await run(tree([OLD_SNAPSHOT, NEWEST]), { ...ENV, BUILT_AT: "soon" }, web({ site: current }), { looks: 2 })).outcome).toBe("raised");
   });
 
-  it("does not raise a second alarm in one day", async () => {
+  it("does not say the same thing a second time, and does say another", async () => {
     const t = tree([OLD_SNAPSHOT, NEWEST]);
-    const net = web({ site: behind, issues: [{ number: 119, title: "Tracker problem 2026-11-24: the page could not be updated" }] });
-    const ran = await run(t, { ...ENV, PUBLISH: "success", VERIFY: "failure" }, net, { looks: 2 });
+    const env = { ...ENV, PUBLISH: "success", VERIFY: "failure" };
+    // What this run would say, as another run said it a moment ago.
+    const same = pageAlarm(input({ ...failedCheck, runUrl: OTHER_RUN }))!;
+    const net = web({ site: behind, issues: [{ number: 119, title: same.title, body: same.body }] });
+    const ran = await run(t, env, net, { looks: 2 });
     expect(ran.outcome).toBe("already-told");
     expect(ran.opened).toEqual([]);
     expect(existsSync(t.title) || existsSync(t.body)).toBe(false);
-    expect(ran.log.at(-1)).toBe("No second alarm: today's has been raised already (issue 119).");
+    expect(ran.log.at(-1)).toBe("No second alarm: the same has been said already today (issue 119).");
     // It is asked after the page has been watched, not before: a page that catches up needs no question.
     expect(net.asked.map((a) => (a.includes("/issues?") ? "issues" : "page"))).toEqual(["page", "page", "issues"]);
+    // Something else was said today (publishing failed, and the page showed the newest prices then): this is said too.
+    const morning = pageAlarm(input({ live: serving(OLD_BUILD, NEWEST) }))!;
+    const other = await run(t, env, web({ site: behind, issues: [{ number: 118, title: morning.title, body: morning.body }] }), { looks: 2 });
+    expect(other.outcome).toBe("raised");
+    expect(other.opened).toHaveLength(1);
+    expect(readFileSync(t.title, "utf8")).toBe("Tracker problem 2026-11-24: the page is not showing the newest prices");
+    // GitHub cannot be asked: the alarm is raised, and the run's log says why it did not know.
+    const unasked = await run(t, env, web({ site: behind, issues: [{ number: 119, title: same.title, body: same.body }], issuesStatus: 502 }), { looks: 1 });
+    expect(unasked.outcome).toBe("raised");
+    expect(unasked.log).toContain("GitHub could not be asked whether this has been said already today (HTTP 502): it is taken not to have been.");
   });
 
   it("tries three times to open the issue, and fails, saying so, if none works", async () => {
@@ -480,8 +725,26 @@ describe("the command the workflow runs", () => {
     const none = await run(t, ENV, web({ site: behind }), { looks: 1, ghFails: 9 });
     expect(none.outcome).toBe("threw: The issue could not be opened in 3 tries (HTTP 502).");
     expect(none.opened).toHaveLength(3);
+    expect(none.slept).toEqual([15_000, 45_000]);
     // The words are in the folder all the same, for whoever reads the run.
     expect(readFileSync(t.title, "utf8")).toBe("Tracker problem 2026-11-24: the page could not be updated");
+    // Other pauses, handed in (a rehearsal's), are kept, and said at the start.
+    const quick = await run(t, ENV, web({ site: behind }), { looks: 1, ghFails: 9, pausesMs: [20, 30] });
+    expect(quick.slept).toEqual([20, 30]);
+    expect(quick.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 0.02 s and 0.03 s.");
+  });
+
+  it("asks again before a second try, and opens no second issue when the first try had opened it after all", async () => {
+    const t = tree([OLD_SNAPSHOT, NEWEST]);
+    const alarm = pageAlarm(input())!; // what this run says
+    // The first question finds nothing; `gh` fails (its answer lost on the way back); by the second question the issue is there.
+    const net = web({ site: behind, issues: (question: number) => (question === 1 ? [] : [{ number: 121, title: alarm.title, body: alarm.body }]) });
+    const ran = await run(t, ENV, net, { looks: 1, ghFails: 9 });
+    expect(ran.outcome).toBe("raised");
+    expect(ran.opened).toHaveLength(1);
+    expect(net.questions()).toHaveLength(2);
+    expect(ran.slept).toEqual([15_000]);
+    expect(ran.log.slice(-2)).toEqual(["Opening the issue failed (try 1 of 3): HTTP 502", "The issue is there after all (issue 121): the try that seemed to fail had opened it. No other is opened."]);
   });
 
   it("leaves nothing of an earlier alarm in the folder", async () => {
@@ -518,6 +781,7 @@ describe("the command the workflow runs", () => {
       expect(ran.outcome).toBe(`threw: ${why}`);
       expect(net.asked, why).toEqual([]);
       expect(ran.opened, why).toEqual([]);
+      expect(ran.log, why).toEqual([]);
     }
     expect(existsSync(t.body)).toBe(false);
   });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { CHICAGO_TZ, chicagoDate } from "../../shared/src/time";
 import { DASHBOARD_URL, plain } from "./alerts";
 import { loadSnapshots } from "./build-data";
-import { DEFAULT_TIMEOUT_MS, instant, lookOnce, type BuiltCopy } from "./verify-live";
+import { DEFAULT_TIMEOUT_MS, describeCopy, instant, lookOnce, type BuiltCopy } from "./verify-live";
 
 /**
  * The page alarm: an issue that tells the owner when a run could not publish
@@ -19,12 +19,15 @@ import { DEFAULT_TIMEOUT_MS, instant, lookOnce, type BuiltCopy } from "./verify-
  * It does not speak at once. Another deployment may be on its way (a merge
  * that also starts a refresh asks for two, one after the other), so it looks
  * at the page several times over some minutes, and says nothing if the page
- * catches up. It says nothing a second time in one day: when a failure shows
- * in two runs, the first to get here opens the issue. Otherwise it opens a
- * GitHub issue — which reaches a phone where the owner has the GitHub app and
- * watches the repository, as the price alerts do — written for a person who
- * does not read run logs: what happened, what the page shows, that nothing
- * is lost, what happens next.
+ * catches up. It does not say the same thing twice in a day: when one
+ * failure shows in two runs, the second finds the first one's issue, with
+ * the same title and the same words, and stays silent. When there is
+ * something else to say — other prices that could not be shown, another
+ * kind of failure — it says it. Otherwise it opens a GitHub issue — which
+ * reaches a phone where the owner has the GitHub app and watches the
+ * repository, as the price alerts do — written for a person who does not
+ * read run logs: what happened, what the page shows, that nothing is lost,
+ * what happens next.
  */
 
 /** How a job ended, as GitHub's `needs.<job>.result` says it. */
@@ -63,12 +66,17 @@ export const DEFAULT_WAIT_MS = 30_000;
 /** How many times opening the issue is tried, and how long is waited before the second and the third try. */
 export const OPEN_TRIES = 3;
 export const OPEN_PAUSES_MS = [15_000, 45_000];
-/** How long GitHub is given to say whether today's alarm has been raised already. */
-const ASK_TIMEOUT_MS = 10_000;
+/** How long one try at opening the issue may take: a `gh` that hangs has to count as a try that failed, not hold the job for hours. */
+export const GH_TIMEOUT_MS = 60_000;
+/** How long GitHub is given to say whether the same has been said already. */
+export const ASK_TIMEOUT_MS = 10_000;
 
-/** What every page alarm's title begins with on a given day in Chicago: one a day, and not to be taken for a price alert. */
+/** "30 s", "0.3 s": a length of time for a line in the run's log. */
+const seconds = (ms: number): string => `${ms / 1000} s`;
+
+/** What every page alarm's title begins with on a given day in Chicago: dated, and not to be taken for a price alert. */
 export const titleStart = (now: Date): string => `Tracker problem ${chicagoDate(now)}:`;
-/** The title of the issue the workflow opens itself when this program could not run. It carries no date, so it is never taken for the day's alarm. */
+/** The title of the issue the workflow opens itself when this program could not run. It carries no date and no words of this program's, so it is never taken for an alarm that has been raised. */
 export const FALLBACK_TITLE = "Tracker problem: the page may be behind, and the alert about it could not be written";
 
 /** "Nov 24, 5:29 PM" in Chicago, where the buildings and their shopper are. */
@@ -151,7 +159,10 @@ function pricesOnThePage(input: Pick<PageAlarmInput, "newestSnapshot" | "live">)
  * The words go by what this program itself read from the page, not by what
  * the check's last look found: a deployment that changes only the page
  * leaves the newest prices where they were, and an alarm that spoke of old
- * prices then would send its reader to a page that shows the newest.
+ * prices then would send its reader to a page that shows the newest. Nor
+ * does it claim that a change to the page was lost: a run that changed
+ * nothing a visitor sees (a merge of notes or tests, a run started by hand)
+ * fails to publish like any other, so it says "at most".
  */
 export function pageAlarm(input: PageAlarmInput): PageAlarm | null {
   somethingFailed(input.publish, input.verify);
@@ -162,10 +173,10 @@ export function pageAlarm(input: PageAlarmInput): PageAlarm | null {
   // What happened, in a short title and a sentence or two.
   const [what, happened] = failedToPublish
     ? prices.are === "newest"
-      ? ["a change to the page could not be published", "This run could not publish the page. The prices on it are the newest there are; what did not get out is a change to the page itself."]
+      ? ["a newer copy of the page could not be published", "This run could not publish a newer copy of the page. The prices on the page are the newest there are; at most, a change to the page itself did not get out."]
       : ["the page could not be updated", "This run could not publish the page."]
     : prices.are === "newest"
-      ? ["a change to the page has not appeared", "The page was published, but it is still serving an older copy. The prices on it are the newest there are."]
+      ? ["a newer copy of the page has not appeared", "The page was published, but it is still serving an older copy. The prices on it are the newest there are; at most, a change to the page itself has not appeared."]
       : prices.are === "older"
         ? ["the page is not showing the newest prices", "The page was published, but it does not show the newest prices that were collected."]
         : ["the page could not be read", "The page was published, but it could not be read afterwards, so what it shows is not known."];
@@ -207,20 +218,41 @@ const asResult = (name: string, value: string | undefined): JobResult => {
 };
 
 /**
- * Has today's page alarm been raised already? The number of the issue, or
- * null. Asked of GitHub; if GitHub cannot be asked, the answer is "no", said
- * in the log: an alarm too many is better than none.
+ * What an alarm says, without the line of links under it: the run's own
+ * address is in that line, and differs from run to run.
+ */
+export function whatItSays(body: string): string {
+  const text = body.replace(/\r\n?/g, "\n").trimEnd();
+  const links = text.lastIndexOf("\n\n");
+  return (links === -1 ? text : text.slice(0, links)).trimEnd();
+}
+
+/**
+ * Has this alarm been raised already — the same title, which carries the day
+ * in Chicago, over the same words? The number of the issue, or null. One
+ * failure often shows in two runs (a merge that also starts a refresh), and
+ * the second has nothing to add. An alarm that says anything else is not
+ * held back by it: other prices that could not be shown, or another kind of
+ * failure, is news, on the same day too. (Until 1 Dec 2026 any alarm dated
+ * today silenced every later one that day — a morning's "the prices on the
+ * page are the newest there are" would have stood, alone, over an evening's
+ * prices that could not be published.) Open or closed makes no difference:
+ * what has been said has been said.
+ *
+ * Asked of GitHub; if GitHub cannot be asked, the answer is "no", said in
+ * the log: an alarm too many is better than none.
  */
 export async function alreadyTold(
   env: Record<string, string | undefined>,
   now: Date,
-  opts: { fetch?: typeof fetch; log?: (line: string) => void } = {},
+  alarm: PageAlarm,
+  opts: { fetch?: typeof fetch; log?: (line: string) => void; timeoutMs?: number } = {},
 ): Promise<number | null> {
   const log = opts.log ?? (() => {});
   const token = (env["GH_TOKEN"] ?? "").trim();
   const repository = (env["GITHUB_REPOSITORY"] ?? "").trim();
   if (token === "" || repository === "") {
-    log("GitHub was not asked whether today's alarm has been raised already (no token, or no repository named): it is taken not to have been.");
+    log("GitHub was not asked whether this has been said already today (no token, or no repository named): it is taken not to have been.");
     return null;
   }
   const api = (env["GITHUB_API_URL"] ?? "").trim() || "https://api.github.com";
@@ -230,53 +262,96 @@ export async function alreadyTold(
   try {
     const response = await (opts.fetch ?? fetch)(url, {
       headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "chiapartment-page-alarm" },
-      signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? ASK_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const issues: unknown = await response.json();
     if (!Array.isArray(issues)) throw new Error("the answer is not a list of issues");
-    const start = titleStart(now);
+    const words = whatItSays(alarm.body);
     for (const issue of issues as Array<Record<string, unknown>>) {
       // Pull requests come in the same list; they are not alarms.
-      if (issue["pull_request"] === undefined && typeof issue["title"] === "string" && issue["title"].startsWith(start) && typeof issue["number"] === "number") {
+      if (
+        issue["pull_request"] === undefined &&
+        issue["title"] === alarm.title &&
+        typeof issue["body"] === "string" &&
+        whatItSays(issue["body"]) === words &&
+        typeof issue["number"] === "number"
+      ) {
         return issue["number"];
       }
     }
+    log("GitHub was asked whether this has been said already today: it has not.");
     return null;
   } catch (error) {
-    log(`GitHub could not be asked whether today's alarm has been raised already (${error instanceof Error ? error.message : String(error)}): it is taken not to have been.`);
+    log(`GitHub could not be asked whether this has been said already today (${error instanceof Error ? error.message : String(error)}): it is taken not to have been.`);
     return null;
   }
 }
 
 /** Runs `gh` with these arguments; resolves with how it ended. Never rejects. */
 export type RunGh = (args: string[]) => Promise<{ code: number; said: string }>;
-const realGh: RunGh = (args) =>
-  new Promise((resolve) => {
-    execFile("gh", args, { encoding: "utf8" }, (error, stdout, stderr) => {
-      resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, said: `${stdout}${stderr}`.trim() });
+/**
+ * `gh` itself, given so long and no longer: its own calls to GitHub have no
+ * time limit. One that has not finished by then is stopped and counts as a
+ * try that failed. (The clock is this program's own, and it does not wait
+ * for the stopped program to let go: nothing `gh` does can hold the step.)
+ */
+export const ghWithin =
+  (timeoutMs: number, command = "gh"): RunGh =>
+  (args) =>
+    new Promise((resolve) => {
+      let over = false;
+      const end = (how: { code: number; said: string }): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(limit);
+        resolve(how);
+      };
+      const child = execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
+        end({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, said: `${stdout}${stderr}`.trim() });
+      });
+      const limit = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        end({ code: 1, said: `gh had not finished after ${seconds(timeoutMs)} and was stopped` });
+      }, timeoutMs);
     });
-  });
+const realGh = ghWithin(GH_TIMEOUT_MS);
 
 /**
  * Opens the issue, as the price alerts are opened: `gh issue create`. An
  * alarm that is not raised helps nobody, so a try that fails is followed by
  * another, twice, after a pause; if the third fails, this throws, and the
  * workflow's last step says what little it can without this program.
+ *
+ * A try can fail after GitHub has opened the issue (the answer lost on its
+ * way back, or `gh` stopped for taking too long). So before the second and
+ * the third try `already` is asked whether the issue is there, and if it is,
+ * no other is opened. Resolves with what `gh` said — the issue's address —
+ * or with "" when the issue was found there.
  */
 export async function openIssue(
   alarm: PageAlarm,
   bodyFile: string,
   repository: string,
-  opts: { gh?: RunGh; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void } = {},
+  opts: { gh?: RunGh; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; already?: () => Promise<number | null>; pausesMs?: readonly number[] } = {},
 ): Promise<string> {
   const gh = opts.gh ?? realGh;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const log = opts.log ?? (() => {});
+  const pausesMs = opts.pausesMs ?? OPEN_PAUSES_MS;
   if (repository === "") throw new Error("The run did not say which repository it is in (GITHUB_REPOSITORY is empty), so the issue could not be opened.");
   let last = "";
   for (let attempt = 1; attempt <= OPEN_TRIES; attempt++) {
-    if (attempt > 1) await sleep(OPEN_PAUSES_MS[attempt - 2]!);
+    if (attempt > 1) {
+      await sleep(pausesMs[attempt - 2] ?? 0);
+      const there = opts.already ? await opts.already() : null;
+      if (there !== null) {
+        log(`The issue is there after all (issue ${there}): the try that seemed to fail had opened it. No other is opened.`);
+        return "";
+      }
+    }
     const ran = await gh(["issue", "create", "--title", alarm.title, "--body-file", bodyFile, "--repo", repository]);
     if (ran.code === 0) return ran.said;
     last = ran.said.replace(/\s+/g, " ").trim().slice(0, 300);
@@ -290,8 +365,8 @@ export type Outcome = "raised" | "caught-up" | "already-told";
 /**
  * The workflow's entry. Reads how the two jobs ended; looks at the page, and
  * again every `waitMs` up to `looks` times while a deployment could still
- * arrive; stops, saying why, if the page has caught up or today's alarm has
- * been raised already; otherwise writes `page-alarm-title.txt` and
+ * arrive; stops, saying why, if the page has caught up or the same has been
+ * said already today; otherwise writes `page-alarm-title.txt` and
  * `page-alarm-body.md` into `outDir` and opens the issue.
  */
 export async function runPageAlarm(
@@ -303,6 +378,8 @@ export async function runPageAlarm(
     timeoutMs?: number;
     looks?: number;
     waitMs?: number;
+    /** The pauses before the second and the third try at opening the issue; the job leaves them as they are. */
+    pausesMs?: readonly number[];
     now?: () => Date;
     sleep?: (ms: number) => Promise<void>;
     gh?: RunGh;
@@ -311,9 +388,12 @@ export async function runPageAlarm(
 ): Promise<Outcome> {
   const log = opts.log ?? ((line: string) => console.log(line));
   const clock = opts.now ?? (() => new Date());
+  const began = clock();
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const looks = Math.max(1, Math.floor(opts.looks ?? DEFAULT_LOOKS));
   const waitMs = Math.max(0, opts.waitMs ?? DEFAULT_WAIT_MS);
+  const timeoutMs = Math.max(1, Math.floor(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS));
+  const pausesMs = opts.pausesMs ?? OPEN_PAUSES_MS;
   const publish = asResult("PUBLISH", env["PUBLISH"]);
   const verify = asResult("VERIFY", env["VERIFY"]);
   // Before anything is looked at: asked after a run in which nothing failed, there is nothing to look for.
@@ -326,37 +406,58 @@ export async function runPageAlarm(
   const given = (env["SITE_URL"] ?? "").trim();
   const siteUrl = linkTarget(given) === null ? DASHBOARD_URL : given;
   const committed = loadSnapshots(root).snapshots;
-  const builtAt = (env["BUILT_AT"] ?? "").trim();
   const newestSnapshot = committed.length > 0 ? committed[committed.length - 1]!.timestamp : null;
-  const look = (): Promise<Seen> =>
-    lookOnce(siteUrl, { now: () => clock().getTime(), ...(opts.fetch ? { fetch: opts.fetch } : {}), timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  // The copy the page has to serve, or a later one. A run that failed before
+  // its build never said when its copy was built; it is held to the moment
+  // this program began instead. Only one deployment publishes at a time, and
+  // this run's had failed before the alarm started: a copy built after that
+  // moment was built by a later deployment, from the branch as it was by
+  // then, with all that this run would have published.
+  const stamp = (env["BUILT_AT"] ?? "").trim();
+  const stamped = instant(stamp) !== null;
+  const builtAt = stamped ? stamp : began.toISOString();
+  const look = (): Promise<Seen> => lookOnce(siteUrl, { now: () => clock().getTime(), ...(opts.fetch ? { fetch: opts.fetch } : {}), timeoutMs });
 
-  // A run that never said when its copy was built cannot be shown to have
-  // caught up, however long the page is watched: one look, for the words.
-  const canCatchUp = instant(builtAt) !== null;
+  // Said first: what this run is held to. (It is also how a test holds the
+  // command, run as the workflow writes it, to the watch the job is meant
+  // to keep.)
+  log(
+    `Up to ${looks} look${looks === 1 ? "" : "s"} at the page, ${seconds(waitMs)} apart, ${seconds(timeoutMs)} for each; then up to ${OPEN_TRIES} tries at opening the issue, after pauses of ${pausesMs
+      .slice(0, OPEN_TRIES - 1)
+      .map(seconds)
+      .join(" and ")}.`,
+  );
+  log(
+    `The page has caught up when it serves ${stamped ? `this run's copy (built at ${builtAt}) or a later one` : `a copy built after this alarm began to watch (${builtAt}): the run failed before it had built its own`}${
+      newestSnapshot === null ? "" : `, with the newest snapshot on the branch (${newestSnapshot})`
+    }.`,
+  );
   let live = await look();
   for (let n = 1; ; n++) {
+    // Every look goes into the run's log as it was found, the last one too:
+    // the issue says the same in fewer words, and without what Node said.
+    log(`Look ${n} of ${looks}: the page ${"copy" in live ? `serves ${describeCopy(live.copy)}` : live.seen}.`);
     if (caughtUp({ builtAt, newestSnapshot, live })) {
-      log(`No alarm: the page has caught up (look ${n}). It serves this run's copy or a later one, with the newest snapshot on the branch.`);
+      log(`No alarm: the page has caught up (look ${n}).`);
       return "caught-up";
     }
-    if (!canCatchUp || n >= looks) break;
-    log(`Look ${n} of ${looks}: the page ${"copy" in live ? "has not caught up" : live.seen}; looking again in ${Math.round(waitMs / 1000)} s, in case a deployment is on its way.`);
+    if (n >= looks) break;
+    log(`It has not caught up; looking again in ${seconds(waitMs)}, in case a deployment is on its way.`);
     await sleep(waitMs);
     live = await look();
   }
 
-  const now = clock();
-  const told = await alreadyTold(env, now, { ...(opts.fetch ? { fetch: opts.fetch } : {}), log });
+  const alarm = pageAlarm({ publish, verify, builtAt, newestSnapshot, live, runUrl: (env["RUN_URL"] ?? "").trim(), siteUrl, now: clock() })!;
+  const said = (): Promise<number | null> => alreadyTold(env, clock(), alarm, { ...(opts.fetch ? { fetch: opts.fetch } : {}), log });
+  const told = await said();
   if (told !== null) {
-    log(`No second alarm: today's has been raised already (issue ${told}).`);
+    log(`No second alarm: the same has been said already today (issue ${told}).`);
     return "already-told";
   }
-  const alarm = pageAlarm({ publish, verify, builtAt, newestSnapshot, live, runUrl: (env["RUN_URL"] ?? "").trim(), siteUrl, now })!;
   writeFileSync(titleFile, alarm.title);
   writeFileSync(bodyFile, alarm.body);
   log(`Alarm: ${alarm.title}`);
-  const opened = await openIssue(alarm, bodyFile, (env["GITHUB_REPOSITORY"] ?? "").trim(), { ...(opts.gh ? { gh: opts.gh } : {}), sleep, log });
+  const opened = await openIssue(alarm, bodyFile, (env["GITHUB_REPOSITORY"] ?? "").trim(), { ...(opts.gh ? { gh: opts.gh } : {}), sleep, log, already: said, pausesMs });
   if (opened !== "") log(opened);
   return "raised";
 }
