@@ -10,7 +10,7 @@
 // words on the run's page.
 //
 // Why every hour: GitHub starts scheduled runs late — in Nov 2026 by 4½ to
-// 11½ hours — and by how much has drifted from month to month (half an hour
+// 14½ hours — and by how much has drifted from month to month (half an hour
 // in August), so no one time of day can be aimed at. Instead, the first run
 // that STARTS at or after 8 in the morning in Chicago, where the buildings
 // and their shopper are, does the day's refresh, and every other run finds

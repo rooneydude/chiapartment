@@ -27,7 +27,7 @@ on:
     # 8 in the morning in Chicago does the day's refresh; the others find it
     # done and end in a few seconds (job `due`, below). One time of day
     # cannot be aimed at: GitHub starts scheduled runs late — in Nov 2026 by
-    # 4½ to 11½ hours, with one run a day asked for at 14:00 and later at
+    # 4½ to 14½ hours, with one run a day asked for at 14:00 and later at
     # 14:17 UTC — and by how much has drifted from month to month (it was
     # half an hour in August). Seventeen past and not on the hour, because
     # the top of the hour is when GitHub says it is busiest.

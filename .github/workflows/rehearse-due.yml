@@ -111,7 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-24T23:29:40Z
-      - name: The same, an hour later (the wait after one failure is over)
+      - name: The same, an hour later (by then that run's snapshot is on the branch, so the day's refresh is done)
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/refresh-due.mjs --event=schedule --now=2026-11-25T00:19:40Z
