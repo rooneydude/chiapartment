@@ -399,10 +399,10 @@ describe("the same thing is not said twice in a day", () => {
           });
         })) as typeof fetch;
     const reasons: string[] = [];
-    // Given 50 ms, an answer that takes 400 is not waited for…
+    // Given 50 ms, an answer that takes three seconds is not waited for…
     const started = Date.now();
-    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: slow(400), timeoutMs: 50, log: (line) => reasons.push(line) })).toBeNull();
-    expect(Date.now() - started).toBeLessThan(350);
+    expect(await alreadyTold(GITHUB, NOW, ALARM, { fetch: slow(3_000), timeoutMs: 50, log: (line) => reasons.push(line) })).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2_000);
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toMatch(/^GitHub could not be asked whether this has been said already today \(.+\): it is taken not to have been\.$/);
     // …and left with its own ten seconds, it is.
@@ -498,6 +498,16 @@ describe("opening the issue", () => {
     const none = asking([]);
     await expect(openIssue(alarm, "b.md", "example/tracker", { gh: never.gh, sleep: pauses().sleep, already: none.already })).rejects.toThrow("The issue could not be opened in 3 tries");
     expect([never.calls.length, none.asked()]).toEqual([3, 2]);
+    // The question comes after the pause, not before it: GitHub is given that long to list an issue it has just opened.
+    const order: string[] = [];
+    await expect(
+      openIssue(alarm, "b.md", "example/tracker", {
+        gh: async () => (order.push("try"), { code: 1, said: "HTTP 502" }),
+        sleep: async () => void order.push("pause"),
+        already: async () => (order.push("ask"), null),
+      }),
+    ).rejects.toThrow();
+    expect(order).toEqual(["try", "pause", "ask", "try", "pause", "ask", "try"]);
   });
 
   it("refuses when the run does not say which repository it is in, without calling anything", async () => {
@@ -525,10 +535,23 @@ describe("opening the issue", () => {
       const fails = program("fails", 'echo "HTTP 502: Bad Gateway" >&2; exit 3');
       expect(await ghWithin(10_000, fails)(["issue", "create"])).toEqual({ code: 3, said: "HTTP 502: Bad Gateway" });
       // One that hangs is stopped, and counts as a try that failed…
-      const hangs = program("hangs", "exec sleep 10");
+      const hangs = program("hangs", 'echo $$ > "$0.pid"\nexec sleep 10');
       const started = Date.now();
       expect(await ghWithin(300, hangs)(["issue", "create"])).toEqual({ code: 1, said: "gh had not finished after 0.3 s and was stopped" });
       expect(Date.now() - started).toBeLessThan(5_000);
+      // …stopped, not only left behind: a `gh` still running could open the issue after another try has, and would hold the step open.
+      const pid = Number(readFileSync(`${hangs}.pid`, "utf8"));
+      const running = (): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 60 && running(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(pid).toBeGreaterThan(1);
+      expect(running()).toBe(false);
       // …also when something it started holds on to its output.
       const lingers = program("lingers", "sleep 10 &\nwait");
       const again = Date.now();
@@ -588,7 +611,7 @@ describe("the command the workflow runs", () => {
     return { outcome, log, slept, opened };
   }
   /** What the run is held to when nothing else is handed in: the watch the job keeps, and its tries. */
-  const HELD = "Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.";
+  const HELD = "Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.";
   const OLD_COPY = `a copy built at ${OLD_BUILD}, from the snapshot of ${OLD_SNAPSHOT}`;
   const NOT_REACHED = "the page could not be reached (fetch failed: getaddrinfo ENOTFOUND example.github.io).";
 
@@ -644,7 +667,7 @@ describe("the command the workflow runs", () => {
     // A single look is in the log all the same.
     const once = await run(tree([NEWEST]), ENV, web({ site: UNREACHABLE }), { looks: 1 });
     expect(once.log[2]).toBe(`Look 1 of 1: ${NOT_REACHED}`);
-    expect(once.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.");
+    expect(once.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.");
   });
 
   it("says nothing when the page catches up while it is watched: a deployment was on its way", async () => {
@@ -731,7 +754,7 @@ describe("the command the workflow runs", () => {
     // Other pauses, handed in (a rehearsal's), are kept, and said at the start.
     const quick = await run(t, ENV, web({ site: behind }), { looks: 1, ghFails: 9, pausesMs: [20, 30] });
     expect(quick.slept).toEqual([20, 30]);
-    expect(quick.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 0.02 s and 0.03 s.");
+    expect(quick.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 0.02 s and 0.03 s.");
   });
 
   it("asks again before a second try, and opens no second issue when the first try had opened it after all", async () => {

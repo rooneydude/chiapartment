@@ -173,14 +173,15 @@ function standInForSleep(p: Project): { path: string; slept: string } {
  * A stand-in for `gh` that writes down every call, one after another, and
  * answers as `gh issue create` does: with the new issue's address. With
  * GH_FAILS set it fails instead, as `gh` does: those words on its error
- * stream, and a status that is not 0.
+ * stream, and a status that is not 0. With GH_HANGS set it does not come
+ * back (for ten seconds, which is longer than anything here waits).
  */
 function standInForGhThatCounts(p: Project): { path: string; called: string; calls: () => string[][] } {
   const bin = join(p.root, ".stand-in-gh-counting");
   mkdirSync(bin);
   writeFileSync(
     join(bin, "gh"),
-    '#!/usr/bin/env bash\n{ printf -- "--- token=%s\\n" "$GH_TOKEN"; printf "%s\\n" "$@"; } >> "$GH_CALLED"\nif [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi\necho "https://github.com/example/tracker/issues/121"\n',
+    '#!/usr/bin/env bash\n{ printf -- "--- token=%s\\n" "$GH_TOKEN"; printf "%s\\n" "$@"; } >> "$GH_CALLED"\nif [ -n "$GH_HANGS" ]; then exec sleep 10; fi\nif [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi\necho "https://github.com/example/tracker/issues/121"\n',
   );
   chmodSync(join(bin, "gh"), 0o755);
   const called = join(p.temp, "gh-calls.txt");
@@ -1019,7 +1020,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       // The run's log, whole: what it is held to, each look as it was found, what GitHub answered, the alarm, and what `gh` said.
       expect(failed.stdout).toBe(
         [
-          "Up to 2 looks at the page, 0.02 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.",
+          "Up to 2 looks at the page, 0.02 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.",
           `The page has caught up when it serves this run's copy (built at ${builtAt}) or a later one, with the newest snapshot on the branch (${NEW}).`,
           `Look 1 of 2: the page serves ${OLD_COPY}.`,
           "It has not caught up; looking again in 0.02 s, in case a deployment is on its way.",
@@ -1071,10 +1072,20 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       const failing = await run(behind.url, none.url, {}, " --looks=1 --retry-ms=20", { GH_FAILS: "HTTP 502: Bad Gateway" });
       expect(failing.code).toBe(1);
       expect(gh.calls()).toHaveLength(3);
-      expect(failing.stdout).toContain("then up to 3 tries at opening the issue, after pauses of 0.02 s and 0.02 s.");
+      expect(failing.stdout).toContain("then up to 3 tries at opening the issue, 60 s for each, after pauses of 0.02 s and 0.02 s.");
       expect(failing.stdout).toContain("Opening the issue failed (try 1 of 3): HTTP 502: Bad Gateway\n");
       expect(failing.stdout).toContain("Opening the issue failed (try 3 of 3): HTTP 502: Bad Gateway\n");
       expect(failing.stderr).toContain("::error::The issue could not be opened in 3 tries (HTTP 502: Bad Gateway).");
+
+      // A `gh` that does not come back: each try is stopped when its time is up (here a third of a second, where the
+      // job gives a minute), and the step ends red the same way. Nothing `gh` does can hold the step.
+      const began = Date.now();
+      const hanging = await run(behind.url, none.url, {}, " --looks=1 --retry-ms=20 --try-ms=300", { GH_HANGS: "1" });
+      expect(hanging.code).toBe(1);
+      expect(Date.now() - began).toBeLessThan(9_000); // three stand-ins that would each have taken ten seconds
+      expect(gh.calls()).toHaveLength(3);
+      expect(hanging.stdout).toContain("then up to 3 tries at opening the issue, 0.3 s for each, after pauses of 0.02 s and 0.02 s.");
+      expect(hanging.stderr).toContain("::error::The issue could not be opened in 3 tries (gh had not finished after 0.3 s and was stopped).");
 
       // Asked after a run in which nothing failed, it refuses and opens nothing: the job's condition is broken, not the page.
       const looked = behind.asked.length;
@@ -1091,7 +1102,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       // The command's own flags: a mistyped one is refused rather than ignored, and so is a missing folder to write into.
       const mistyped = await run(behind.url, none.url, {}, " --loks=2");
       expect(mistyped.code).toBe(1);
-      expect(mistyped.stderr).toContain("::error::page-alarm does not know --loks. It takes --out=…, --looks=…, --wait-ms=…, --timeout-ms=…, --retry-ms=….");
+      expect(mistyped.stderr).toContain("::error::page-alarm does not know --loks. It takes --out=…, --looks=…, --wait-ms=…, --timeout-ms=…, --retry-ms=…, --try-ms=….");
       const tooMany = await run(behind.url, none.url, {}, " --looks=61");
       expect(tooMany.code).toBe(1);
       expect(tooMany.stderr).toContain("::error::--looks takes a whole number from 1 to 60, written like this: --looks=10");
@@ -1122,10 +1133,11 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     try {
       // The command exactly as the workflow writes it — no flag but where to write — on a page that has caught up. It
       // stops at the first look, and has said first what it would have kept to: ten looks half a minute apart, twenty
-      // seconds for each, and its three tries. (Every other run here shortens the watch; this one holds the job's own.)
+      // seconds for each, and its three tries of a minute each. (Every other run here shortens the watch; this one
+      // holds the job's own.)
       const asWritten = await run(current.url, none.url, {}, "");
       expect(asWritten.code, asWritten.stderr).toBe(0);
-      expect(asWritten.stdout.split("\n")[0]).toBe("Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, after pauses of 15 s and 45 s.");
+      expect(asWritten.stdout.split("\n")[0]).toBe("Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.");
       expect(asWritten.stdout).toContain("No alarm: the page has caught up (look 1).\n");
       expect(gh.calls()).toEqual([]);
 

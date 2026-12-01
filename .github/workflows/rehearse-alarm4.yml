@@ -1,15 +1,17 @@
-name: Rehearse the page alarm, third time (temporary)
+name: Rehearse the page alarm, once more (temporary)
 
 # NOT part of the tracker, and removed before this pull request is merged.
 #
-# The alarm's program changed after a second review: it no longer goes quiet
-# for the day after its first word, a run that failed before its build is
-# watched too, and a try at opening the issue is given a minute. This runs
-# the program as it now is on one of GitHub's runners, against the real page
-# and the real GitHub, with a stand-in for `gh`, so that no issue is opened.
-# And it runs the chain the job rests on when the issue cannot be opened:
-# three tries, the step ends red, and the step after it — the job's last
-# step, word for word — runs.
+# The alarm's program as it is after the second review, on one of GitHub's
+# runners: against the real page and the real GitHub, with a stand-in for
+# `gh`, so that no issue is opened. And the chain the job rests on when the
+# issue cannot be opened: a `gh` that fails every time, and one that does
+# not come back; three tries; the step ends red; and the step after it —
+# the job's last step, word for word — runs.
+#
+# The two jobs that are meant to fail may do so without turning the run
+# red (`continue-on-error`): what they showed is read from what their last
+# step wrote.
 on:
   pull_request:
 
@@ -38,6 +40,7 @@ jobs:
           #!/usr/bin/env bash
           echo "stand-in gh called with:" >&2
           printf '  [%s]\n' "$@" >&2
+          if [ -n "$GH_HANGS" ]; then exec sleep 120; fi
           if [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi
           echo "https://github.com/example/tracker/issues/0 (a stand-in: no issue was opened)"
           EOF
@@ -77,11 +80,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
 
-  # The chain: `gh` fails every time, so the program's step ends red after
-  # three tries, and the job's last step - copied from deploy.yml word for
-  # word - then runs (with the stand-in `gh`, which this time answers).
+  # `gh` fails every time: the program's step ends red after three tries,
+  # and the job's last step - copied from deploy.yml word for word - then
+  # runs (with the stand-in `gh`, which this time answers).
   chain:
     runs-on: ubuntu-latest
+    continue-on-error: true
     permissions:
       contents: read
       issues: write
@@ -103,6 +107,7 @@ jobs:
           #!/usr/bin/env bash
           echo "stand-in gh called with:" >&2
           printf '  [%s]\n' "$@" >&2
+          if [ -n "$GH_HANGS" ]; then exec sleep 120; fi
           if [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi
           echo "https://github.com/example/tracker/issues/0 (a stand-in: no issue was opened)"
           EOF
@@ -131,8 +136,55 @@ jobs:
             --repo "$GITHUB_REPOSITORY"
           echo "said=that much" >> "$GITHUB_OUTPUT"
 
+  # `gh` does not come back: each try is stopped when its time is up (three
+  # seconds here, where the job gives a minute), and the step ends red.
+  hangs:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      said: ${{ steps.last.outputs.said }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: A stand-in for gh, first on the PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/gh" <<'EOF'
+          #!/usr/bin/env bash
+          echo "stand-in gh called with:" >&2
+          printf '  [%s]\n' "$@" >&2
+          if [ -n "$GH_HANGS" ]; then exec sleep 120; fi
+          if [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi
+          echo "https://github.com/example/tracker/issues/0 (a stand-in: no issue was opened)"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/gh"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Tell the owner the page is behind (gh does not come back - three tries of three seconds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: failure
+          VERIFY: skipped
+          BUILT_AT: "2030-01-01T00:00:00.000Z"
+          SITE_URL: https://rooneydude.github.io/chiapartment/
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_HANGS: "1"
+        run: npm run -s ci:page-alarm -- --out="$RUNNER_TEMP" --looks=1 --retry-ms=1000 --try-ms=3000
+      - name: The step before this one ended red, and within seconds
+        id: last
+        if: failure()
+        run: echo "said=stopped" >> "$GITHUB_OUTPUT"
+
   verdict:
-    needs: [real-program, chain]
+    needs: [real-program, chain, hangs]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -140,9 +192,14 @@ jobs:
         env:
           REAL: ${{ needs.real-program.result }}
           CHAIN: ${{ needs.chain.result }} [${{ needs.chain.outputs.said }}]
+          HANGS: ${{ needs.hangs.result }} [${{ needs.hangs.outputs.said }}]
+          CHAIN_SAID: ${{ needs.chain.outputs.said }}
+          HANGS_SAID: ${{ needs.hangs.outputs.said }}
         run: |
           echo "the program on a runner (three cases): $REAL"
-          echo "the chain (gh fails every time | the last step): $CHAIN"
+          echo "gh fails every time (the job as GitHub reports it | what its last step wrote): $CHAIN"
+          echo "gh does not come back (the job as GitHub reports it | what its last step wrote): $HANGS"
           test "$REAL" = "success"
-          test "$CHAIN" = "failure [that much]"
-          echo "As the alarm's job needs, both."
+          test "$CHAIN_SAID" = "that much"
+          test "$HANGS_SAID" = "stopped"
+          echo "As the alarm's job needs, all three."

@@ -318,7 +318,6 @@ export const ghWithin =
         end({ code: 1, said: `gh had not finished after ${seconds(timeoutMs)} and was stopped` });
       }, timeoutMs);
     });
-const realGh = ghWithin(GH_TIMEOUT_MS);
 
 /**
  * Opens the issue, as the price alerts are opened: `gh issue create`. An
@@ -338,7 +337,7 @@ export async function openIssue(
   repository: string,
   opts: { gh?: RunGh; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; already?: () => Promise<number | null>; pausesMs?: readonly number[] } = {},
 ): Promise<string> {
-  const gh = opts.gh ?? realGh;
+  const gh = opts.gh ?? ghWithin(GH_TIMEOUT_MS);
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const log = opts.log ?? (() => {});
   const pausesMs = opts.pausesMs ?? OPEN_PAUSES_MS;
@@ -381,6 +380,8 @@ export async function runPageAlarm(
     waitMs?: number;
     /** The pauses before the second and the third try at opening the issue; the job leaves them as they are. */
     pausesMs?: readonly number[];
+    /** How long one try at opening the issue may take; the job leaves it at a minute. */
+    tryMs?: number;
     now?: () => Date;
     sleep?: (ms: number) => Promise<void>;
     gh?: RunGh;
@@ -395,6 +396,8 @@ export async function runPageAlarm(
   const waitMs = Math.max(0, opts.waitMs ?? DEFAULT_WAIT_MS);
   const timeoutMs = Math.max(1, Math.floor(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const pausesMs = opts.pausesMs ?? OPEN_PAUSES_MS;
+  const tryMs = Math.max(1, Math.floor(opts.tryMs ?? GH_TIMEOUT_MS));
+  const gh = opts.gh ?? ghWithin(tryMs);
   const publish = asResult("PUBLISH", env["PUBLISH"]);
   const verify = asResult("VERIFY", env["VERIFY"]);
   // Before anything is looked at: asked after a run in which nothing failed, there is nothing to look for.
@@ -423,7 +426,7 @@ export async function runPageAlarm(
   // command, run as the workflow writes it, to the watch the job is meant
   // to keep.)
   log(
-    `Up to ${looks} look${looks === 1 ? "" : "s"} at the page, ${seconds(waitMs)} apart, ${seconds(timeoutMs)} for each; then up to ${OPEN_TRIES} tries at opening the issue, after pauses of ${pausesMs
+    `Up to ${looks} look${looks === 1 ? "" : "s"} at the page, ${seconds(waitMs)} apart, ${seconds(timeoutMs)} for each; then up to ${OPEN_TRIES} tries at opening the issue, ${seconds(tryMs)} for each, after pauses of ${pausesMs
       .slice(0, OPEN_TRIES - 1)
       .map(seconds)
       .join(" and ")}.`,
@@ -458,7 +461,7 @@ export async function runPageAlarm(
   writeFileSync(titleFile, alarm.title);
   writeFileSync(bodyFile, alarm.body);
   log(`Alarm: ${alarm.title}`);
-  const opened = await openIssue(alarm, bodyFile, (env["GITHUB_REPOSITORY"] ?? "").trim(), { ...(opts.gh ? { gh: opts.gh } : {}), sleep, log, already: said, pausesMs });
+  const opened = await openIssue(alarm, bodyFile, (env["GITHUB_REPOSITORY"] ?? "").trim(), { gh, sleep, log, already: said, pausesMs });
   if (opened !== "") log(opened);
   return "raised";
 }

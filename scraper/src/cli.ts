@@ -172,9 +172,9 @@ try {
     // called wrongly (a flag it does not know, a hand-over that does not say
     // how the two jobs ended, or in which neither failed).
     case "page-alarm": {
-      const { DEFAULT_LOOKS, DEFAULT_WAIT_MS, runPageAlarm } = await import("./page-alarm");
+      const { DEFAULT_LOOKS, DEFAULT_WAIT_MS, GH_TIMEOUT_MS, runPageAlarm } = await import("./page-alarm");
       const { DEFAULT_TIMEOUT_MS } = await import("./verify-live");
-      const known = ["out", "looks", "wait-ms", "timeout-ms", "retry-ms"];
+      const known = ["out", "looks", "wait-ms", "timeout-ms", "retry-ms", "try-ms"];
       for (const name of flags.keys()) {
         if (!known.includes(name)) throw new Error(`page-alarm does not know --${name}. It takes ${known.map((k) => `--${k}=…`).join(", ")}.`);
       }
@@ -189,6 +189,8 @@ try {
         looks: numberFlag("looks", DEFAULT_LOOKS, 1, 60),
         waitMs: numberFlag("wait-ms", DEFAULT_WAIT_MS, 0, 600_000),
         timeoutMs: numberFlag("timeout-ms", DEFAULT_TIMEOUT_MS, 1, 120_000),
+        // Also for rehearsals: how long one try at opening the issue may take.
+        tryMs: numberFlag("try-ms", GH_TIMEOUT_MS, 1, 600_000),
         ...(retryMs === null ? {} : { pausesMs: [retryMs, retryMs] }),
       });
       break;
@@ -207,7 +209,7 @@ try {
     }
     default:
       console.error(
-        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n] [--retry-ms=n]`,
+        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n] [--retry-ms=n] [--try-ms=n]`,
       );
       process.exit(2);
   }
