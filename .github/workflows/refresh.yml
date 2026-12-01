@@ -71,10 +71,12 @@ jobs:
     steps:
       # The branch as it is now, not the commit GitHub started this run from:
       # a run that waited its turn has to see the snapshot that the run
-      # before it committed.
+      # before it committed. The job's token is not left in the checkout:
+      # only the step that asks GitHub about earlier runs is handed it.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -392,8 +392,10 @@ describe("the refresh workflow keeps no logic of its own", () => {
     // registry that is down must not be why the question cannot be answered.
     expect(due.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "node .github/scripts/refresh-due.mjs"]);
     // The branch, not the commit the run started from: a run that waited its
-    // turn has to see the snapshot the run before it committed.
-    expect(due.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}" }, { "node-version": "22" }, {}]);
+    // turn has to see the snapshot the run before it committed. And the
+    // job's token stays out of the checkout: only the last step is handed it.
+    expect(due.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}", "persist-credentials": "false" }, { "node-version": "22" }, {}]);
+    expect(due.steps.map((s) => Object.keys(s.env))).toEqual([[], [], ["GH_TOKEN"]]);
     const ask = stepNamed(due.steps, DUE);
     expect(ask.keys).toEqual({ name: DUE, id: "due" });
     // No flags: the clock and the event are the run's own (the program takes others for rehearsals only).
