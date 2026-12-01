@@ -233,11 +233,12 @@ export function whatItSays(body: string): string {
  * failure often shows in two runs (a merge that also starts a refresh), and
  * the second has nothing to add. An alarm that says anything else is not
  * held back by it: other prices that could not be shown, or another kind of
- * failure, is news, on the same day too. (Until 1 Dec 2026 any alarm dated
- * today silenced every later one that day — a morning's "the prices on the
+ * failure, is news, on the same day too. (As first written, any alarm dated
+ * today silenced every later one that day: a morning's "the prices on the
  * page are the newest there are" would have stood, alone, over an evening's
- * prices that could not be published.) Open or closed makes no difference:
- * what has been said has been said.
+ * prices that could not be published. A review caught it before it was
+ * merged.) Open or closed makes no difference: what has been said has been
+ * said.
  *
  * Asked of GitHub; if GitHub cannot be asked, the answer is "no", said in
  * the log: an alarm too many is better than none.
