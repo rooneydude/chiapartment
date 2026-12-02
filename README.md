@@ -56,11 +56,18 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   just built, or a later one, and holds the newest snapshot on the branch
   (`scraper/src/verify-live.ts`). A green run therefore means the page
   shows the newest data there is. A red **publish** job means publishing
-  was not confirmed and nothing has looked at the page, which is most
-  likely unchanged; a red **verify** job means the page is behind or could
-  not be read. Neither ever means that data was lost: every snapshot is
-  committed before anything is deployed, and the next deployment
-  publishes all of them.
+  was not confirmed and the check has not looked at the page, which is
+  most likely unchanged; a red **verify** job means the page is behind or
+  could not be read. Neither ever means that data was lost: every snapshot
+  is committed before anything is deployed, and the next deployment
+  publishes all of them. When either job fails, the run's last job, the
+  page alarm, tells the owner. It watches the page for five minutes, in
+  case another deployment is on its way; if the page has not caught up by
+  then, and no such alarm has been raised that day already, it opens an
+  issue titled "Tracker problem …" that says what happened, what the page
+  shows, and that nothing is lost (`scraper/src/page-alarm.ts`). An issue
+  reaches a phone where the owner has the GitHub app and watches the
+  repository, as the price alerts do.
 - **Weekday brief.** Compiled at build time as
   [`brief.json`](https://rooneydude.github.io/chiapartment/data/brief.json)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
@@ -167,7 +174,13 @@ request. The two tries at publishing are GitHub's own steps under GitHub's
 own conditions, which nothing here can run: the test holds their wiring —
 every step, what it is handed, its conditions, and the permissions at the
 top of the file — and says what each part is for; the pause and the wait
-between the tries are run, with a stand-in for `sleep`. The check that
+between the tries are run, with a stand-in for `sleep`. Whether the page
+alarm runs is GitHub's to decide as well, and is held the same way; what
+it does is run, with stand-ins for the site, for GitHub's list of issues
+and for `gh`. Every workflow file is also read by a YAML parser, and what
+the tests' own line-by-line reader makes of each job and step is compared
+with it (`scraper/test/workflows-yaml.test.ts`): a file that is not YAML
+is refused by GitHub before any job runs. The check that
 follows a deployment is rehearsed too, against a stand-in for the live
 site: one that serves what was built, one that is a snapshot behind, one
 whose copy arrives a moment late, one built from the wrong commit, and one

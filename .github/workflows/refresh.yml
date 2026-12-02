@@ -140,6 +140,7 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      issues: write # the alarm when the page could not be updated
 
   # The snapshot (with its errors) is committed and the dashboard redeployed
   # either way, so the site itself shows what failed. This job only turns the
