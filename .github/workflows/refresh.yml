@@ -28,7 +28,8 @@ on:
     # done and end in a few seconds (job `due`, below). One time of day
     # cannot be aimed at: GitHub starts scheduled runs late — in Nov 2026 by
     # 4½ to 14½ hours, with one run a day asked for at 14:00 and later at
-    # 14:17 UTC — and by how much has drifted from month to month (it was
+    # 14:17 UTC, and the run asked for on 1 Dec by 22 hours, so that day
+    # had none — and by how much has drifted from month to month (it was
     # half an hour in August). Seventeen past and not on the hour, because
     # the top of the hour is when GitHub says it is busiest.
     - cron: "17 * * * *"
@@ -43,12 +44,12 @@ permissions:
 # short. Whether the day's refresh is still to do is decided from what is on
 # the branch, so it has to be decided after any earlier run has committed
 # its snapshot: of two runs that GitHub starts together, the second must
-# find the first one's snapshot there, or both would scrape. (Until 30 Nov
+# find the first one's snapshot there, or both would scrape. (Until 9 Dec
 # 2026 only the scrape job was queued, so that one refresh need not wait out
 # another's deployment and the check after it. Now that all but one run a
 # day end in seconds that wait is rare, and at its longest, behind a check
-# that fails, it is about a quarter of an hour. Publishing has its own
-# queue, in deploy.yml.)
+# that fails and the alarm that then watches the page, it is about half an
+# hour. Publishing has its own queue, in deploy.yml.)
 #
 # GitHub lets one run wait. Another arriving takes the waiting one's place,
 # and the run that was waiting ends "cancelled" with nothing wrong: the one
