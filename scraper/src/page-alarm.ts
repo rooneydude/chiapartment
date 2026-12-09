@@ -309,7 +309,11 @@ export const ghWithin =
         resolve(how);
       };
       const child = execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
-        end({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, said: `${stdout}${stderr}`.trim() });
+        const said = `${stdout}${stderr}`.trim();
+        if (error === null) return end({ code: 0, said });
+        // A status is `gh`'s own word. Without one the program could not be run at all, and Node says why.
+        if (typeof error.code === "number") return end({ code: error.code, said });
+        end({ code: 1, said: said === "" ? error.message : said });
       });
       const limit = setTimeout(() => {
         child.kill("SIGKILL");
@@ -328,8 +332,10 @@ export const ghWithin =
  * A try can fail after GitHub has opened the issue (the answer lost on its
  * way back, or `gh` stopped for taking too long). So before the second and
  * the third try `already` is asked whether the issue is there, and if it is,
- * no other is opened. Resolves with what `gh` said — the issue's address —
- * or with "" when the issue was found there.
+ * no other is opened; and after the third it is asked once more, before
+ * this gives up — or the workflow's last step would say the alert could not
+ * be written, beside the alert. Resolves with what `gh` said — the issue's
+ * address — or with "" when the issue was found there.
  */
 export async function openIssue(
   alarm: PageAlarm,
@@ -356,6 +362,14 @@ export async function openIssue(
     if (ran.code === 0) return ran.said;
     last = ran.said.replace(/\s+/g, " ").trim().slice(0, 300);
     log(`Opening the issue failed (try ${attempt} of ${OPEN_TRIES}): ${last === "" ? `gh ended with status ${ran.code}` : last}`);
+  }
+  if (opts.already) {
+    await sleep(pausesMs[0] ?? 0);
+    const there = await opts.already();
+    if (there !== null) {
+      log(`The issue is there after all (issue ${there}): the last try, which seemed to fail, had opened it.`);
+      return "";
+    }
   }
   throw new Error(`The issue could not be opened in ${OPEN_TRIES} tries${last === "" ? "" : ` (${last})`}.`);
 }
@@ -416,7 +430,11 @@ export async function runPageAlarm(
   // this program began instead. Only one deployment publishes at a time, and
   // this run's had failed before the alarm started: a copy built after that
   // moment was built by a later deployment, from the branch as it was by
-  // then, with all that this run would have published.
+  // then, with all that this run would have published. (A deployment that
+  // was already waiting its turn may build in the seconds between this run's
+  // failure and this program's start; its copy is as good, and is not taken
+  // for it. The alarm is then raised for a page that is right — the cost of
+  // never calling a page caught up that is not.)
   const stamp = (env["BUILT_AT"] ?? "").trim();
   const stamped = instant(stamp) !== null;
   const builtAt = stamped ? stamp : began.toISOString();

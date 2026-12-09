@@ -493,11 +493,20 @@ describe("opening the issue", () => {
     const second = asking([null, 121]);
     expect(await openIssue(alarm, "b.md", "example/tracker", { gh: twice.gh, sleep: p2.sleep, already: second.already })).toBe("");
     expect([twice.calls.length, second.asked(), p2.slept]).toEqual([2, 2, [15_000, 45_000]]);
-    // Never there: three calls, asked before the second and before the third, and then it says it could not.
+    // There only after the third try: no fourth, and it does not give up — the workflow's last step would
+    // otherwise say the alert could not be written, beside the alert.
+    const thrice = ghThatFails(99);
+    const p3 = pauses();
+    const third = asking([null, null, 121]);
+    const last: string[] = [];
+    expect(await openIssue(alarm, "b.md", "example/tracker", { gh: thrice.gh, sleep: p3.sleep, log: (line) => last.push(line), already: third.already })).toBe("");
+    expect([thrice.calls.length, third.asked(), p3.slept]).toEqual([3, 3, [15_000, 45_000, 15_000]]);
+    expect(last.at(-1)).toBe("The issue is there after all (issue 121): the last try, which seemed to fail, had opened it.");
+    // Never there: three calls, asked before the second, before the third and once after it, and then it says it could not.
     const never = ghThatFails(99);
     const none = asking([]);
     await expect(openIssue(alarm, "b.md", "example/tracker", { gh: never.gh, sleep: pauses().sleep, already: none.already })).rejects.toThrow("The issue could not be opened in 3 tries");
-    expect([never.calls.length, none.asked()]).toEqual([3, 2]);
+    expect([never.calls.length, none.asked()]).toEqual([3, 3]);
     // The question comes after the pause, not before it: GitHub is given that long to list an issue it has just opened.
     const order: string[] = [];
     await expect(
@@ -507,7 +516,7 @@ describe("opening the issue", () => {
         already: async () => (order.push("ask"), null),
       }),
     ).rejects.toThrow();
-    expect(order).toEqual(["try", "pause", "ask", "try", "pause", "ask", "try"]);
+    expect(order).toEqual(["try", "pause", "ask", "try", "pause", "ask", "try", "pause", "ask"]);
   });
 
   it("refuses when the run does not say which repository it is in, without calling anything", async () => {
@@ -557,8 +566,13 @@ describe("opening the issue", () => {
       const again = Date.now();
       expect(await ghWithin(300, lingers)(["issue", "create"])).toEqual({ code: 1, said: "gh had not finished after 0.3 s and was stopped" });
       expect(Date.now() - again).toBeLessThan(5_000);
-      // A program that is not there is a try that failed, not a crash.
-      expect((await ghWithin(10_000, join(dir, "no-such-program"))(["issue", "create"])).code).not.toBe(0);
+      // A program that is not there is a try that failed, not a crash, and the log gets Node's reason for it.
+      const missing = await ghWithin(10_000, join(dir, "no-such-program"))(["issue", "create"]);
+      expect(missing.code).toBe(1);
+      expect(missing.said).toContain("ENOENT");
+      // One that fails without a word has said nothing: its status is all there is (and its command line stays out of the log).
+      const mute = program("mute", "exit 7");
+      expect(await ghWithin(10_000, mute)(["issue", "create", "--title", "a title"])).toEqual({ code: 7, said: "" });
       // The real one is given a minute.
       expect(GH_TIMEOUT_MS).toBe(60_000);
     } finally {
@@ -748,12 +762,13 @@ describe("the command the workflow runs", () => {
     const none = await run(t, ENV, web({ site: behind }), { looks: 1, ghFails: 9 });
     expect(none.outcome).toBe("threw: The issue could not be opened in 3 tries (HTTP 502).");
     expect(none.opened).toHaveLength(3);
-    expect(none.slept).toEqual([15_000, 45_000]);
+    // The pauses before the second and the third try, and one more before the last look for the issue.
+    expect(none.slept).toEqual([15_000, 45_000, 15_000]);
     // The words are in the folder all the same, for whoever reads the run.
     expect(readFileSync(t.title, "utf8")).toBe("Tracker problem 2026-11-24: the page could not be updated");
     // Other pauses, handed in (a rehearsal's), are kept, and said at the start.
     const quick = await run(t, ENV, web({ site: behind }), { looks: 1, ghFails: 9, pausesMs: [20, 30] });
-    expect(quick.slept).toEqual([20, 30]);
+    expect(quick.slept).toEqual([20, 30, 20]);
     expect(quick.log[0]).toBe("Up to 1 look at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 0.02 s and 0.03 s.");
   });
 

@@ -180,7 +180,7 @@ jobs:
       - run: npm ci
       # The program keeps its own time: twenty seconds for a look at the
       # page, ten for a question to GitHub, a minute for a try at opening the
-      # issue — about twelve minutes if every one of them runs out.
+      # issue — about thirteen minutes if every one of them runs out.
       - name: Tell the owner the page is behind
         env:
           GH_TOKEN: ${{ github.token }}

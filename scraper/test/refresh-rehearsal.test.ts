@@ -555,7 +555,7 @@ describe("the refresh workflow keeps no logic of its own", () => {
     const tell = stepNamed(alarm.steps, ALARM);
     // No time limit here: the program keeps its own for everything it waits
     // for (a look, a question to GitHub, a try at opening the issue), about
-    // twelve minutes if every one runs out.
+    // thirteen minutes if every one runs out.
     expect(tell.keys).toEqual({ name: ALARM });
     // One command, with no flag but where to write: how long it watches the
     // page and how often it tries to open the issue are the program's own.
