@@ -8,6 +8,7 @@ import {
   pricedAgainInfo,
   type DeltaRun,
 } from "../../shared/src/delta";
+import { isNearStart, NEAR_START_AFTER_DAYS, NEAR_START_BEFORE_DAYS, startFit, startFitWords } from "../../shared/src/leaseStart";
 import { isAvailableNow, priceAtTerm, uniformReprice } from "../../shared/src/listing";
 import { chicagoDate } from "../../shared/src/time";
 import { SnapshotSchema, type Snapshot, type UnitListing } from "../../shared/src/types";
@@ -29,6 +30,12 @@ export const DASHBOARD_URL = "https://rooneydude.github.io/chiapartment/";
  * which lease length it headlines is not a drop, and every unit moving by the
  * same ratio at once is reported as what it almost certainly is — a
  * concession, not a rent cut.
+ *
+ * When the config names the day the owner's lease is to start
+ * (focus.leaseStart), a new listing or a price drop on an apartment that is
+ * free near that day is marked 🎯, put first in its section and counted in
+ * the title. For most of the year no listing is near it, and the alert reads
+ * as it always did.
  */
 
 export interface AlertResult {
@@ -37,6 +44,8 @@ export interface AlertResult {
   drops: number;
   newUnits: number;
   errors: number;
+  /** How many of the lines are about an apartment free near the day the lease is to start. */
+  nearStart: number;
 }
 
 /** Every successful scrape of one building, oldest first. */
@@ -80,6 +89,10 @@ const shortDay = (iso: string): string =>
   });
 
 const bedsText = (beds: number): string => (beds === 0 ? "studio" : `${beds} BR`);
+/** Marks a line about an apartment that is free near the day the lease is to start. */
+const NEAR = "🎯";
+/** Those lines first; the rest in the order they came. */
+const nearFirst = (lines: string[]): string[] => [...lines.filter((l) => l.includes(NEAR)), ...lines.filter((l) => !l.includes(NEAR))];
 const usd = (n: number): string => `$${n.toLocaleString("en-US")}`;
 
 /**
@@ -140,7 +153,17 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   const focusBeds = config.focus?.beds ?? null;
   const compareTerm = config.focus?.compareLeaseTermMonths ?? 12;
   const nameOf = new Map(config.buildings.map((b) => [b.id, b.name]));
-  const none: AlertResult = { markdown: null, title: null, drops: 0, newUnits: 0, errors: 0 };
+  const none: AlertResult = { markdown: null, title: null, drops: 0, newUnits: 0, errors: 0, nearStart: 0 };
+  const leaseStart = config.focus?.leaseStart ?? null;
+  let nearStart = 0;
+  /** " · 🎯 12 days before your start" for an apartment free near the day the lease is to start, and counts it; "" for any other. */
+  const nearMark = (u: UnitListing, asOf: string): string => {
+    if (leaseStart === null) return "";
+    const fit = startFit(u, asOf, leaseStart);
+    if (!isNearStart(fit)) return "";
+    nearStart++;
+    return ` · ${NEAR} ${startFitWords(fit.daysBefore)}`;
+  };
 
   const snaps = snapshots ?? loadSnapshots(root);
   if (snaps.length < 2) return none;
@@ -225,7 +248,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
       // Measured from an earlier run when the unit was printed in another form in between.
       const since = c.since ? ` (since ${shortDay(c.since)})` : "";
       (concession ? concessionLines : dropLines).push(
-        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}`,
+        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${unit ? nearMark(unit, pair.curr.timestamp) : ""}`,
       );
     }
     if (concession && concessionLines.length > concessionLinesBefore) {
@@ -257,7 +280,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         verb = "back on the site at";
       }
       newLines.push(
-        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${tail.length ? ` · ${tail.join(" · ")}` : ""}`,
+        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${tail.length ? ` · ${tail.join(" · ")}` : ""}${nearMark(u, pair.curr.timestamp)}`,
       );
     }
     for (const row of delta.newAlsoListed ?? []) {
@@ -277,13 +300,18 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   if (drops + newLines.length + errorLines.length === 0) return none;
 
   const parts: string[] = [];
-  if (dropLines.length) parts.push(`## 📉 Price drops\n${dropLines.join("\n")}`);
+  if (nearStart > 0 && leaseStart !== null) {
+    parts.push(
+      `${NEAR} **${nearStart} of the listings below ${nearStart === 1 ? "is" : "are"} free near the day your lease is to start (${shortDay(leaseStart)})** — up to ${NEAR_START_BEFORE_DAYS} days before it, or up to ${NEAR_START_AFTER_DAYS} days after.`,
+    );
+  }
+  if (dropLines.length) parts.push(`## 📉 Price drops\n${nearFirst(dropLines).join("\n")}`);
   if (concessionLines.length) {
     parts.push(
       `## 🏷 Repriced across the board — probably a concession, not a rent cut\n${concessionLines.join("\n")}`,
     );
   }
-  if (newLines.length) parts.push(`## 🆕 New listings\n${newLines.join("\n")}`);
+  if (newLines.length) parts.push(`## 🆕 New listings\n${nearFirst(newLines).join("\n")}`);
   if (dateLines.length) parts.push(`## 📅 Move-in dates changed\n${dateLines.join("\n")}`);
   if (errorLines.length) parts.push(`## Scrape problems\n${errorLines.join("\n")}`);
   parts.push(
@@ -294,6 +322,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   if (drops) titleBits.push(`${drops} drop${drops > 1 ? "s" : ""}`);
   if (newLines.length) titleBits.push(`${newLines.length} new`);
   if (errorLines.length) titleBits.push(`${errorLines.length} error${errorLines.length > 1 ? "s" : ""}`);
+  if (nearStart > 0) titleBits.push(`${nearStart} near your start date`);
 
   return {
     markdown: parts.join("\n\n"),
@@ -302,6 +331,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
     drops,
     newUnits: newLines.length,
     errors: errorLines.length,
+    nearStart,
   };
 }
 

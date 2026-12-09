@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { addDays } from "../../shared/src/time";
 import type { Snapshot, UnitListing } from "../../shared/src/types";
 import { buildAlerts, loadSnapshots, plain } from "../src/alerts";
+import { loadConfig } from "../src/run";
 
 // Uses the REAL repo config (focus.beds = [0, 2]) with injected snapshots.
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -365,5 +367,74 @@ describe("loadSnapshots", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("listings near the day the lease is to start", () => {
+  // The day is the tracker's own (buildings.json, focus.leaseStart); the runs here are placed around it.
+  const START = loadConfig(ROOT).focus?.leaseStart ?? null;
+  const day = (offset: number): string => addDays(START ?? "2027-07-19", offset);
+  const at = (offset: number): string => `${day(offset)}T18:00:00Z`;
+  const dated = (unitNumber: string, beds: number, price: number, availableDate: string): UnitListing => ({
+    ...unit(unitNumber, beds, price),
+    availableDate,
+    availableNow: false,
+  });
+  const long = (isoDay: string): string =>
+    new Date(`${isoDay}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+  it("has a start day to go by", () => {
+    expect(START).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("marks a new listing and a price drop on an apartment free near that day, puts them first, and counts them in the title", () => {
+    // Four weeks before the start. 101 is free 9 days before it and drops; 202 is free in the autumn and drops too.
+    const prev = snap(at(-29), [dated("101", 0, 2500, day(-9)), dated("202", 2, 4700, day(60))]);
+    const curr = snap(at(-28), [
+      dated("101", 0, 2400, day(-9)),
+      dated("202", 2, 4600, day(60)),
+      dated("303", 2, 4400, day(90)), // new, far from the start
+      dated("404", 0, 2300, day(5)), // new, free 5 days after the start
+      dated("505", 2, 4500, day(0)), // new, free on the day
+    ]);
+    const r = buildAlerts(ROOT, [prev, curr]);
+    expect(r.nearStart).toBe(3);
+    expect(r.title).toBe(`Price alert ${day(-28)}: 2 drops, 3 new, 3 near your start date`);
+    const lines = r.markdown!.split("\n");
+    expect(lines[0]).toBe(
+      `🎯 **3 of the listings below are free near the day your lease is to start (${long(START!)})** — up to 30 days before it, or up to 14 days after.`,
+    );
+    const drops = lines.slice(lines.indexOf("## 📉 Price drops") + 1, lines.indexOf("## 🆕 New listings") - 1);
+    expect(drops.map((l) => /#(\d+)/.exec(l)![1])).toEqual(["101", "202"]);
+    expect(drops[0]).toMatch(/ · 🎯 9 days before your start$/);
+    expect(drops[1]).not.toContain("🎯");
+    const added = lines.slice(lines.indexOf("## 🆕 New listings") + 1).filter((l) => l.startsWith("- "));
+    // The two near the start first, in the order they came; the far one after them.
+    expect(added.map((l) => /#(\d+)/.exec(l)![1])).toEqual(["404", "505", "303"]);
+    expect(added[0]).toMatch(/ · 🎯 5 days after your start$/);
+    expect(added[1]).toMatch(/ · 🎯 on your start date$/);
+    expect(added[2]).not.toContain("🎯");
+  });
+
+  it("says nothing of it while no listing is near: the alert reads as it always did", () => {
+    // Seven months before the start: everything on the market is free long before it.
+    const prev = snap(at(-223), [dated("101", 0, 2500, day(-150))]);
+    const curr = snap(at(-222), [dated("101", 0, 2400, day(-150)), dated("202", 2, 4400, day(-143)), { ...unit("303", 0, 2000), availableNow: true, availableDate: day(-222) }]);
+    const r = buildAlerts(ROOT, [prev, curr]);
+    expect(r.nearStart).toBe(0);
+    expect(r.title).toBe(`Price alert ${day(-222)}: 1 drop, 2 new`);
+    expect(r.markdown).not.toContain("🎯");
+    expect(r.markdown!.startsWith("## 📉 Price drops\n")).toBe(true);
+  });
+
+  it("counts an apartment that is free now as near only when now is", () => {
+    const free = (unitNumber: string, on: number): UnitListing => ({ ...unit(unitNumber, 0, 2500), availableNow: true, availableDate: day(on) });
+    // 31 days before the start it is not; 30 days before, it is.
+    const far = buildAlerts(ROOT, [snap(at(-32), [free("1", -32)]), snap(at(-31), [free("1", -31), free("2", -31)])]);
+    expect(far.nearStart).toBe(0);
+    const near = buildAlerts(ROOT, [snap(at(-31), [free("1", -31)]), snap(at(-30), [free("1", -30), free("2", -30)])]);
+    expect(near.nearStart).toBe(1);
+    expect(near.markdown).toContain("move-in now · 🎯 30 days before your start");
+    expect(near.markdown!.split("\n")[0]).toContain("🎯 **1 of the listings below is free near the day your lease is to start");
   });
 });
