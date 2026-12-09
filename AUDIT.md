@@ -951,6 +951,94 @@ in the browser:
   - A building whose site refuses the tracker is reported by the price
     alert, from the second night on.
 
+- **9 Dec 2026 — the tracker knows the day the lease is to start.** The
+  owner's lease is to start on 19 Jul 2027 (`focus.leaseStart` in
+  `buildings.json`). Like the lease length, that day is a way of looking
+  at what was recorded: nothing is filtered, dropped or re-priced by it.
+
+  What it shows. The dashboard has a panel for the day: which studios
+  and 2 BRs on the market can start near it — free up to 30 days before
+  it, or up to 14 days after; a rule of thumb, and called one — or, as
+  today, that none can yet, with the six listings closest to it and what
+  they cost. Today the latest move-in date on offer in those sizes is 23
+  Feb 2027, 146 days before the start. A building's table says under
+  each move-in date how many days early or late it is, can put the
+  closest first, and gives the last day of a lease of each length (12
+  months from 19 Jul 2027 run to 18 Jul 2028). The price alert marks
+  (🎯) a new listing, a price drop or a changed move-in date on an
+  apartment free near the day, puts those lines first and counts them in
+  its title; a move-in date that changes on such an apartment raises the
+  alert by itself, which no other date change does. A reader can set
+  another day on the dashboard: it is kept in that browser, and the
+  panel says that the phone alert goes on using the tracker's. Once the
+  day has passed, nothing is held against it.
+
+  When listings for that day should appear. No site prices a July
+  move-in in December: a building lists an apartment some weeks before
+  it falls free, and quotes a rent for that date only. So the panel says
+  when to expect them, from the tracker's own record of how far ahead of
+  its move-in day each apartment was when it was first seen listed. So
+  far that is 17 apartments (9 at 1225 Old Town, 5 at Old Town Park I,
+  one each at Old Town Park II, III and The Leo), from 12 to 97 days
+  ahead, half of them 63 days or more. On that record an apartment free
+  on 19 Jul itself would be listed from about 13 Apr 2027, and half of
+  such apartments by 17 May; one free up to 30 days earlier, which also
+  counts as near, from about 14 Mar. Seven more apartments were listed
+  only once they could be moved into. The panel says what the record is
+  worth for as long as that is true: it is small, and none of it is from
+  March to July.
+
+  What counts as "first seen listed": only a first sighting that the
+  runs before it can vouch for. Nothing is taken from a building's first
+  run, or from the first run by another reader; from a run that comes
+  four days or more after the last good one, the building not having
+  been read in between; from a run in which most of the listings look
+  new, which is a change in how the building is read and not a wave of
+  listings; or of an apartment that was on the site in the fortnight
+  before, in any form.
+
+  An independent review (two reviewers; each finding of weight was then
+  attacked by another, and all five stood) found the first version of
+  that record wrong. 23 of its 40 "first listings" were 1225 Old Town's
+  whole stock on the tracker's first day, which was read as floor plans
+  in the morning and as apartments in the afternoon. With them the panel
+  said "half by 28 May"; without them it is 17 May. The rules above are
+  the fix. The review also found that the two dates spoke only of an
+  apartment free on the day itself, though one free a month earlier
+  counts as near; that the panel said "the market" where it meant
+  studios and 2 BRs; that "since 3 Aug" overstated a record that is four
+  months long at one building and three weeks at the others; and that a
+  move-in date moving into reach of the day was neither marked nor
+  announced. Each is put right and held by a test, as are the smaller
+  points: a start day that has passed, an apartment free now counted
+  from the reader's own today, the 12-month price beside a rent
+  advertised at another length, and tests that depended on the owner's
+  own day being in the config. One thing the review named as unchecked
+  turned out to be a fault: a year typed key by key passes through the
+  years 2, 20 and 202, and each was taken as the start day. Only a whole
+  day, today or later, is taken now, and the field keeps its place while
+  it is typed in.
+
+  How it was checked. 453 tests, 39 of them new, and 19 in a
+  browser, five of them new: the panel read against the compiled data;
+  the sentence about when to expect listings, rendered from a known
+  record, on the day it names and the day before; a day typed key by
+  key; a tracker that names no day; the day itself and the day after; a
+  reader who looks two days after the last reading. The tests have their
+  own start day, so they do not move when the owner changes theirs. Of
+  100 deliberate breaks to the new code, 93 failed a test at once; the
+  other seven showed tests that held too little (and, once, a comparison
+  that did nothing, which is gone), and all 100 fail now. The panel was
+  also looked at on the real data, wide and at a phone's width.
+
+  Not done, and why. A later start is not priced: a site quotes a rent
+  for the move-in date it lists, and the tracker does not guess what it
+  will ask in July. Whether next spring's listings follow an autumn
+  record cannot be known before the spring. Rows in the panel that are
+  equally close are put in order of advertised rent, not of the 12-month
+  price. The reader's own day does not reach the phone alert, which is
+  written by the scheduled job and cannot know it.
+
 ---
 
 # Previous audit — 8 Sep 2026

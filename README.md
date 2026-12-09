@@ -100,6 +100,25 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   moved into today, and `vacantSince` says how long they have sat empty
   when the site tells. The table shows "Now" or the date and can filter by
   move-in window (default: any).
+- **Lease start.** `focus.leaseStart` in `buildings.json` is the day the
+  owner's lease is to start (19 Jul 2027). It is a view setting, like the
+  lease length: nothing is filtered, dropped or re-priced by it. The
+  dashboard says which listings of the sizes shopped for can start near
+  that day (free up to 30 days before it, or up to 14 after — a rule of
+  thumb) or, for most of the year, that none can yet, how close the
+  closest are and what they cost; and when listings for that day should
+  appear, going by how far ahead of a move-in day these buildings have
+  listed apartments so far, with what that record is worth (each
+  building's compiled record carries those lead times as `listingLead`;
+  `shared/src/leaseStart.ts`). A building's table shows under each
+  move-in date how many days early or late it is, can put the closest
+  first, and gives the last day of a lease of each length. The price
+  alert marks a new listing, a price drop or a changed move-in date on
+  an apartment free near that day, and a move-in date that changes on
+  such an apartment raises the alert by itself. A reader can set another
+  day on the dashboard; it is kept in that browser, and the alert goes
+  on using the tracker's. Once the day has passed nothing is held
+  against it.
 - **Like-for-like changes.** A price change is only a price change when the
   two prices are comparable. If the site merely switches which lease length
   it headlines, the old term's price is looked up in the new lease table;
