@@ -978,15 +978,16 @@ in the browser:
   is one that read none of the buildings with no site refusing the
   tracker: that is a dead network or a broken scraper, not a morning's
   reading. The refresh is tried again — not within 50 minutes of that
-  snapshot, so that the try comes once the trouble may have passed, and
-  not before the wait that failed runs call for is over (its own run
-  ended red, and is one of them) — and after a second such snapshot
-  nothing more is tried until the next morning. (Where a site did
-  refuse, nothing is tried again that day: a refusal is recorded, not
-  argued with.) A run somebody asked for, by hand or with the trigger
-  file, is always due; so is a scheduled run that somebody starts again
-  from its page ("Re-run all jobs"), which GitHub runs under the same
-  event with an attempt number above 1.
+  snapshot, on whichever side of 8 in the morning it was taken, so that
+  the try comes once the trouble may have passed, and not before the
+  wait that failed runs call for is over (its own run ended red, and is
+  one of them) — and after a second such snapshot nothing more is tried
+  until the next morning. (Where a site did refuse, nothing is tried
+  again that day: a refusal is recorded, not argued with.) A run
+  somebody asked for, by hand or with the trigger file, is always due;
+  so is a scheduled run that somebody starts again from its page
+  ("Re-run all jobs"), which GitHub runs under the same event with an
+  attempt number above 1.
 
   If a scheduled refresh fails before it has saved anything, the next
   try waits about an hour, the one after it two, and so on: seven tries
@@ -1327,6 +1328,58 @@ in the browser:
   job at 584 moments, gave the same answers — as they should on a record
   with no refresh that read nothing and, since its first day, no two
   rows under one key.
+
+  A third look, and the last. The changes above were new code again, and
+  went to one more reviewer who had seen none of it, with the same
+  instruction. Four faults, each rated "low" — so none went to a second
+  reviewer to be refuted — and all four are put right.
+
+  - The run said that the second try "waits until 9:10", a time the
+    program does not keep when failed runs call for a longer wait. It
+    says what it knows: "the next try is not before 9:10".
+  - The 50 minutes ended at 8 in the morning with the refresh day: a
+    refresh that read nothing at 7:58 was followed by the new day's
+    first try at 8:17. They are kept on whichever side of 8 the snapshot
+    was taken — unless a refresh taken since read the buildings (or was
+    refused by a site), which shows that the trouble has passed. A
+    snapshot of only some buildings shows nothing of the kind. And a
+    file dated after the run's own clock by more than those 50 minutes
+    (a broken clock, a commit made by hand) holds nothing up: without
+    that, it would stop every scheduled refresh until its date.
+  - After two refreshes that read nothing, a run after midnight said
+    "the next is tried tomorrow morning" of a morning a few hours off.
+    It says what ends the wait: 8 AM, when the next day's refresh is
+    due.
+  - The fix for two rows under one key had a hole of its own. Where a
+    row's history ran back, through runs that gave it no day, to a run
+    with two rows under its key, a day given to it was reported as given
+    for the first time ("not given → Jul 10"). Which of the two rows it
+    had been cannot be said, so neither can the day it had, and nothing
+    is made of it.
+
+  What held, by that reviewer's own checks: 4,560 made-up troubled days
+  on which no day lost its refresh and no site was asked more often than
+  before; the first job at 1,022 moments of the real record, answer for
+  answer as before the second round's fixes; a run started again by hand
+  due in every state; the 50 minutes exact at both edges; and 75,911
+  made-up sequences of alerts with no crash, and no difference where no
+  key is listed twice.
+
+  How these four were checked — by tests and by replay, not by a fourth
+  reviewer: three rounds had gone from twelve faults to five to four
+  small ones. 2 more tests (532 in all), and new cases in others. Of 32
+  deliberate breaks of the second and third rounds' fixes, all 32 failed
+  a test. Before against after on the real record: the same 1,160
+  alerts, and the same answer from the first job at the same 584
+  moments, as there should be on a record with no refresh that read
+  nothing. And 1,500 made-up stretches of three days — hourly runs that
+  start late or not at all, a stretch in which nothing can be read, a
+  run by hand, a run that fails before it saves — were played against
+  the first job as it was and as it is. As it was, 175 scheduled runs
+  went ahead within 50 minutes of a refresh that had read nothing, every
+  one of them across 8 in the morning. As it is, none did; 80 fewer
+  refreshes read nothing, 21 fewer days were left without a reading, and
+  in no stretch were more days left without one than before.
 
 ---
 
