@@ -42,6 +42,8 @@ export default function BuildingPage() {
   const moveInWithin = useStore((s) => s.moveInWithin);
   const floorMin = useStore((s) => s.floorMin);
   const floorMax = useStore((s) => s.floorMax);
+  /** The reader's own start day, when they have set one on the dashboard; else the tracker's (the config's). */
+  const ownLeaseStart = useStore((s) => s.leaseStart);
 
   useEffect(() => {
     if (!id) return;
@@ -304,6 +306,7 @@ export default function BuildingPage() {
             leftOutKeys={leftOutKeys}
             totalListed={history.latest?.units.length ?? 0}
             hasSnapshot={history.latest != null}
+            leaseStart={ownLeaseStart ?? config.focus?.leaseStart ?? null}
           />
           {focusEmpty && bedsFilter === null && (
             <div className="table-footnote">

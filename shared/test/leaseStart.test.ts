@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   byClosenessToStart,
   isNearStart,
+  leaseBegin,
   leaseEnd,
   listingLeads,
   MIN_LEAD_SAMPLES,
@@ -229,6 +230,22 @@ describe("when a lease would end", () => {
     expect(leaseEnd("19 July", 12)).toBeNull();
     expect(leaseEnd(START, 0)).toBeNull();
     expect(leaseEnd(START, 1.5)).toBeNull();
+  });
+
+  it("begins a lease on the apartment's own move-in day — on the reader's day only when the apartment is free shortly before it", () => {
+    // Free in February: nobody holds it until July. Its lease begins in February, which is the day its rents are quoted for.
+    expect(leaseBegin({ availableDate: "2027-02-23" }, ASOF, START)).toEqual({ day: "2027-02-23", yours: false });
+    // Free now: from the snapshot's day.
+    expect(leaseBegin({ availableDate: "2026-12-08", availableNow: true }, ASOF, START)).toEqual({ day: "2026-12-08", yours: false });
+    // Free up to thirty days before the start: the lease would begin on the start day.
+    expect(leaseBegin({ availableDate: "2027-06-19" }, ASOF, START)).toEqual({ day: START, yours: true });
+    expect(leaseBegin({ availableDate: "2027-07-19" }, ASOF, START)).toEqual({ day: START, yours: true });
+    expect(leaseBegin({ availableDate: "2027-06-18" }, ASOF, START)).toEqual({ day: "2027-06-18", yours: false });
+    // Not free until after it: its own day.
+    expect(leaseBegin({ availableDate: "2027-07-25" }, ASOF, START)).toEqual({ day: "2027-07-25", yours: false });
+    // No start day set: always its own day. No move-in day: nothing.
+    expect(leaseBegin({ availableDate: "2027-06-30" }, ASOF, null)).toEqual({ day: "2027-06-30", yours: false });
+    expect(leaseBegin({ availableDate: null }, ASOF, START)).toBeNull();
   });
 });
 

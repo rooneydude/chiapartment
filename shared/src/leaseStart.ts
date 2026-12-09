@@ -222,6 +222,22 @@ export function startOutlook(start: string, leadDays: readonly number[]): StartO
 }
 
 /**
+ * The day a lease on this apartment would begin, for working out when it
+ * would end. The site quotes its rents for the apartment's own earliest
+ * move-in day, and a building does not hold an apartment for months: so that
+ * day — unless the apartment is free shortly before the day the reader's
+ * lease is to start (within the "near" window), in which case the lease
+ * would begin on the reader's day. null when the site gives no move-in day.
+ */
+export function leaseBegin(u: Availability, asOf: string | Date, start: string | null): { day: string; yours: boolean } | null {
+  const snapshotDay = chicagoDate(asOf);
+  const fit = startFit(u, asOf, start ?? snapshotDay);
+  if (fit.moveInDay === null) return null;
+  const yours = start !== null && fit.daysBefore !== null && fit.daysBefore >= 0 && fit.daysBefore <= NEAR_START_BEFORE_DAYS;
+  return yours ? { day: start, yours: true } : { day: fit.moveInDay, yours: false };
+}
+
+/**
  * The last day of a lease of `months` months that starts on `start`: the day
  * before the same day of the month, that many months on (a lease from Jul 19
  * for 12 months runs to Jul 18). A start on a day the last month does not

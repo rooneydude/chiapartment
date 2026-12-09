@@ -9,6 +9,7 @@ import type {
   UnitMapping,
 } from "../../../shared/src/types";
 import { alsoListedKey, listingKey, listingLabel } from "../../../shared/src/delta";
+import { leaseBegin, leaseEnd, startFit, startFitWords } from "../../../shared/src/leaseStart";
 import {
   cheapestTerm,
   leaseTermTable,
@@ -28,7 +29,7 @@ import {
 } from "../lib/format";
 import { useStore } from "../state/store";
 
-type SortKey = "unit" | "floor" | "type" | "sqft" | "price" | "lease" | "movein" | "listed";
+type SortKey = "unit" | "floor" | "type" | "sqft" | "price" | "lease" | "movein" | "start" | "listed";
 
 const FALLBACK_MAPPING = UnitMappingSchema.parse({});
 
@@ -123,10 +124,13 @@ function UnitDetail({
   publishes,
   recorded,
   dateChange,
+  leaseStart,
 }: {
   u: UnitListing;
   asOf: string;
   compareTerm: number;
+  /** The day the reader's lease is to start, or null when none is set. */
+  leaseStart: string | null;
   meta: BuildingHistory["perUnitMeta"][string] | undefined;
   floor: number | null;
   /** Price change since the previous scrape, when there is one. */
@@ -154,6 +158,16 @@ function UnitDetail({
     facts.push(publishes?.sqft === false ? "The site publishes no square footage" : "Square footage not recorded");
   }
   facts.push(mi.kind === "unknown" ? missing(publishes, "moveInDate").detail : mi.title);
+  // Where that move-in day stands against the day the reader's lease is to
+  // start — on a phone, where the "To start" column gives way, said here.
+  const fit = leaseStart !== null ? startFit(u, asOf, leaseStart) : null;
+  if (fit !== null && fit.daysBefore !== null && leaseStart !== null) {
+    facts.push(
+      `${fit.daysBefore >= 0 ? "Free" : "Not free until"} ${startFitWords(fit.daysBefore)} (${longDate(leaseStart)})`,
+    );
+  }
+  // The day a lease on this apartment would begin, for the day each lease length would end.
+  const begin = leaseBegin(u, asOf, leaseStart);
   if (floor !== null) facts.unshift(`Floor ${floor}`);
   if (dateChange) {
     facts.push(
@@ -229,7 +243,7 @@ function UnitDetail({
             Lease length → monthly rent
             {u.availableDate ? ` for a ${mi.kind === "now" ? "move-in now" : `${longDate(u.availableDate)} move-in`}` : ""}
           </div>
-          <div className="lease-grid" role="list" aria-label="Lease term prices">
+          <div className={`lease-grid${begin !== null ? " with-ends" : ""}`} role="list" aria-label="Lease term prices">
             {table.map((t) => {
               const isAdvertised = t.months === u.leaseTermMonths;
               const isCheapest = cheapest !== null && t.price === cheapest.price;
@@ -250,6 +264,9 @@ function UnitDetail({
                   <span className="lease-months">{t.months} mo</span>
                   <span className="lease-price">{money(t.price)}</span>
                   <span className="lease-extra">{extra > 0 ? `+${money(extra)}` : "lowest"}</span>
+                  {begin !== null && leaseEnd(begin.day, t.months) !== null && (
+                    <span className="lease-end">to {longDate(leaseEnd(begin.day, t.months)!)}</span>
+                  )}
                 </div>
               );
             })}
@@ -257,6 +274,15 @@ function UnitDetail({
           <div className="lease-key">
             Outlined: the lease length the site advertises this apartment at · ★ your {compareTerm}-month
             comparison
+            {begin !== null
+              ? ` · “to …”: the last day of a lease of that length that starts on ${longDate(begin.day)}${
+                  begin.yours
+                    ? ", the day yours is to start"
+                    : mi.kind === "now"
+                      ? " (the day of this snapshot: the apartment is free now)"
+                      : ", this apartment’s move-in date"
+                }`
+              : ""}
           </div>
         </>
       ) : (
@@ -374,6 +400,7 @@ export default function AvailabilityTable({
   leftOutKeys,
   totalListed,
   hasSnapshot,
+  leaseStart = null,
 }: {
   units: UnitListing[];
   delta: SnapshotDelta | null;
@@ -396,6 +423,8 @@ export default function AvailabilityTable({
   totalListed: number;
   /** False when the building has never been scraped successfully. */
   hasSnapshot: boolean;
+  /** The day the reader's lease is to start (YYYY-MM-DD); null or left out: no "To start" column. */
+  leaseStart?: string | null;
 }) {
   const oldMethod = leftOutKeys !== null;
   const recordedAs = (u: UnitListing): Recorded =>
@@ -467,6 +496,11 @@ export default function AvailabilityTable({
           return shownPrice(u, leaseTerm).term;
         case "movein":
           return moveIn(u, asOf).days;
+        case "start": {
+          // Closest to the day the lease is to start first, on either side of it.
+          const days = leaseStart !== null ? startFit(u, asOf, leaseStart).daysBefore : null;
+          return days === null ? null : Math.abs(days);
+        }
         case "listed": {
           // The cell shows days since first seen: more recent = fewer days.
           const firstSeen = meta[metaKey(u)]?.firstSeen;
@@ -487,7 +521,7 @@ export default function AvailabilityTable({
           { numeric: true },
         ),
     );
-  }, [units, sortKey, sortDir, m, meta, leaseTerm, asOf]);
+  }, [units, sortKey, sortDir, m, meta, leaseTerm, asOf, leaseStart]);
 
   // A unit picked in the 3D scene or the chart scrolls into view here.
   useEffect(() => {
@@ -527,6 +561,27 @@ export default function AvailabilityTable({
 
   return (
     <>
+      {leaseStart !== null && units.length > 0 && (
+        <div className="start-sort">
+          Under each move-in date: how many days before (“early”) or after (“late”) {longDate(leaseStart)}, the day your
+          lease is to start, the apartment is free.{" "}
+          <button
+            type="button"
+            className="retry-btn"
+            aria-pressed={sortKey === "start"}
+            onClick={() => {
+              if (sortKey === "start") {
+                setSortKey("price");
+              } else {
+                setSortKey("start");
+              }
+              setSortDir(1);
+            }}
+          >
+            {sortKey === "start" ? "Closest first ✓" : "Closest first"}
+          </button>
+        </div>
+      )}
       <div className="tbl-wrap">
         {/* "no-lease": no listing here carries a lease length, so on a narrow
             screen that column of dashes gives way (the footnote says why). */}
@@ -598,6 +653,7 @@ export default function AvailabilityTable({
                     : priceAtTerm(u, first.firstTerm);
               const recorded = recordedAs(u);
               const dateChange = dateChangeByKey.get(listingKey(u));
+              const toStart = leaseStart !== null ? startFit(u, asOf, leaseStart).daysBefore : null;
               // An old-method rent against a first price with no lease length
               // on record is two different kinds of number.
               const sigmaComparable = !(recorded === "capped" && first?.firstTerm === undefined);
@@ -751,6 +807,14 @@ export default function AvailabilityTable({
                           was {dateChange.from ? shortDate(dateChange.from) : "not given"}
                         </span>
                       )}
+                      {leaseStart !== null && toStart !== null && (
+                        <span
+                          className="lease-compare start-fit"
+                          title={`${toStart >= 0 ? "Free" : "Not free until"} ${startFitWords(toStart)} (${longDate(leaseStart)})`}
+                        >
+                          {toStart === 0 ? "on your start date" : `${Math.abs(toStart)}d ${toStart > 0 ? "early" : "late"}`}
+                        </span>
+                      )}
                     </td>
                     <td className="num hide-sm">
                       {change && !change.notComparable && (
@@ -818,6 +882,7 @@ export default function AvailabilityTable({
                           publishes={publishes}
                           recorded={recorded}
                           dateChange={dateChange}
+                          leaseStart={leaseStart}
                         />
                       </td>
                     </tr>

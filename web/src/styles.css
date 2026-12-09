@@ -843,8 +843,8 @@ table.units tbody tr.empty-row td {
   }
 }
 
-/* The narrowest phones: tighter cells, so the move-in column stays on screen. */
-@media (max-width: 380px) {
+/* Phones: tighter cells, so the move-in column stays on screen. */
+@media (max-width: 400px) {
   table.units {
     font-size: 12.5px;
   }
@@ -853,6 +853,13 @@ table.units tbody tr.empty-row td {
   table.units td {
     padding-left: 5px;
     padding-right: 4px;
+  }
+}
+
+/* The narrowest: the second line of a cell ("12 mo $2,334") may take two. */
+@media (max-width: 380px) {
+  table.units .lease-compare {
+    white-space: normal;
   }
 }
 
@@ -1537,4 +1544,33 @@ table.start-table td .unit-link {
   line-height: 1.45;
   color: var(--text-muted);
   max-width: 90ch;
+}
+
+/* The building table: where each move-in date stands against the day the lease is to start, and the day a lease of each length would end. */
+.start-sort {
+  padding: 8px 16px 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.start-sort .retry-btn {
+  margin-left: 4px;
+  font-size: 12px;
+  padding: 1px 8px;
+}
+
+.start-sort .retry-btn[aria-pressed="true"] {
+  border-color: var(--series-1);
+  color: var(--series-1);
+}
+
+.lease-grid.with-ends {
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+}
+
+.lease-cell .lease-end {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
