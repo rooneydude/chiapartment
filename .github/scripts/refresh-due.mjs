@@ -29,11 +29,13 @@
 //     refresh.
 //   - Unless that snapshot read none of the buildings and no site's bot
 //     protection refused the tracker: that is a dead network or a broken
-//     scraper, not a morning's reading, and it is tried once more (about an
-//     hour later: the run that took it ended red, and counts as a failed
-//     try below). After a second such snapshot nothing more is tried until
-//     the next morning. Where a site did refuse, nothing is tried again:
-//     a refusal is recorded, not argued with.
+//     scraper, not a morning's reading, and the refresh is tried again —
+//     not within 50 minutes of that snapshot, whoever took it, so that the
+//     try comes once the trouble may have passed, and not before the wait
+//     that failed runs call for is over (below: the run that took it ended
+//     red, and is one of them). After a second such snapshot nothing more
+//     is tried until the next morning. Where a site did refuse, nothing is
+//     tried again: a refusal is recorded, not argued with.
 //   - If it is not done, it is due — unless scheduled runs have already
 //     tried and failed in this refresh day. Then each new try waits an hour
 //     longer than the one before (about one hour after the first failure,
@@ -44,13 +46,17 @@
 //     nothing is assumed to have failed.
 //
 // A run started by hand, or by a commit that changes .github/refresh-trigger,
-// is always due: somebody asked for it.
+// is always due: somebody asked for it. So is a scheduled run that somebody
+// starts again from its page ("Re-run all jobs"): GitHub runs it under the
+// same event, and only its attempt number, above 1, says that a person did.
 //
 // This program must never be the reason there is no refresh. Whatever goes
 // wrong inside it, it says so in a warning and falls back on a rule that
 // cannot go wrong in the same way (refresh, unless a snapshot was taken in
 // the last 20 hours) — and if even that cannot be worked out, the refresh
-// goes ahead. Its exit status is 0 in every case but a wrong call.
+// goes ahead. Its exit status is 0 in every case but two: a wrong call, and
+// an answer that cannot be written where the workflow reads it. That job is
+// red, and to the runs that follow it is a failed try.
 //
 // For rehearsals only (the workflow passes neither, and a test holds it to
 // that): `--now=<time>` stands in for the clock, `--event=<name>` for the
@@ -68,6 +74,11 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** How long GitHub is given to say how many runs failed. */
 const ASK_TIMEOUT_MS = 10_000;
+/**
+ * A refresh that read none of the buildings is not tried again sooner than this after it was taken. Ten minutes
+ * short of the hour, so that the run GitHub starts an hour after the one that took it is in time.
+ */
+const UNREAD_WAIT = 50 * MINUTE;
 
 const parts = new Intl.DateTimeFormat("en-CA", { timeZone: CHICAGO, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
 
@@ -85,6 +96,12 @@ function refreshDay(when) {
 const clock = (when) => when.toLocaleString("en-US", { timeZone: CHICAGO, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** "Tue, Dec 1": a refresh day, named by its date. */
 const dayName = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+
+/**
+ * A wait, in words: to the minute — or, when it would outlast this refresh day, by what ends it sooner: at 8 the
+ * count of failed tries starts afresh, and a new day's refresh is due.
+ */
+const waitsUntil = (until, day) => (refreshDay(until) === day ? `until ${clock(until)}, Chicago time` : `until ${START_HOUR} AM, Chicago time, when the next day's refresh is due`);
 
 /** The time in a snapshot's file name ("2026-11-29T21-47-26Z.json"), or null for any other file. */
 function snapshotTime(name) {
@@ -179,6 +196,9 @@ async function decide(root, env, event, now, rehearsed, say) {
   if (event !== "schedule") {
     return { due: true, why: event === "push" ? "this run was started by a commit that changes .github/refresh-trigger." : `this run was started by hand (${event === "" ? "no event named" : event}).` };
   }
+  // "Re-run all jobs" starts a scheduled run again under the same event: only the attempt number says that a person did.
+  const attempt = /^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT ?? "") ? Number(env.GITHUB_RUN_ATTEMPT) : 1;
+  if (attempt > 1) return { due: true, why: `this run was started again by hand (attempt ${attempt} of a scheduled run).` };
   const day = refreshDay(now);
   // By the run's own clock every snapshot on the branch is in the past, and is taken as that
   // (two runners' clocks may differ by a moment). Only a rehearsal can be set before one.
@@ -194,6 +214,14 @@ async function decide(root, env, event, now, rehearsed, say) {
     const last = unread[unread.length - 1];
     return { due: false, why: `${unread.length} refreshes for ${dayName(day)} read none of the buildings (the last at ${clock(last.when)}, Chicago time, ${last.name}); the next is tried tomorrow morning.` };
   }
+  if (unread.length === 1) {
+    // Counted from the snapshot itself, which is on the branch, and not from GitHub's list of failed runs: the run
+    // that took it may have been started by hand, or before 8, or GitHub may not answer.
+    const notBefore = new Date(unread[0].when.getTime() + UNREAD_WAIT);
+    if (now < notBefore) {
+      return { due: false, why: `the refresh taken at ${clock(unread[0].when)} read none of the buildings; it is tried once more, and that try waits ${waitsUntil(notBefore, day)}.` };
+    }
+  }
 
   const newest = taken.length > 0 ? taken[taken.length - 1] : null;
   const sofar =
@@ -208,7 +236,7 @@ async function decide(root, env, event, now, rehearsed, say) {
     const next = new Date(failed.last.getTime() + failed.count * HOUR - 10 * MINUTE);
     const tries = failed.count === 1 ? "1 scheduled refresh has" : `${failed.count} scheduled refreshes have`;
     if (now < next) {
-      return { due: false, why: `${sofar}, but ${tries} failed since 8 AM (the last started at ${clock(failed.last)}); the next try waits until ${clock(next)}, Chicago time.` };
+      return { due: false, why: `${sofar}, but ${tries} failed since 8 AM (the last started at ${clock(failed.last)}); the next try waits ${waitsUntil(next, day)}.` };
     }
     return { due: true, why: `${sofar}; ${tries} failed since 8 AM (the last started at ${clock(failed.last)}), and the wait after it is over.` };
   }
@@ -248,11 +276,13 @@ async function main() {
   }
   const root = process.cwd();
   const onGitHub = (env.GITHUB_ACTIONS ?? "") !== "";
-  const warn = (line) => console.log(onGitHub ? `::warning::${line}` : `warning: ${line}`);
+  // One line each, whatever an error's own words hold: a line break would cut a warning short.
+  const flat = (line) => line.replace(/\s+/g, " ").trim();
+  const warn = (line) => console.log(onGitHub ? `::warning::${flat(line)}` : `warning: ${flat(line)}`);
   // What had to be assumed on the way to the answer: a warning on the run, and a line on its summary page.
   const notes = [];
   const say = (line) => {
-    notes.push(line);
+    notes.push(flat(line));
     warn(line);
   };
 
@@ -265,11 +295,11 @@ async function main() {
     try {
       due = crude(root, now);
       why = due ? "no snapshot was taken in the last 20 hours." : "a snapshot was taken in the last 20 hours.";
-      warn(`Whether the day's refresh is still to do could not be worked out the usual way (${what}). Going by the plain rule instead: ${why}`);
+      say(`Whether the day's refresh is still to do could not be worked out the usual way (${what}). Going by the plain rule instead: ${why}`);
     } catch (again) {
       due = true;
       why = "it could not be worked out whether one is due, and a refresh too many is better than none.";
-      warn(`Whether the day's refresh is still to do could not be worked out at all (${what}; then ${again instanceof Error ? again.message : String(again)}). The refresh goes ahead.`);
+      say(`Whether the day's refresh is still to do could not be worked out at all (${what}; then ${again instanceof Error ? again.message : String(again)}). The refresh goes ahead.`);
     }
   }
 
@@ -278,7 +308,14 @@ async function main() {
   const output = `due=${due ? "true" : "false"}\n`;
   if ((env.GITHUB_OUTPUT ?? "") !== "") appendFileSync(env.GITHUB_OUTPUT, output);
   else process.stdout.write(output);
-  if ((env.GITHUB_STEP_SUMMARY ?? "") !== "") appendFileSync(env.GITHUB_STEP_SUMMARY, `${[verdict, ...notes].join("\n\n")}\n`);
+  // The answer is with the workflow by now: a summary page that cannot be written must not undo it.
+  if ((env.GITHUB_STEP_SUMMARY ?? "") !== "") {
+    try {
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${[verdict, ...notes].join("\n\n")}\n`);
+    } catch (error) {
+      warn(`The run's summary page could not be written (${error instanceof Error ? error.message : String(error)}).`);
+    }
+  }
 }
 
 await main();

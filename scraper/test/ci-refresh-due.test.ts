@@ -92,7 +92,7 @@ function ask(root: string, now: string, opts: { event?: string; env?: Record<str
 
 type FailedRun = { created_at: string; conclusion?: string; event?: string };
 /** A stand-in for GitHub: answers the one question with these runs, or in the way named, and writes down what it was asked. */
-function github(answer: FailedRun[] | "down" | "not json" | "silent" | "no list"): Promise<{ env: Record<string, string>; asked: URL[]; tokens: string[]; close: () => Promise<void> }> {
+function github(answer: FailedRun[] | "down" | "not json" | "not json, on several lines" | "silent" | "no list"): Promise<{ env: Record<string, string>; asked: URL[]; tokens: string[]; close: () => Promise<void> }> {
   const asked: URL[] = [];
   const tokens: string[] = [];
   const server: Server = createServer((req, res) => {
@@ -101,6 +101,7 @@ function github(answer: FailedRun[] | "down" | "not json" | "silent" | "no list"
     if (answer === "silent") return;
     if (answer === "down") return void res.writeHead(503, { "content-type": "text/plain" }).end("unavailable");
     if (answer === "not json") return void res.writeHead(200, { "content-type": "text/html" }).end("<html>sign in</html>");
+    if (answer === "not json, on several lines") return void res.writeHead(200, { "content-type": "text/html" }).end("\n\n<html>\nsign in\n</html>");
     if (answer === "no list") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ message: "ok" }));
     const workflow_runs = answer.map((run) => ({ conclusion: "failure", event: "schedule", ...run }));
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ total_count: workflow_runs.length, workflow_runs }));
@@ -357,6 +358,23 @@ describe("after scheduled runs that tried and failed", () => {
     } finally {
       await six.close();
     }
+    // Seven, the last at 5:17 the next morning: counted in hours the wait would end past noon — but at 8 a new day's
+    // refresh is due and none of these failures count, so that is what the run says it waits for.
+    const seven = await github(
+      failedAt("2026-12-01T14:17:00Z", "2026-12-01T15:17:00Z", "2026-12-01T17:17:00Z", "2026-12-01T20:17:00Z", "2026-12-02T00:17:00Z", "2026-12-02T05:17:00Z", "2026-12-02T11:17:00Z"),
+    );
+    try {
+      const spent = await ask(root(), "2026-12-02T12:17:00Z", { env: seven.env });
+      expect(spent.wrote).toBe("due=false\n");
+      expect(spent.said).toContain(
+        "7 scheduled refreshes have failed since 8 AM (the last started at Dec 2, 5:17 AM); the next try waits until 8 AM, Chicago time, when the next day's refresh is due.",
+      );
+      const morning = await ask(root(), "2026-12-02T14:17:00Z", { env: seven.env });
+      expect(morning.wrote).toBe("due=true\n");
+      expect(morning.said).toBe("A refresh is due: no snapshot has been taken yet for Wed, Dec 2; the newest is from Nov 30, 3:47 PM.\n");
+    } finally {
+      await seven.close();
+    }
   });
 
   it("tries a refresh that read no building again about an hour later: the run that took it ended red, and counts as a failed try", async () => {
@@ -367,8 +385,10 @@ describe("after scheduled runs that tried and failed", () => {
       const soon = await ask(unread(), "2026-12-01T14:40:00Z", { env: gh.env });
       expect(soon.wrote).toBe("due=false\n");
       expect(soon.said).toContain(
-        "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings (it is tried once more), but 1 scheduled refresh has failed since 8 AM (the last started at Dec 1, 8:17 AM); the next try waits until Dec 1, 9:07 AM, Chicago time.",
+        "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; it is tried once more, and that try waits until Dec 1, 9:10 AM, Chicago time.",
       );
+      // That wait is counted from the snapshot: GitHub is not asked while it lasts.
+      expect(gh.asked).toHaveLength(0);
       const next = await ask(unread(), "2026-12-01T15:17:30Z", { env: gh.env });
       expect(next.wrote).toBe("due=true\n");
       expect(next.said).toContain(
@@ -382,6 +402,56 @@ describe("after scheduled runs that tried and failed", () => {
     } finally {
       await gh.close();
     }
+    // Where the second try failed before it saved anything, the wait that failed runs call for is the longer one, and holds.
+    const two = await github(failedAt("2026-12-01T14:17:10Z", "2026-12-01T15:17:20Z"));
+    try {
+      const waiting = await ask(unread(), "2026-12-01T16:17:30Z", { env: two.env });
+      expect(waiting.wrote).toBe("due=false\n");
+      expect(waiting.said).toContain(
+        "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings (it is tried once more), but 2 scheduled refreshes have failed since 8 AM (the last started at Dec 1, 9:17 AM); the next try waits until Dec 1, 11:07 AM, Chicago time.",
+      );
+      expect((await ask(unread(), "2026-12-01T17:07:20Z", { env: two.env })).wrote).toBe("due=true\n");
+    } finally {
+      await two.close();
+    }
+  });
+
+  it("does not try again within 50 minutes of a refresh that read no building, whoever took it and whatever GitHub says", async () => {
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    const unread = (): string => tree([YESTERDAY, none("2026-12-01T14:20:00Z")]);
+    // GitHub lists no failed run (the refresh was started by hand, or before 8), or cannot be asked: the wait is
+    // counted from the snapshot itself, so the day's one other try is not spent minutes after the first.
+    for (const answer of [[], "down"] as const) {
+      const gh = await github(answer as FailedRun[] | "down");
+      try {
+        const soon = await ask(unread(), "2026-12-01T14:21:00Z", { env: gh.env });
+        expect(soon.wrote, String(answer)).toBe("due=false\n");
+        expect(soon.said, String(answer)).toBe(
+          "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; it is tried once more, and that try waits until Dec 1, 9:10 AM, Chicago time.\n",
+        );
+        expect((await ask(unread(), "2026-12-01T15:09:59Z", { env: gh.env })).wrote, String(answer)).toBe("due=false\n");
+        expect(gh.asked, String(answer)).toHaveLength(0);
+        const then = await ask(unread(), "2026-12-01T15:10:00Z", { env: gh.env });
+        expect(then.wrote, String(answer)).toBe("due=true\n");
+        expect(then.said, String(answer)).toContain("A refresh is due: the refresh taken at Dec 1, 8:20 AM read none of the buildings (it is tried once more).");
+      } finally {
+        await gh.close();
+      }
+    }
+    // With no token to ask GitHub with, the same.
+    expect((await ask(unread(), "2026-12-01T14:21:00Z")).wrote).toBe("due=false\n");
+    expect((await ask(unread(), "2026-12-01T15:10:00Z")).wrote).toBe("due=true\n");
+
+    // A wait that would outlast the refresh day is said by what ends it sooner: at 8 a new day's refresh is due.
+    const late = tree([YESTERDAY, none("2026-12-02T13:30:00Z")]); // 7:30 AM on the 2nd: still the refresh day of 1 Dec
+    const waiting = await ask(late, "2026-12-02T13:45:00Z");
+    expect(waiting.wrote).toBe("due=false\n");
+    expect(waiting.said).toBe(
+      "Nothing to do: the refresh taken at Dec 2, 7:30 AM read none of the buildings; it is tried once more, and that try waits until 8 AM, Chicago time, when the next day's refresh is due.\n",
+    );
+    const morning = await ask(late, "2026-12-02T14:00:00Z");
+    expect(morning.wrote).toBe("due=true\n");
+    expect(morning.said).toContain("A refresh is due: no snapshot has been taken yet for Wed, Dec 2; the newest is from Dec 2, 7:30 AM.");
   });
 
   it("counts only this refresh day's failures, of scheduled runs, that have happened", async () => {
@@ -436,6 +506,19 @@ describe("after scheduled runs that tried and failed", () => {
         await gh.close();
       }
     }
+    // An error whose own words run over several lines (a page that is not JSON, quoted in the complaint about it)
+    // is still one warning, and one line on the summary page: a line break would cut the warning short.
+    const lines = await github("not json, on several lines");
+    try {
+      const run = await ask(root(), "2026-12-01T14:40:00Z", { env: lines.env });
+      expect(run).toMatchObject({ code: 0, wrote: "due=true\n" });
+      const warnings = run.said.split("\n").filter((line) => line.includes("GitHub could not be asked"));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/^::warning::GitHub could not be asked whether earlier tries failed \(Unexpected token .*<html> sig.*\): none is assumed\.$/);
+      expect(run.summary).toMatch(/^A refresh is due: [^\n]+\n\nGitHub could not be asked whether earlier tries failed \([^\n]+\): none is assumed\.\n$/);
+    } finally {
+      await lines.close();
+    }
     // No token, or no repository named: not asked at all.
     const gh = await github(failedAt("2026-12-01T14:17:10Z"));
     try {
@@ -475,6 +558,30 @@ describe("a run somebody asked for", () => {
     expect(byHand.said).toBe("A refresh is due: this run was started by hand (workflow_dispatch).\n");
     expect((await ask(root, "2026-12-01T15:00:00Z", { event: "" })).said).toBe("A refresh is due: this run was started by hand (no event named).\n");
   });
+
+  it("takes a scheduled run that somebody starts again from its page for one that was asked for", async () => {
+    // "Re-run all jobs" keeps the event of the run ("schedule"): its attempt number, above 1, is what says a person pressed it.
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    expect((await ask(root, "2026-12-01T15:00:00Z")).wrote).toBe("due=false\n");
+    const again = await ask(root, "2026-12-01T15:00:00Z", { env: { GITHUB_RUN_ATTEMPT: "2" } });
+    expect(again).toMatchObject({ code: 0, wrote: "due=true\n", complained: "" });
+    expect(again.said).toBe("A refresh is due: this run was started again by hand (attempt 2 of a scheduled run).\n");
+    expect((await ask(root, "2026-12-01T15:00:00Z", { env: { GITHUB_RUN_ATTEMPT: "11" } })).said).toBe("A refresh is due: this run was started again by hand (attempt 11 of a scheduled run).\n");
+    // Also on a day on which the schedule itself tries nothing more: two refreshes that read no building, both runs
+    // red — where pressing "Re-run all jobs" is the natural thing to do.
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    const spent = tree([YESTERDAY, none("2026-12-01T14:20:00Z"), none("2026-12-01T15:20:00Z")]);
+    expect((await ask(spent, "2026-12-01T17:00:00Z")).wrote).toBe("due=false\n");
+    expect((await ask(spent, "2026-12-01T17:00:00Z", { env: { GITHUB_RUN_ATTEMPT: "2" } })).wrote).toBe("due=true\n");
+    // A first attempt, or a number that is none, is a run GitHub started on the schedule.
+    for (const attempt of ["1", "", "0", "01", "two", "2.5", "-2", " 2"]) {
+      expect((await ask(root, "2026-12-01T15:00:00Z", { env: { GITHUB_RUN_ATTEMPT: attempt } })).wrote, JSON.stringify(attempt)).toBe("due=false\n");
+    }
+    // A run that was not started by the schedule says who asked, as before, whatever its attempt.
+    expect((await ask(root, "2026-12-01T15:00:00Z", { event: "workflow_dispatch", env: { GITHUB_RUN_ATTEMPT: "2" } })).said).toBe(
+      "A refresh is due: this run was started by hand (workflow_dispatch).\n",
+    );
+  });
 });
 
 describe("the program itself", () => {
@@ -488,6 +595,19 @@ describe("the program itself", () => {
     expect(run.said).toContain("::warning::Whether the day's refresh is still to do could not be worked out at all (");
     expect(run.said).toContain("The refresh goes ahead.");
     expect(run.said).toContain("A refresh is due: it could not be worked out whether one is due, and a refresh too many is better than none.\n");
+    // The reason is on the run's summary page as well, under the answer.
+    expect(run.summary).toMatch(
+      /^A refresh is due: it could not be worked out whether one is due, and a refresh too many is better than none\.\n\nWhether the day's refresh is still to do could not be worked out at all \([^\n]+\)\. The refresh goes ahead\.\n$/,
+    );
+  });
+
+  it("does not fail for a summary page that cannot be written: the answer is with the workflow by then", async () => {
+    const root = tree([YESTERDAY, THIS_MORNING]);
+    // A folder where the summary's file should be.
+    const run = await ask(root, "2026-12-01T15:00:00Z", { env: { GITHUB_STEP_SUMMARY: root } });
+    expect(run).toMatchObject({ code: 0, wrote: "due=false\n", complained: "" });
+    expect(run.said).toContain("Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 8:12 AM, Chicago time (2026-12-01T14-12-05Z.json).");
+    expect(run.said).toContain("::warning::The run's summary page could not be written (");
   });
 
   it("writes its answer where the workflow reads it, or prints it when run by hand", async () => {
@@ -499,15 +619,19 @@ describe("the program itself", () => {
 
   it("takes the clock and the event from the run unless a rehearsal says otherwise, and refuses a call it does not understand", async () => {
     // Without --now it goes by the real clock: a snapshot taken this minute means the refresh is done.
-    const fresh = tree([new Date().toISOString().replace(/\.\d{3}Z$/, "Z")]);
-    expect((await ask(fresh, "", { args: [] })).wrote).toBe("due=false\n");
+    // (Not asked in the few seconds before 8 in the morning in Chicago: by the time the program looks, a snapshot
+    // of "this minute" may be the day before's, and one stamped a moment ahead is another day's.)
+    const chicago = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const hms = (when: number): string => chicago.format(new Date(when));
+    const justBeforeEight = (): boolean => hms(Date.now()) < "08:00:00" && hms(Date.now() + 20_000) >= "08:00:00";
+    if (!justBeforeEight()) {
+      const fresh = tree([new Date().toISOString().replace(/\.\d{3}Z$/, "Z")]);
+      expect((await ask(fresh, "", { args: [] })).wrote).toBe("due=false\n");
+    }
     expect((await ask(tree([]), "", { args: [] })).wrote).toBe("due=true\n");
     // By the run's own clock every snapshot on the branch is in the past: one stamped a few
     // seconds ahead (two runners' clocks differ by a moment) is the day's refresh all the same.
-    // (Not asked in the few seconds before 8 in the morning in Chicago, when "ahead" is another day.)
-    const chicago = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-    const hms = (when: number): string => chicago.format(new Date(when));
-    if (!(hms(Date.now()) < "08:00:00" && hms(Date.now() + 20_000) >= "08:00:00")) {
+    if (!justBeforeEight()) {
       const ahead = tree([new Date(Date.now() + 8_000).toISOString().replace(/\.\d{3}Z$/, "Z")]);
       expect((await ask(ahead, "", { args: [] })).wrote).toBe("due=false\n");
     }

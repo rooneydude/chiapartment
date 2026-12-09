@@ -1439,10 +1439,17 @@ describe("the job from start to compiled data, command by command", { timeout: 3
 
     // The next run GitHub starts does not take that for the day's refresh. This is the join between the two
     // programs again: how the scraper writes down a building it could not read is what the first job goes by.
-    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    // Not at once, though: the second try is to come once the trouble may have passed, 50 minutes from that snapshot.
+    const soon = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    expect(soon.code, soon.stderr).toBe(0);
+    expect(soon.written).toBe("due=false\n");
+    expect(soon.stdout).toContain("read none of the buildings; it is tried once more, and that try waits until ");
+    const later = new Date(new Date(snap.timestamp).getTime() + 50 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${later}` });
     expect(next.code, next.stderr).toBe(0);
     expect(next.written).toBe("due=true\n");
-    expect(next.stdout).toContain("read none of the buildings (it is tried once more).");
+    // (Run between 7:10 and 8 in the morning in Chicago, the 50 minutes end in a new refresh day, which is due for its own reason.)
+    expect(next.stdout).toMatch(/read none of the buildings \(it is tried once more\)\.|no snapshot has been taken yet for /);
 
     // Had a site's bot protection refused the tracker, that is recorded and left until the next morning.
     snap.buildings[0]!.blocked = true;
