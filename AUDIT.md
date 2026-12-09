@@ -385,6 +385,70 @@ in the browser:
   per-building job with the leasing sites' floor plans), and the default
   camera does not yet turn to the side with the most listed units.
 
+## Independent review of the 3D view (9 Dec 2026)
+
+> In progress. This entry is written as the review goes, so that an
+> interruption does not lose it; it is rewritten when the review and the
+> fixes are finished.
+
+The 3D view had only been looked at and clicked through, with one browser
+test that compares pictures. It is being reviewed in three separate passes
+by independent reviewers (where a unit's mark is drawn; lifecycle and
+robustness; whether the picture tells the truth), and every finding is
+reproduced with computed numbers before anything is changed.
+
+Confirmed so far (each reproduced apart from the reviewer who reported it):
+
+1. **1225's "exact" unit map is stretched.** The map the leasing site
+   publishes is a picture with a georeference (centre, zoom 19.74, bearing
+   89°). Read as the map library that draws it reads it (512-pixel tiles),
+   one pixel is 0.066 m and the 250 units land within 0.31 m of the
+   coordinates the same site publishes for them (mean 0.16 m). The generator
+   used the 256-pixel formula (0.133 m), found that did not fit the
+   building's outline, and stretched the units to fill the outline instead
+   (0.084 m). Result: units are on average 8.3 m from where they are, up to
+   19.7 m, and 28 of the building's 250 units would be drawn on the north
+   face although they are on the east or west side. Two of the fourteen
+   listed today are (0417, 0812).
+2. **The compass says "faces N" for a unit drawn on the west face.** For
+   1225 the compass takes the direction from the middle of the building to
+   the unit, which on a slab 108 m long says north or south for most units
+   on its long sides: for 8 of the 14 units listed today it names a side
+   other than the one the mark is on. For the other buildings it states the
+   placeholder guess of `buildings.json` as fact ("faces E").
+3. **A selected unit is placed twice, by two rules that disagree.** The mark
+   refuses a side when the map's point is more than 20 m inside the outline
+   (unit 1308 today: "floor 13, side unknown"); the note under the picture
+   calls the same unit "exact position (floorplate)", puts a beacon on it
+   and offers the view from it. "View from unit" for four mapped units
+   (0725 today) looks south out of a 1.9 m notch in the outline, though the
+   mark is on the west face. The beacon is drawn at the map's point up to
+   19 m inside the tower, so from the usual raised viewpoint it appears a
+   floor or two above the unit.
+4. **"View from unit" is 8 m too high.** The orbit controls do not allow an
+   exactly level view (0.02 rad short), and the camera looks at a point
+   400 m away: the controls lift it 400 × sin 0.02 = 8.0 m, two and a half
+   floors above the unit.
+5. **Selecting a unit sends the camera back to the start.** Turn the view,
+   click a row or a mark, and the camera flies to the home view (measured:
+   from bearing 285° back to 90°), often putting the unit just chosen on
+   the far side.
+6. **Stead 220 has no outline in the skyline file** (its OpenStreetMap way
+   is not there). The tower is a 35 × 25 m stand-in box and nothing on the
+   page says so.
+7. Smaller: hovering a Stead 220 row lights nothing on the tower (its rows
+   are floor plans, and the hover is keyed by unit number); the legend's
+   hatching leans the other way from the hatching on the tower; the
+   compass's tooltip says "N = up", which is only true when looking north
+   (and cannot be reached with a mouse).
+
+Checked and found right so far: east is +x and north is −z in every copy
+of the plan-to-scene conversion (the lake side, the river, Wells Street and
+Clark/Division are where they are in the city); the sun rises in the
+east-south-east and is highest at 11:43 on 9 Dec (25.3°), at 12:53 on
+21 Jun (71.5°); the compass turns with the camera and its letters are
+where they should be; the unit map's orientation (no mirror, no half turn).
+
 ## Addendum — the day of the merge (17 Nov 2026)
 
 - **The first refresh after the merge failed, because of a bug in this
