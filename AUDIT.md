@@ -1019,8 +1019,8 @@ in the browser:
   day, today or later, is taken now, and the field keeps its place while
   it is typed in.
 
-  How it was checked. 453 tests, 39 of them new, and 19 in a
-  browser, five of them new: the panel read against the compiled data;
+  How it was checked. 39 new tests (512 with the rest) and five new
+  ones in a browser (19): the panel read against the compiled data;
   the sentence about when to expect listings, rendered from a known
   record, on the day it names and the day before; a day typed key by
   key; a tracker that names no day; the day itself and the day after; a
