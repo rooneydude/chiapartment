@@ -41,18 +41,20 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   that morning, whether each could be read or not: a site that refuses
   the tracker is asked again the next day, not every hour. The one
   exception is a refresh that read none of the buildings with no site
-  refusing — a dead network, a broken scraper: its run ends red, and it
-  is tried once more about an hour later, and not a third time that day.
-  A scheduled refresh that fails before it has saved anything is tried
-  again, each time after a longer wait, seven times in a day at most.
-  Runs take turns, and none is cancelled for arriving while another is
-  at work.
+  refusing — a dead network, a broken scraper: its run ends red, and the
+  refresh is tried again, 50 minutes later at the earliest; after a
+  second one that read nothing, not again that day. A scheduled refresh
+  that fails before it has saved anything is tried again, each time
+  after a longer wait, seven times in a day at most. Runs take turns,
+  and none is cancelled for arriving while another is at work.
   Also on demand via the **Refresh prices** workflow in the Actions tab (or
-  `npm run refresh` locally, `-- --commit` to also commit). A commit that
-  changes `.github/refresh-trigger` on the published branch starts one too
-  (its words are flags: `capture`, `skyline`, `buildings=a,b`) — which is
-  also how merging a change to the scraper can take a fresh snapshot at
-  once. Each run appends one snapshot. Run-over-run deltas (new / removed / price changes) compare
+  `npm run refresh` locally, `-- --commit` to also commit). A scheduled
+  run that is started again from its page ("Re-run all jobs") refreshes
+  too, whatever the day already holds. A commit that changes
+  `.github/refresh-trigger` on the published branch starts one too (its
+  words are flags: `capture`, `skyline`, `buildings=a,b`) — which is also
+  how merging a change to the scraper can take a fresh snapshot at once.
+  Each run appends one snapshot. Run-over-run deltas (new / removed / price changes) compare
   the last two **successful** scrapes per building; the weekday brief
   compares Chicago calendar days.
 - **Deploy, and a look at the result.** Every refresh ends by rebuilding

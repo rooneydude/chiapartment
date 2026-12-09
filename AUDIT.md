@@ -977,11 +977,16 @@ in the browser:
   buildings (a manual run for two of them) is not the day's refresh. Nor
   is one that read none of the buildings with no site refusing the
   tracker: that is a dead network or a broken scraper, not a morning's
-  reading. Its run ends red, so the next try waits its hour like any
-  other failed one, and after a second such snapshot nothing more is
-  tried until the next morning. (Where a site did refuse, nothing is
-  tried again that day: a refusal is recorded, not argued with.) A run
-  somebody asked for, by hand or with the trigger file, is always due.
+  reading. The refresh is tried again — not within 50 minutes of that
+  snapshot, so that the try comes once the trouble may have passed, and
+  not before the wait that failed runs call for is over (its own run
+  ended red, and is one of them) — and after a second such snapshot
+  nothing more is tried until the next morning. (Where a site did
+  refuse, nothing is tried again that day: a refusal is recorded, not
+  argued with.) A run somebody asked for, by hand or with the trigger
+  file, is always due; so is a scheduled run that somebody starts again
+  from its page ("Re-run all jobs"), which GitHub runs under the same
+  event with an attempt number above 1.
 
   If a scheduled refresh fails before it has saved anything, the next
   try waits about an hour, the one after it two, and so on: seven tries
@@ -1238,6 +1243,90 @@ in the browser:
   Town Park apartment it had recorded none for. None is from the present
   scraper's three weeks. Without the look back to the last day the
   tracker had, it would have been 10.
+
+- **9 Dec 2026 — the fixes themselves, looked at once more.** Fixes are
+  new code, so the seven above went to two more reviewers who had seen
+  none of it — one on the alert and the dashboard, one on the first job
+  — with the same instruction: break it on the real data. They named
+  five faults. The one rated above "low" was handed to another reviewer
+  to refute, and stood.
+
+  Changed because of it.
+
+  - A scheduled run that its owner starts again from its page ("Re-run
+    all jobs") was judged as a run GitHub had started. On a day whose
+    refresh counts as done, or on which nothing more is tried, it would
+    have ended green having done nothing — where before the hourly
+    schedule a re-run always refreshed and published. GitHub runs such a
+    run under the same event, and only its attempt number, above 1, says
+    that a person did. The first job reads it now, and that run is
+    always due. (That GitHub hands a re-run its event and a higher
+    attempt number is from its documentation, and `deploy.yml` has named
+    its upload by that number since 25 Nov; this use of it has not been
+    seen on a runner.)
+  - The wait before the second try of a refresh that read no building
+    was there only when GitHub listed the first try as a failed
+    scheduled run of the same refresh day. Started by hand, or a few
+    minutes before 8, or with GitHub not answering, the first try was
+    followed by the second within minutes — the day's only other try,
+    spent before the trouble can have passed. The wait is counted from
+    the snapshot itself now, which is on the branch: 50 minutes.
+  - The README said such a refresh is "tried once more about an hour
+    later, and not a third time that day". A try that fails before it
+    saves anything is not a second reading, and is tried again under its
+    own rule. The README, the workflow and the program's header say what
+    the program does.
+  - After seven failed tries the run said that the next waits until past
+    noon, when at 8 a new day's refresh is due and none of the failures
+    count. A wait that would outlast the refresh day is said by what
+    ends it.
+  - The alert's count of apartments near the start day could include one
+    that no line marked, where two rows share one key in a run (a plan
+    listed twice, with no unit numbers). Nothing is made of such rows by
+    nearness now: which of the two a day belonged to cannot be said.
+  - Small things in the first job. A note is one line whatever an
+    error's own words hold (a line break cut the warning short). The
+    reason for going ahead when nothing can be worked out is on the
+    summary page too. A summary page that cannot be written no longer
+    fails the job, the answer being with the workflow by then. And a
+    test that could fail in the second before 8 in the morning in
+    Chicago no longer can.
+
+  Left as it is, and why.
+
+  - Two rows that share one key in a run are compared with one another
+    from run to run: the comparison keeps one row for each key. An
+    unchanged page with two such rows at two prices would show a price
+    drop on every run, on the dashboard and in the alert. This is older
+    than these changes, and has not happened since the tracker's first
+    day (3 Aug, under the reader it had then). Of the present adapters
+    only Stead 220's gives rows without unit numbers, one for each stack
+    ("Large Studio - Unit 01"), and it would take the site listing one
+    stack twice at two prices. Making a key stand for one listing in a
+    run touches how listings are normalised, compared, kept in the
+    history and shown, and is better made and reviewed on its own.
+
+  What held. The reviewers ran the alert as it was before the seven
+  fixes and as it was after them over all 145 later snapshots, with the
+  tracker's start day and with none: the same title and words every
+  time. With a start day 0 to 30 days ahead of each run they found the 8
+  alerts for nearness alone that the entry above counts, and no other;
+  and 2,520 made-up continuations of the real record (nothing changed;
+  every date that has come turned to "now"; a run that loses every date
+  and the next that has them back; every building failing for a run)
+  raised nothing. The first job was replayed at every hour from 10 Aug
+  to 9 Dec (2,928 moments) against the rule written out a second time by
+  the reviewer: no difference. Nine kinds of unreadable snapshot, the
+  days the clocks change in 2026 and in 2027, and 7:59:59 against
+  8:00:00 were as they should be.
+
+  How it was checked. 4 more tests (530 in all). Of 22 deliberate breaks
+  of these fixes, all 22 failed a test at once. And before against
+  after, on the real record of 146 snapshots: the alert after each of
+  the 145 later ones with eight start days (1,160 alerts), and the first
+  job at 584 moments, gave the same answers — as they should on a record
+  with no refresh that read nothing and, since its first day, no two
+  rows under one key.
 
 ---
 
