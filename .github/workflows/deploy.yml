@@ -34,9 +34,10 @@ jobs:
       # waiting ends "cancelled" with nothing wrong: whichever runs next
       # builds from the branch as it is by then, so it carries all that the
       # one it replaced would have. (GitHub can keep more waiting, with
-      # `queue: max`. That is not used here: it has only been read about, and
-      # a key GitHub refused would stop every deployment and, very likely,
-      # every refresh with them.)
+      # `queue: max`, and the refresh's own queue does, since 9 Dec 2026.
+      # Here it is left off: deployments are one or two a day, not one an
+      # hour, and the key has been seen to work on a whole run's queue only,
+      # not on one job's.)
       #
       # The build is inside the queue with the publishing, so whichever run
       # publishes last has also built last, from the newest commit. The check

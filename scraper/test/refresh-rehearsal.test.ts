@@ -296,11 +296,13 @@ describe("the refresh workflow keeps no logic of its own", () => {
     // comments aside. One refresh RUN at a time, from its first job to its
     // last, and none cut short: the first job decides from what is on the
     // branch, so of two runs GitHub starts together the second has to wait
-    // until the first has committed its snapshot, or both would scrape. No
-    // job has a queue of its own (the same name on a run and on one of its
-    // jobs would have the job wait for its own run).
+    // until the first has committed its snapshot, or both would scrape.
+    // Every run that arrives meanwhile waits its turn (`queue: max`): left
+    // to itself GitHub keeps one waiting and ends the others "cancelled".
+    // No job has a queue of its own (the same name on a run and on one of
+    // its jobs would have the job wait for its own run).
     expect(bare(refreshText)).toContain(
-      "\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\nconcurrency:\n  group: refresh\n\njobs:\n  due:\n",
+      "\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\nconcurrency:\n  group: refresh\n  queue: max\n\njobs:\n  due:\n",
     );
     expect(refreshText.match(/^ *concurrency:.*$/gm)).toEqual(["concurrency:"]);
     expect(refreshText).not.toContain("cancel-in-progress");

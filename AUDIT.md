@@ -951,6 +951,102 @@ in the browser:
   - A building whose site refuses the tracker is reported by the price
     alert, from the second night on.
 
+- **9 Dec 2026 — the daily refresh is aimed at the Chicago morning.**
+  The refresh was asked for once a day, at 14:00 UTC and from 17 Nov at
+  14:17: eight in the morning in Chicago, or nine in summer. GitHub
+  starts scheduled runs late, and this one later every month. By its own
+  record of the 120 scheduled runs since 10 Aug, the day's refresh
+  started, on Chicago's clock, at a median of 9:48 in the morning in
+  August, 12:45 in the afternoon in September, 1:41 in October, 3:33 in
+  November and 4:01 in the first eight days of December. In November it
+  started between 12:30 in the afternoon and 10:44 at night, which is 4½
+  to 14½ hours after it was asked for, and never in the morning. The run
+  asked for on 1 Dec started at 6:30 the next morning, so that day had
+  no refresh at all, and the one asked for on 2 Dec never started.
+  Moving the minute off the hour on 17 Nov did not help.
+
+  No one time of day can be aimed at while the lateness itself drifts.
+  So a run is now asked for every hour, and each begins by asking
+  whether the day's refresh is still to do
+  (`.github/scripts/refresh-due.mjs`). The first run to start at or
+  after 8 in the morning in Chicago does it; the rest find it done and
+  end in a few seconds, green. "Done" means the branch holds a snapshot
+  of every building taken since 8 that morning — whether each building
+  could be read or not, so that a site which refuses the tracker is
+  asked again the next day and not every hour. A snapshot of only some
+  buildings (a manual run for two of them) is not the day's refresh. A
+  run somebody asked for, by hand or with the trigger file, is always
+  due.
+
+  If a scheduled refresh fails before it has saved anything, the next
+  try waits about an hour, the one after it two, and so on: seven tries
+  in a day at most, where a run every hour would have made twenty-four,
+  each asking six leasing sites for something it could not save. How
+  many have failed is asked of GitHub; if GitHub cannot be asked, none
+  is assumed to have. And the program that decides may never itself be
+  the reason there is no refresh: whatever goes wrong in it, it says so
+  and falls back on a plainer rule, and failing that the refresh goes
+  ahead.
+
+  "One refresh at a time" now means the whole run, not the scrape job
+  alone. What is on the branch decides whether a refresh is due, so of
+  two runs that GitHub starts together the second has to wait until the
+  first has committed, or both would scrape. (The queue had been moved
+  to the scrape job on 23 Nov so that a refresh need not wait out
+  another's deployment and its check; with all but one run a day ending
+  in seconds, that wait is rare, and about half an hour at its longest.)
+  Every run that arrives meanwhile waits its turn, and decides afresh
+  when the turn comes (`queue: max`). Left to itself GitHub lets one run
+  wait and ends the others "cancelled"; with a run asked for every hour,
+  and late ones started together, that would have been a row of
+  cancelled runs on the days that go badly.
+
+  How far it is known to work. The program is run by its tests the way
+  the workflow runs it, with stand-ins for the clock and for GitHub's
+  answer: the hour itself, summer time and both days the clocks change,
+  partial and unreadable snapshots, the wait after failures, a GitHub
+  that is down, wrong, or silent. In the rehearsal of the job the real
+  scraper takes a snapshot and the first job then finds the refresh
+  done: the file name and the list of buildings that one program writes
+  are what the other reads. The workflow's wiring is held whole, and
+  read a second time the way GitHub reads it, as YAML. Of 75 deliberate
+  breaks of the program and the wiring, 74 failed a test at once; the
+  other showed a test that held too little (a folder holding nothing but
+  files that are not snapshots), and all 75 fail now.
+
+  What GitHub's own runners showed before the merge (pull request 110, 9
+  Dec, with six workflows written for the purpose and removed again). A
+  run whose first job says "nothing to do" ends "success", with the
+  three jobs after it skipped; one whose first job says a refresh is due
+  goes on to them. That is what makes an hourly run that does nothing
+  green. The real program, on a runner at 12:18 in the afternoon in
+  Chicago, said "A refresh is due: no snapshot has been taken yet for
+  Wed, Dec 9; the newest is from Dec 8, 6:47 PM." — and that was so: the
+  run asked for at 8:17 that morning had not started. Set back to 24
+  Nov, a day on which a scheduled refresh did fail, it asked GitHub and
+  said "1 scheduled refresh has failed since 8 AM (the last started at
+  Nov 24, 5:29 PM); the next try waits until Nov 24, 6:19 PM"; set fifty
+  minutes later, it found that day's refresh done; and with a token
+  GitHub refused, it said so, assumed no failure, and went ahead. Three
+  runs put in one queue with `queue: max` ran one after another, half a
+  minute each, and none was cancelled.
+
+  Not known until it has run for some days: when GitHub will in fact
+  start the hourly runs — an hour apart, or several at once, or fewer
+  than asked for — and so how soon after 8 the refresh lands. The runs'
+  start times are the measure.
+
+  Left as it is: a morning on which no building at all can be read still
+  counts as the day's refresh. The run is red, and the price alert names
+  the buildings that failed (one that a site's bot protection refused,
+  from the second time on); it is not tried again that day unless
+  somebody asks. A refresh whose prices were saved but could not be
+  published is not published again by the hourly runs: the page alarm
+  says so, and the next day's refresh publishes everything. And the
+  queue of deployments still holds one waiting (24 Nov, above):
+  deployments are one or two a day, and `queue: max` has been seen at
+  work on a whole run's queue, not on one job's.
+
 - **9 Dec 2026 — the tracker knows the day the lease is to start.** The
   owner's lease is to start on 19 Jul 2027 (`focus.leaseStart` in
   `buildings.json`). Like the lease length, that day is a way of looking

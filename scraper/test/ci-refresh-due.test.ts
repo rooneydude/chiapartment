@@ -212,6 +212,14 @@ describe("a run GitHub started on the schedule", () => {
     const run = await ask(odd, "2026-12-01T15:17:00Z");
     expect(run.wrote).toBe("due=true\n");
     expect(run.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.");
+    // And a folder that holds nothing but such files has no newest snapshot to name.
+    const strays = tree([]);
+    for (const name of ["notes.txt", "2026-12-01.json", "2026-12-01T14-12-05Z.json.bak", ".gitkeep"]) {
+      writeFileSync(join(strays, "data", "snapshots", name), full);
+    }
+    const alone = await ask(strays, "2026-12-01T15:17:00Z");
+    expect(alone.wrote).toBe("due=true\n");
+    expect(alone.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1.");
   });
 
   it("in a rehearsal set before a snapshot was taken, that snapshot has not happened yet", async () => {

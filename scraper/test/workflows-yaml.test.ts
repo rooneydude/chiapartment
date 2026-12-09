@@ -99,6 +99,8 @@ describe("the workflow files are YAML, and say to YAML what they say to the test
       }
       // What starts the workflow, what it may do and how its runs queue are blocks the reader does not open; YAML has to find them where they are expected.
       expect(Object.keys(workflow).sort(), file).toEqual(top);
+      // The refresh's queue, as YAML reads it: one run at a time, every other waiting its turn, none cut short.
+      if (file === "refresh.yml") expect(workflow["concurrency"]).toEqual({ group: "refresh", queue: "max" });
     });
   }
 });

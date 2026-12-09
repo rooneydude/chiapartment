@@ -30,10 +30,20 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
 
 - **No database, no servers.** Price history is a folder of committed JSON
   snapshots; the dashboard is a static site reading compiled versions of them.
-- **Refresh.** Scheduled once a day for 14:17 UTC (8–9 am Chicago) —
-  GitHub often starts scheduled runs late (in Nov 2026 by 4½–11½ hours), so
-  read it as "once a day", not "every morning". Also on
-  demand via the **Refresh prices** workflow in the Actions tab (or
+- **Refresh.** Once a day, as soon after 8 in the morning in Chicago as
+  GitHub lets a run start. GitHub starts scheduled runs hours late (in
+  Nov 2026 by 4½–14½ hours, and by how much has drifted from month to
+  month), so no one time of day can be aimed at. Instead a run is asked
+  for every hour, and each begins by asking whether the day's refresh is
+  still to do (`.github/scripts/refresh-due.mjs`): the first to start at
+  or after 8 am does it, and the others find it done and end in a few
+  seconds, green. "Done" is a snapshot of every building taken since 8
+  that morning, whether each could be read or not: a site that refuses
+  the tracker is asked again the next day, not every hour. A scheduled
+  refresh that fails before it has saved anything is tried again, each
+  time after a longer wait, seven times in a day at most. Runs take
+  turns, and none is cancelled for arriving while another is at work.
+  Also on demand via the **Refresh prices** workflow in the Actions tab (or
   `npm run refresh` locally, `-- --commit` to also commit). A commit that
   changes `.github/refresh-trigger` on the published branch starts one too
   (its words are flags: `capture`, `skyline`, `buildings=a,b`) — which is
@@ -180,7 +190,8 @@ what landed (the step stops and pushes nothing), a remote that refuses.
 And the job is
 rehearsed offline by running the workflow's own commands
 (`scraper/test/refresh-rehearsal.test.ts`): the command and variables of
-the browser check, the flags, the scrape and the alert step, and of the
+the first job's question (is the day's refresh still to do?), the
+browser check, the flags, the scrape and the alert step, and of the
 alarm for a day when nothing could be read, are read out of `refresh.yml`
 and run with `bash -e` in a throwaway copy of the project. Not run by any
 test: installing dependencies and the browser, and the skyline and unit-map

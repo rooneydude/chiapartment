@@ -51,11 +51,18 @@ permissions:
 # that fails and the alarm that then watches the page, it is about half an
 # hour. Publishing has its own queue, in deploy.yml.)
 #
-# GitHub lets one run wait. Another arriving takes the waiting one's place,
-# and the run that was waiting ends "cancelled" with nothing wrong: the one
-# that took its place decides afresh, from the branch as it is by then.
+# Every run that arrives while one is at work waits its turn (`queue: max`),
+# and decides afresh when the turn comes, from the branch as it is by then.
+# Left to itself GitHub lets only one run wait: another arriving takes the
+# waiting one's place, and the run that was waiting ends "cancelled" with
+# nothing wrong — which, with a run asked for every hour and GitHub starting
+# late ones together, would be a row of cancelled runs on the days that go
+# badly. (Seen on GitHub's own runners before this was merged, pull request
+# 110, 9 Dec 2026: three runs in one group, half a minute each, ran one
+# after another and none was cancelled.)
 concurrency:
   group: refresh
+  queue: max
 
 jobs:
   # Is the day's refresh still to do? Every run starts here, and all but one
