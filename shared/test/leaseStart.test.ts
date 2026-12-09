@@ -16,6 +16,7 @@ import {
   startCandidates,
   startFit,
   startFitWords,
+  startInForce,
   startOutlook,
   type LeadRun,
 } from "../src/leaseStart";
@@ -133,6 +134,43 @@ describe("the listings closest to the start day, across buildings", () => {
     // Every size when none is singled out.
     expect(startCandidates([a, b], null, START)[0]!.unit.unitNumber).toBe("a-1br");
     expect(startCandidates([], [0], START)).toEqual([]);
+  });
+});
+
+describe("which start day is in force: the reader's own or the tracker's", () => {
+  const TODAY = "2026-12-09";
+
+  it("goes by the tracker's day when the reader has set none, and by none when neither is known", () => {
+    expect(startInForce(null, START, TODAY)).toEqual({ day: START, own: false });
+    expect(startInForce(null, null, TODAY)).toEqual({ day: null, own: false });
+  });
+
+  it("goes by the reader's own day while it is ahead, today included", () => {
+    expect(startInForce("2027-06-01", START, TODAY)).toEqual({ day: "2027-06-01", own: true });
+    expect(startInForce(TODAY, START, TODAY)).toEqual({ day: TODAY, own: true });
+    expect(startInForce("2027-06-01", null, TODAY)).toEqual({ day: "2027-06-01", own: true });
+  });
+
+  it("goes back to the tracker's day once the reader's own has passed and the tracker's has not", () => {
+    expect(startInForce("2026-12-08", START, TODAY)).toEqual({ day: START, own: false });
+    // the tracker's day is today: it has not passed
+    expect(startInForce("2026-12-08", TODAY, TODAY)).toEqual({ day: TODAY, own: false });
+  });
+
+  it("keeps the reader's own day when the tracker's has passed too, or there is none", () => {
+    expect(startInForce("2026-12-08", "2026-12-01", TODAY)).toEqual({ day: "2026-12-08", own: true });
+    expect(startInForce("2026-12-01", "2026-12-08", TODAY)).toEqual({ day: "2026-12-01", own: true });
+    expect(startInForce("2026-12-08", null, TODAY)).toEqual({ day: "2026-12-08", own: true });
+    expect(startInForce("2027-06-01", "2026-12-01", TODAY)).toEqual({ day: "2027-06-01", own: true });
+  });
+
+  it("takes a day that is no day for none", () => {
+    expect(startInForce("soon", START, TODAY)).toEqual({ day: START, own: false });
+    expect(startInForce("soon", null, TODAY)).toEqual({ day: null, own: false });
+    expect(startInForce("2027-06-01", "2027-13-45", TODAY)).toEqual({ day: "2027-06-01", own: true });
+    // a day of the reader's that has passed does not give way to a tracker's day that is no day
+    expect(startInForce("2026-12-08", "2027-13-45", TODAY)).toEqual({ day: "2026-12-08", own: true });
+    expect(startInForce(null, "2027-13-45", TODAY)).toEqual({ day: null, own: false });
   });
 });
 

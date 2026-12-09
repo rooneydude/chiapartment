@@ -1,4 +1,4 @@
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isNearStart, startCandidates } from "../../shared/src/leaseStart";
 import { isAvailableNow } from "../../shared/src/listing";
@@ -457,6 +457,51 @@ describe("the dashboard", () => {
     await context.close();
   });
 
+  it("goes back to the tracker's day once the reader's own has passed, and says what the phone alert goes by once the tracker's has", async () => {
+    // The reader sets 10 Dec as their own day…
+    const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData);
+    const own = "2026-12-10";
+    await page.getByRole("button", { name: "Change date" }).click();
+    await page.locator('.start-edit input[type="date"]').fill(own);
+    await page.getByRole("button", { name: "Done" }).click();
+    expect(await say(page, ".start-panel")).toContain(`For a lease starting ${long(own)}`);
+    // …and looks again on the 11th. Their day is behind them; the tracker's is not, and the page goes by it:
+    // a day gone by does not hide the one still shopped for.
+    await page.clock.setFixedTime(new Date("2026-12-12T02:00:00Z"));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator(".start-panel").waitFor();
+    expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBe(own);
+    expect(await say(page, ".start-panel")).toContain(`For a lease starting ${long(LEASE_START)}`);
+    expect(await say(page, ".start-when")).toBe(`${daysBetween("2026-12-11", LEASE_START)} days from today`);
+    // The date field holds the day in force, and offers no way "back" to the day the page already goes by.
+    await page.getByRole("button", { name: "Change date" }).click();
+    expect(await page.locator('.start-edit input[type="date"]').inputValue()).toBe(LEASE_START);
+    expect(await page.getByRole("button", { name: /^Back to / }).count()).toBe(0);
+    // A building's table goes by the tracker's day too.
+    await page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await page.locator(".start-sort").waitFor();
+    expect(await say(page, ".start-sort")).toContain(`${long(LEASE_START)}, the day your lease is to start`);
+    expect(errors).toEqual([]);
+    await context.close();
+
+    // The other way round: the tracker's day has passed, and the reader sets a later one of their own.
+    // The phone alert goes by the tracker's day alone, and by none once that has passed: the note says so.
+    const passed = await openApp(noWebgl, site.origin, compileWorld("tracker-passed", ordinary, { leaseStart: TODAY }), {
+      now: "2026-11-21T02:00:00Z",
+    });
+    expect(await say(passed.page, ".start-when")).toBe("that day has passed");
+    await passed.page.getByRole("button", { name: "Change date" }).click();
+    await passed.page.locator('.start-edit input[type="date"]').fill(own);
+    const when = await say(passed.page, ".start-when");
+    expect(when).toContain(`${daysBetween("2026-11-20", own)} days from today`);
+    expect(when).toContain(
+      `your own date, kept in this browser (the tracker’s, ${long(TODAY)}, has passed: the phone alert goes by no date now)`,
+    );
+    expect(when).not.toContain("the phone alert goes by the tracker’s");
+    expect(passed.errors).toEqual([]);
+    await passed.context.close();
+  });
+
   it("starts without the 3D and chart libraries", async () => {
     const { page, context, requested } = await openApp(noWebgl, site.origin, ordinaryData);
     expect(await page.locator(".cards a.card").count()).toBe(6);
@@ -553,6 +598,61 @@ describe("a building's page", () => {
     expect(await say(page, 'table.units tbody tr:has-text("0509")')).toContain("NEW");
     expect(errors).toEqual([]);
     await context.close();
+  });
+
+  it("says when a lease of each length would end, and names the day it counts from for what it is", async () => {
+    /** Open an apartment's row: the key under its lease table, and the day each lease length would end. */
+    const lease = async (page: Page, unitNumber: string): Promise<{ key: string; ends: string[] }> => {
+      await page.locator(`table.units tbody tr:has-text("${unitNumber}")`).first().click();
+      return { key: await say(page, ".lease-key"), ends: await page.locator(".lease-grid .lease-end").allInnerTexts() };
+    };
+
+    // Read today, looked at today. Free now: a lease would begin the day of the snapshot.
+    const sameDay = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/1225-old-town" });
+    await sameDay.page.locator(".chip", { hasText: "All beds" }).click();
+    let d = await lease(sameDay.page, "0812");
+    expect(d.key).toContain(`starts on ${long(TODAY)} (the day of this snapshot: the apartment is free now)`);
+    expect(d.ends).toEqual(["to Nov 18, 2027", "to Jan 18, 2028", "to May 18, 2028"]); // 12, 14 and 18 months
+    // A move-in date still ahead: from that date.
+    d = await lease(sameDay.page, "0704");
+    expect(d.key).toContain("starts on Jan 19, 2027, this apartment’s move-in date");
+    expect(d.ends).toEqual(["to Jan 18, 2028", "to Jul 18, 2028"]); // 12 and 18 months
+    d = await lease(sameDay.page, "0509");
+    expect(d.key).toContain("starts on Dec 1, 2026, this apartment’s move-in date");
+    expect(d.ends).toEqual(["to Dec 31, 2027", "to May 31, 2028"]); // 13 and 18 months
+    expect(sameDay.errors).toEqual([]);
+    await sameDay.context.close();
+
+    // The same reading, looked at two weeks on (3 Dec in Chicago). What is free now is free from the
+    // reader's today, which is not the day of the snapshot; and 1 Dec, #0509's move-in date, has come.
+    const later = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/1225-old-town", now: "2026-12-04T02:00:00Z" });
+    await later.page.locator(".chip", { hasText: "All beds" }).click();
+    d = await lease(later.page, "0812");
+    expect(d.key).toContain("starts on Dec 3, 2026 (today: the apartment is free now)");
+    expect(d.key).not.toContain("the day of this snapshot");
+    expect(d.ends).toEqual(["to Dec 2, 2027", "to Feb 2, 2028", "to Jun 2, 2028"]);
+    d = await lease(later.page, "0509");
+    expect(d.key).toContain("starts on Dec 3, 2026 (today: its move-in date has come)");
+    expect(d.key).not.toContain("this apartment’s move-in date");
+    expect(d.ends).toEqual(["to Jan 2, 2028", "to Jun 2, 2028"]);
+    // One still ahead is counted from its own date, as before.
+    d = await lease(later.page, "0704");
+    expect(d.key).toContain("starts on Jan 19, 2027, this apartment’s move-in date");
+    expect(later.errors).toEqual([]);
+    await later.context.close();
+
+    // A start day three weeks off: what is free shortly before it is counted from that day, the rest from its own.
+    const near = await openApp(noWebgl, site.origin, compileWorld("lease-ends", ordinary, { leaseStart: "2026-12-10" }), {
+      route: "/b/1225-old-town",
+    });
+    await near.page.locator(".chip", { hasText: "All beds" }).click();
+    d = await lease(near.page, "0812");
+    expect(d.key).toContain("starts on Dec 10, 2026, the day yours is to start");
+    expect(d.ends).toEqual(["to Dec 9, 2027", "to Feb 9, 2028", "to Jun 9, 2028"]);
+    d = await lease(near.page, "0704");
+    expect(d.key).toContain("starts on Jan 19, 2027, this apartment’s move-in date");
+    expect(near.errors).toEqual([]);
+    await near.context.close();
   });
 
   it("keeps working where WebGL cannot start: the 3D panel says so, the table and chart stay", async () => {

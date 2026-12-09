@@ -6,10 +6,11 @@ import {
   NEAR_START_BEFORE_DAYS,
   quantile,
   recordCoversSeason,
+  type StartCandidate,
   startCandidates,
   startFitWords,
+  startInForce,
   startOutlook,
-  type StartCandidate,
 } from "../../../shared/src/leaseStart";
 import { priceAtTerm } from "../../../shared/src/listing";
 import { addDays, chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
@@ -45,7 +46,9 @@ const listed = (items: string[]): string =>
  * buildings have listed apartments so far.
  *
  * The day is the tracker's own (buildings.json) unless the reader sets
- * another in this browser. The phone alert always goes by the tracker's.
+ * another in this browser — and the tracker's again once the reader's has
+ * passed (startInForce). The phone alert goes by the tracker's alone, and by
+ * none once that has passed.
  */
 export default function LeaseStartPanel({
   rows,
@@ -64,20 +67,24 @@ export default function LeaseStartPanel({
   const [editing, setEditing] = useState(false);
   /** What is in the date field while it is being typed in; null = the day in force. */
   const [draft, setDraft] = useState<string | null>(null);
-  const start = own ?? trackerStart;
   const today = chicagoDate(new Date());
+  // The reader's own day, unless it has passed and the tracker's has not.
+  const inForce = startInForce(own, trackerStart, today);
+  const start = inForce.day;
   const closePicker = () => {
     setDraft(null);
     setEditing(false);
   };
-  const ownDay = own !== null && trackerStart !== null && own !== trackerStart;
-  /** The reader's own day is known to this browser only; the phone alert goes by the tracker's, or by none. */
+  const ownDay = inForce.own && trackerStart !== null && start !== trackerStart;
+  /** The reader's own day is known to this browser only; the phone alert goes by the tracker's while that is ahead, or by none. */
   const ownNote =
-    own === null || own === trackerStart
+    !inForce.own || start === trackerStart
       ? ""
       : trackerStart === null
         ? " · kept in this browser (the phone alert has no start date to go by)"
-        : ` · your own date, kept in this browser (the phone alert goes by the tracker’s, ${longDate(trackerStart)})`;
+        : trackerStart < today
+          ? ` · your own date, kept in this browser (the tracker’s, ${longDate(trackerStart)}, has passed: the phone alert goes by no date now)`
+          : ` · your own date, kept in this browser (the phone alert goes by the tracker’s, ${longDate(trackerStart)})`;
 
   const picker = (
     <span className="start-edit">

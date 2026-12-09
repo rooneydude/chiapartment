@@ -17,6 +17,7 @@ import {
   shortestTermAtAdvertisedPrice,
 } from "../../../shared/src/listing";
 import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
+import { chicagoDate } from "../../../shared/src/time";
 import { UnitMappingSchema } from "../../../shared/src/types";
 import {
   bedsLabel,
@@ -281,9 +282,13 @@ function UnitDetail({
               ? ` · “to …”: the last day of a lease of that length that starts on ${longDate(begin.day)}${
                   begin.yours
                     ? ", the day yours is to start"
-                    : mi.kind === "now"
-                      ? " (the day of this snapshot: the apartment is free now)"
-                      : ", this apartment’s move-in date"
+                    : mi.kind !== "now" && begin.day === u.availableDate
+                      ? ", this apartment’s move-in date"
+                      : begin.day === chicagoDate(asOf)
+                        ? " (the day of this snapshot: the apartment is free now)"
+                        : mi.kind === "now"
+                          ? " (today: the apartment is free now)"
+                          : " (today: its move-in date has come)"
                 }`
               : ""}
           </div>

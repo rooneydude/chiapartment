@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { listingKey } from "../../../shared/src/delta";
+import { startInForce } from "../../../shared/src/leaseStart";
 import { leaseTermTable, omittedAsListings } from "../../../shared/src/listing";
 import { parseUnitNumber } from "../../../shared/src/parse";
 import { chicagoDate } from "../../../shared/src/time";
@@ -201,7 +202,8 @@ export default function BuildingPage() {
   // on the dashboard, else the tracker's. Once it has passed, the table is
   // no longer held against it.
   const today = chicagoDate(new Date());
-  const wantedStart = ownLeaseStart ?? config.focus?.leaseStart ?? null;
+  // The reader's own day, unless it has passed and the tracker's has not; and none once it has passed.
+  const wantedStart = startInForce(ownLeaseStart, config.focus?.leaseStart ?? null, today).day;
   const leaseStart = wantedStart !== null && wantedStart >= today ? wantedStart : null;
 
   return (

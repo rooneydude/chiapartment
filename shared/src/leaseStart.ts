@@ -58,6 +58,19 @@ export function startFit(u: Availability, asOf: string | Date, start: string, fr
 }
 
 /**
+ * Which start day is in force, of the two that may be known: the reader's own
+ * (kept in their browser) and the tracker's. The reader's own — unless it has
+ * passed and the tracker's has not: a day gone by is no longer shopped for,
+ * and must not hide one that still is. `own` says whose day it is.
+ */
+export function startInForce(own: string | null, tracker: string | null, today: string): { day: string | null; own: boolean } {
+  const ownDay = own !== null && isIsoDay(own) ? own : null;
+  const trackerDay = tracker !== null && isIsoDay(tracker) ? tracker : null;
+  if (ownDay !== null && (ownDay >= today || trackerDay === null || trackerDay < today)) return { day: ownDay, own: true };
+  return { day: trackerDay, own: false };
+}
+
+/**
  * How far a listing may be from the start day and still count as near it: free
  * up to this many days before the lease is to start…
  */
