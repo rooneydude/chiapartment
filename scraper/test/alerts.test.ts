@@ -589,6 +589,20 @@ describe("listings near the day the lease is to start", () => {
     expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9))]), snap(at(-59), [row(day(-9)), row(day(-3))])]).markdown).toBeNull();
     // One of two rows goes, and the one that is left has another day: the same.
     expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9)), row(day(-3))]), snap(at(-59), [row(day(-5))])]).markdown).toBeNull();
+    // Two rows with one day, then one row with no day, then one with that day again. The day it had cannot be known
+    // (which of the two was it?), so it is not "given for the first time" — and not moved, either, when the day differs.
+    const twinsThen = snap(at(-61), [row(day(-9)), row(day(-9))]);
+    const oneUndated = snap(at(-60), [unit(null, 0, 2500, "Studio")]);
+    expect(buildAlerts(WITH, [twinsThen, oneUndated, snap(at(-59), [row(day(-9))])]).markdown).toBeNull();
+    expect(buildAlerts(WITH, [twinsThen, oneUndated, snap(at(-59), [row(day(-5))])]).markdown).toBeNull();
+    // With no twin rows anywhere behind it, the same row given a day for the first time is news.
+    const first = buildAlerts(WITH, [snap(at(-61), [unit(null, 0, 2500, "Studio")]), oneUndated, snap(at(-59), [row(day(-9))])]);
+    expect(first.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(first.markdown).toContain("move-in not given → **Jul 10, 2027** · 🎯 9 days before your start");
+    // Twin rows further back do not matter once the row has stood alone with a day: from that run on its day is known.
+    const alone = buildAlerts(WITH, [twinsThen, snap(at(-60), [row(day(-45))]), snap(at(-59), [row(day(-9))])]);
+    expect(alone.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(alone.markdown).toContain("move-in Jun 4, 2027 → **Jul 10, 2027** · 🎯 9 days before your start");
     // An apartment that can be told apart is not held back by such rows beside it.
     const twins = [row(day(-9)), row(day(-9))];
     const r = buildAlerts(WITH, [snap(at(-60), [...twins, dated("101", 0, 2500, day(-45))]), snap(at(-59), [...twins, dated("101", 0, 2500, day(-9))])]);

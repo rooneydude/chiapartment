@@ -353,14 +353,16 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         const key = listingKey(u);
         if (listedTwice.has(key)) continue;
         let listedBefore = false;
+        let listedTwiceThen = false;
         let was: { unit: UnitListing; asOf: string } | null = null;
         for (let i = okRuns.length - 2; i >= 0 && was === null; i--) {
           const then = okRuns[i]!.units.filter((x) => listingKey(x) === key);
-          // Not listed then — or listed twice, and which row was this one cannot be said: whatever came before is another listing.
-          if (then.length !== 1) break;
+          if (then.length > 1) listedTwiceThen = true; // which of those rows was this one cannot be said
+          if (then.length !== 1) break; // not listed then: whatever came before is another listing
           listedBefore = true;
           if (startFit(then[0]!, pair.curr.timestamp, leaseStart).moveInDay !== null) was = { unit: then[0]!, asOf: okRuns[i]!.timestamp };
         }
+        if (listedTwiceThen) continue; // the day it had cannot be known: not "given for the first time", and not moved
         if (!listedBefore) continue; // not listed in the run before: a new listing, said as one
         if (was !== null && startFit(was.unit, pair.curr.timestamp, leaseStart).daysBefore === fit.daysBefore) continue;
         nearMoves++;
