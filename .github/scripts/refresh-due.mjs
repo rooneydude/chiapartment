@@ -29,13 +29,17 @@
 //     refresh.
 //   - Unless that snapshot read none of the buildings and no site's bot
 //     protection refused the tracker: that is a dead network or a broken
-//     scraper, not a morning's reading, and the refresh is tried again —
-//     not within 50 minutes of that snapshot, whoever took it, so that the
-//     try comes once the trouble may have passed, and not before the wait
-//     that failed runs call for is over (below: the run that took it ended
-//     red, and is one of them). After a second such snapshot nothing more
-//     is tried until the next morning. Where a site did refuse, nothing is
-//     tried again: a refusal is recorded, not argued with.
+//     scraper, not a morning's reading, and the refresh is tried again,
+//     once the wait that failed runs call for is over (below: the run that
+//     took it ended red, and is one of them). After a second such snapshot
+//     nothing more is tried until the next morning. Where a site did
+//     refuse, nothing is tried again: a refusal is recorded, not argued
+//     with.
+//   - No refresh is tried within 50 minutes of a snapshot that read none
+//     of the buildings — whoever took it, and whichever refresh day it
+//     belongs to — so that the next try comes once the trouble may have
+//     passed. A refresh taken since that read some of them (or was
+//     refused) shows that it has, and ends that wait.
 //   - If it is not done, it is due — unless scheduled runs have already
 //     tried and failed in this refresh day. Then each new try waits an hour
 //     longer than the one before (about one hour after the first failure,
@@ -97,11 +101,8 @@ const clock = (when) => when.toLocaleString("en-US", { timeZone: CHICAGO, month:
 /** "Tue, Dec 1": a refresh day, named by its date. */
 const dayName = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 
-/**
- * A wait, in words: to the minute — or, when it would outlast this refresh day, by what ends it sooner: at 8 the
- * count of failed tries starts afresh, and a new day's refresh is due.
- */
-const waitsUntil = (until, day) => (refreshDay(until) === day ? `until ${clock(until)}, Chicago time` : `until ${START_HOUR} AM, Chicago time, when the next day's refresh is due`);
+/** What ends a wait that would outlast this refresh day: at 8 the count of failed tries starts afresh, and a new day's refresh is due. */
+const NEXT_DAY = `nothing more is tried before ${START_HOUR} AM, Chicago time, when the next day's refresh is due`;
 
 /** The time in a snapshot's file name ("2026-11-29T21-47-26Z.json"), or null for any other file. */
 function snapshotTime(name) {
@@ -212,15 +213,21 @@ async function decide(root, env, event, now, rehearsed, say) {
   const unread = today.filter((s) => s.worth === "unread");
   if (unread.length >= 2) {
     const last = unread[unread.length - 1];
-    return { due: false, why: `${unread.length} refreshes for ${dayName(day)} read none of the buildings (the last at ${clock(last.when)}, Chicago time, ${last.name}); the next is tried tomorrow morning.` };
+    return { due: false, why: `${unread.length} refreshes for ${dayName(day)} read none of the buildings (the last at ${clock(last.when)}, Chicago time, ${last.name}); ${NEXT_DAY}.` };
   }
-  if (unread.length === 1) {
-    // Counted from the snapshot itself, which is on the branch, and not from GitHub's list of failed runs: the run
-    // that took it may have been started by hand, or before 8, or GitHub may not answer.
-    const notBefore = new Date(unread[0].when.getTime() + UNREAD_WAIT);
-    if (now < notBefore) {
-      return { due: false, why: `the refresh taken at ${clock(unread[0].when)} read none of the buildings; it is tried once more, and that try waits ${waitsUntil(notBefore, day)}.` };
-    }
+  // No refresh within 50 minutes of one that read none of the buildings. Counted from that snapshot itself, which
+  // is on the branch, and not from GitHub's list of failed runs: the run that took it may have been started by
+  // hand, or GitHub may not answer. And whichever refresh day the snapshot belongs to: one taken at 7:58 is no
+  // reason to try again at 8:17. A snapshot of only some buildings taken since changes nothing; one of every
+  // building that read something (or was refused) is the newer word, and there is nothing to wait for.
+  for (let i = taken.length - 1; i >= 0 && now - taken[i].when < UNREAD_WAIT; i--) {
+    // A file dated well after this run's clock is not something that has happened: it holds nothing up.
+    if (taken[i].when - now >= UNREAD_WAIT) continue;
+    const kind = worth(root, taken[i].name, ids);
+    if (kind === "partial") continue;
+    if (kind !== "unread") break;
+    const notBefore = new Date(taken[i].when.getTime() + UNREAD_WAIT);
+    return { due: false, why: `the refresh taken at ${clock(taken[i].when)} read none of the buildings; the next try is not before ${clock(notBefore)}, Chicago time.` };
   }
 
   const newest = taken.length > 0 ? taken[taken.length - 1] : null;
@@ -236,7 +243,8 @@ async function decide(root, env, event, now, rehearsed, say) {
     const next = new Date(failed.last.getTime() + failed.count * HOUR - 10 * MINUTE);
     const tries = failed.count === 1 ? "1 scheduled refresh has" : `${failed.count} scheduled refreshes have`;
     if (now < next) {
-      return { due: false, why: `${sofar}, but ${tries} failed since 8 AM (the last started at ${clock(failed.last)}); the next try waits ${waitsUntil(next, day)}.` };
+      const wait = refreshDay(next) === day ? `the next try waits until ${clock(next)}, Chicago time` : NEXT_DAY;
+      return { due: false, why: `${sofar}, but ${tries} failed since 8 AM (the last started at ${clock(failed.last)}); ${wait}.` };
     }
     return { due: true, why: `${sofar}; ${tries} failed since 8 AM (the last started at ${clock(failed.last)}), and the wait after it is over.` };
   }

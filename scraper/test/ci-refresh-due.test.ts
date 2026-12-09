@@ -215,10 +215,14 @@ describe("a run GitHub started on the schedule", () => {
     const stopped = await ask(twice, "2026-12-01T16:17:00Z");
     expect(stopped.wrote).toBe("due=false\n");
     expect(stopped.said).toContain(
-      "Nothing to do: 2 refreshes for Tue, Dec 1 read none of the buildings (the last at Dec 1, 9:20 AM, Chicago time, 2026-12-01T15-20-00Z.json); the next is tried tomorrow morning.",
+      "Nothing to do: 2 refreshes for Tue, Dec 1 read none of the buildings (the last at Dec 1, 9:20 AM, Chicago time, 2026-12-01T15-20-00Z.json); nothing more is tried before 8 AM, Chicago time, when the next day's refresh is due.",
     );
+    // Asked after midnight it says the same: "8 AM" is the one that comes next, whatever the date.
+    const small = await ask(twice, "2026-12-02T07:17:00Z"); // 1:17 AM on the 2nd
+    expect(small.wrote).toBe("due=false\n");
+    expect(small.said).toBe(stopped.said);
     expect((await ask(twice, "2026-12-02T13:59:59Z")).wrote).toBe("due=false\n");
-    // …and tomorrow morning is a new day.
+    // …and the next morning is a new day.
     expect((await ask(twice, "2026-12-02T14:00:00Z")).wrote).toBe("due=true\n");
 
     // One building read is a morning's reading, however many failed.
@@ -367,7 +371,7 @@ describe("after scheduled runs that tried and failed", () => {
       const spent = await ask(root(), "2026-12-02T12:17:00Z", { env: seven.env });
       expect(spent.wrote).toBe("due=false\n");
       expect(spent.said).toContain(
-        "7 scheduled refreshes have failed since 8 AM (the last started at Dec 2, 5:17 AM); the next try waits until 8 AM, Chicago time, when the next day's refresh is due.",
+        "Nothing to do: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM, but 7 scheduled refreshes have failed since 8 AM (the last started at Dec 2, 5:17 AM); nothing more is tried before 8 AM, Chicago time, when the next day's refresh is due.",
       );
       const morning = await ask(root(), "2026-12-02T14:17:00Z", { env: seven.env });
       expect(morning.wrote).toBe("due=true\n");
@@ -384,9 +388,7 @@ describe("after scheduled runs that tried and failed", () => {
     try {
       const soon = await ask(unread(), "2026-12-01T14:40:00Z", { env: gh.env });
       expect(soon.wrote).toBe("due=false\n");
-      expect(soon.said).toContain(
-        "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; it is tried once more, and that try waits until Dec 1, 9:10 AM, Chicago time.",
-      );
+      expect(soon.said).toContain("Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; the next try is not before Dec 1, 9:10 AM, Chicago time.");
       // That wait is counted from the snapshot: GitHub is not asked while it lasts.
       expect(gh.asked).toHaveLength(0);
       const next = await ask(unread(), "2026-12-01T15:17:30Z", { env: gh.env });
@@ -426,9 +428,8 @@ describe("after scheduled runs that tried and failed", () => {
       try {
         const soon = await ask(unread(), "2026-12-01T14:21:00Z", { env: gh.env });
         expect(soon.wrote, String(answer)).toBe("due=false\n");
-        expect(soon.said, String(answer)).toBe(
-          "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; it is tried once more, and that try waits until Dec 1, 9:10 AM, Chicago time.\n",
-        );
+        // "Not before": the sentence names the earliest moment, not one the program promises — failed runs may call for a longer wait.
+        expect(soon.said, String(answer)).toBe("Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings; the next try is not before Dec 1, 9:10 AM, Chicago time.\n");
         expect((await ask(unread(), "2026-12-01T15:09:59Z", { env: gh.env })).wrote, String(answer)).toBe("due=false\n");
         expect(gh.asked, String(answer)).toHaveLength(0);
         const then = await ask(unread(), "2026-12-01T15:10:00Z", { env: gh.env });
@@ -442,16 +443,68 @@ describe("after scheduled runs that tried and failed", () => {
     expect((await ask(unread(), "2026-12-01T14:21:00Z")).wrote).toBe("due=false\n");
     expect((await ask(unread(), "2026-12-01T15:10:00Z")).wrote).toBe("due=true\n");
 
-    // A wait that would outlast the refresh day is said by what ends it sooner: at 8 a new day's refresh is due.
-    const late = tree([YESTERDAY, none("2026-12-02T13:30:00Z")]); // 7:30 AM on the 2nd: still the refresh day of 1 Dec
-    const waiting = await ask(late, "2026-12-02T13:45:00Z");
-    expect(waiting.wrote).toBe("due=false\n");
-    expect(waiting.said).toBe(
-      "Nothing to do: the refresh taken at Dec 2, 7:30 AM read none of the buildings; it is tried once more, and that try waits until 8 AM, Chicago time, when the next day's refresh is due.\n",
-    );
-    const morning = await ask(late, "2026-12-02T14:00:00Z");
+  });
+
+  it("keeps those 50 minutes across 8 in the morning: a new refresh day is no reason to ask sooner", async () => {
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    // 7:30 AM on the 2nd, still the refresh day of 1 Dec: read nothing. At 8 a new day's refresh falls due — and waits its 50 minutes out.
+    const late = tree([YESTERDAY, none("2026-12-02T13:30:00Z")]);
+    for (const at of ["2026-12-02T13:45:00Z", "2026-12-02T14:00:00Z", "2026-12-02T14:19:59Z"]) {
+      const waiting = await ask(late, at);
+      expect(waiting.wrote, at).toBe("due=false\n");
+      expect(waiting.said, at).toBe("Nothing to do: the refresh taken at Dec 2, 7:30 AM read none of the buildings; the next try is not before Dec 2, 8:20 AM, Chicago time.\n");
+    }
+    const morning = await ask(late, "2026-12-02T14:20:00Z");
     expect(morning.wrote).toBe("due=true\n");
     expect(morning.said).toContain("A refresh is due: no snapshot has been taken yet for Wed, Dec 2; the newest is from Dec 2, 7:30 AM.");
+    // Taken at 7:58, it holds the run GitHub starts at 8:17; the one at 9:17 does the day's refresh.
+    const atTheEdge = tree([YESTERDAY, none("2026-12-02T13:58:00Z")]);
+    const held = await ask(atTheEdge, "2026-12-02T14:17:00Z");
+    expect(held.wrote).toBe("due=false\n");
+    expect(held.said).toBe("Nothing to do: the refresh taken at Dec 2, 7:58 AM read none of the buildings; the next try is not before Dec 2, 8:48 AM, Chicago time.\n");
+    expect((await ask(atTheEdge, "2026-12-02T15:17:00Z")).wrote).toBe("due=true\n");
+    // The day before's second such snapshot holds the new day's first try in the same way.
+    const twice = tree([YESTERDAY, none("2026-12-01T15:20:00Z"), none("2026-12-02T13:40:00Z")]);
+    expect((await ask(twice, "2026-12-02T14:17:00Z")).said).toBe(
+      "Nothing to do: the refresh taken at Dec 2, 7:40 AM read none of the buildings; the next try is not before Dec 2, 8:30 AM, Chicago time.\n",
+    );
+    expect((await ask(twice, "2026-12-02T14:30:00Z")).wrote).toBe("due=true\n");
+
+    // A refresh taken since that read the buildings — or was refused by a site — shows the trouble has passed: nothing to wait for.
+    for (const since of ["2026-12-02T13:45:00Z", { at: "2026-12-02T13:45:00Z", fared: (): Fared => "refused" }] as Taken[]) {
+      const healed = tree([YESTERDAY, none("2026-12-02T13:30:00Z"), since]);
+      const run = await ask(healed, "2026-12-02T14:05:00Z");
+      expect(run.wrote).toBe("due=true\n");
+      expect(run.said).toContain("A refresh is due: no snapshot has been taken yet for Wed, Dec 2; the newest is from Dec 2, 7:45 AM.");
+    }
+    // One of only some buildings, or a file that cannot be read, shows nothing of the kind: the wait stands.
+    for (const since of [{ at: "2026-12-02T13:45:00Z", buildings: ["the-leo", "stead-220"] }, { at: "2026-12-02T13:45:00Z", text: "{ cut off" }] as Taken[]) {
+      const still = tree([YESTERDAY, none("2026-12-02T13:30:00Z"), since]);
+      const run = await ask(still, "2026-12-02T14:05:00Z");
+      expect(run.wrote).toBe("due=false\n");
+      expect(run.said).toBe("Nothing to do: the refresh taken at Dec 2, 7:30 AM read none of the buildings; the next try is not before Dec 2, 8:20 AM, Chicago time.\n");
+      expect((await ask(still, "2026-12-02T14:20:00Z")).wrote).toBe("due=true\n");
+    }
+    // An older one that read nothing, with a whole reading between, is long answered.
+    const answered = tree([YESTERDAY, none("2026-12-02T13:30:00Z"), "2026-12-02T13:40:00Z", { at: "2026-12-02T13:50:00Z", buildings: ["the-leo"] }]);
+    expect((await ask(answered, "2026-12-02T14:05:00Z")).wrote).toBe("due=true\n");
+  });
+
+  it("is not held up by a snapshot dated after its own clock, unless by a moment", async () => {
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    const stamp = (when: Date): string => when.toISOString().replace(/\.\d{3}Z$/, "Z");
+    // These runs go by the real clock (no --now): only then is a snapshot dated after the clock on the branch at all.
+    // Two runners' clocks may differ by a moment: one that read nothing, stamped half a minute after this run's clock, was just taken.
+    const skewed = tree([YESTERDAY, none(stamp(new Date(Date.now() + 30_000)))]);
+    const held = await ask(skewed, "", { args: [] });
+    expect(held).toMatchObject({ code: 0, wrote: "due=false\n" });
+    expect(held.said).toContain("read none of the buildings; the next try is not before ");
+    // A file dated years ahead — a broken clock, a commit made by hand — must not stop every refresh until then.
+    const farAhead = tree([YESTERDAY, none("2099-01-01T00:00:00Z")]);
+    const run = await ask(farAhead, "", { args: [] });
+    expect(run).toMatchObject({ code: 0, wrote: "due=true\n" });
+    expect(run.said).toContain("A refresh is due: no snapshot has been taken yet for ");
+    expect(run.said).not.toContain("not before");
   });
 
   it("counts only this refresh day's failures, of scheduled runs, that have happened", async () => {

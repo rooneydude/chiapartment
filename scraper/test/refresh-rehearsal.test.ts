@@ -1443,7 +1443,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const soon = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
     expect(soon.code, soon.stderr).toBe(0);
     expect(soon.written).toBe("due=false\n");
-    expect(soon.stdout).toContain("read none of the buildings; it is tried once more, and that try waits until ");
+    expect(soon.stdout).toContain("read none of the buildings; the next try is not before ");
     const later = new Date(new Date(snap.timestamp).getTime() + 50 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
     const next = await p.run(ask, "schedule", noToken, { append: ` --now=${later}` });
     expect(next.code, next.stderr).toBe(0);
