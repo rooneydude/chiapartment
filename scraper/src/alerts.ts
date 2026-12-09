@@ -33,9 +33,14 @@ export const DASHBOARD_URL = "https://rooneydude.github.io/chiapartment/";
  *
  * When the config names the day the owner's lease is to start
  * (focus.leaseStart), a new listing, a price drop or a changed move-in date
- * on an apartment that is free near that day is marked 🎯, put first in its
- * section and counted in the title — and a move-in date that changes on such
- * an apartment raises the alert by itself, which no other date change does.
+ * on an apartment that is free near that day is marked 🎯 and put first in
+ * its section, and the apartments so marked are counted in the title. And an
+ * apartment whose move-in day comes within reach of the start day, or moves
+ * within reach of it — a date that changed, or one the site gives for the
+ * first time — raises the alert by itself, which no other date change does.
+ * The passing of time raises nothing: not a date that merely arrives, nor
+ * the day on which everything that is free now comes within thirty days.
+ * Nor does a date that goes missing for a run and comes back as it was.
  * For most of the year no listing is near the day, and once it has passed
  * none is marked: the alert reads as it always did.
  */
@@ -46,7 +51,7 @@ export interface AlertResult {
   drops: number;
   newUnits: number;
   errors: number;
-  /** How many of the lines are about an apartment free near the day the lease is to start. */
+  /** How many of the apartments in the alert are free near the day the lease is to start. */
   nearStart: number;
 }
 
@@ -121,6 +126,12 @@ function moveInText(u: UnitListing, asOf: string): string {
   return "";
 }
 
+/** "now" / "Dec 26, 2026" / "not given": the move-in day as one side of "move-in X → Y" (no listing: the tracker never had a day for it). */
+function moveInSide(u: UnitListing | null, asOf: string): string {
+  const text = u === null ? "" : moveInText(u, asOf);
+  return text === "" ? "not given" : text.slice("move-in ".length);
+}
+
 /** "18-mo lease; 12-mo $4,955" — whatever the site publishes about terms. */
 function leaseText(u: UnitListing, compareTerm: number): string {
   const bits: string[] = [];
@@ -157,13 +168,14 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   const nameOf = new Map(config.buildings.map((b) => [b.id, b.name]));
   const none: AlertResult = { markdown: null, title: null, drops: 0, newUnits: 0, errors: 0, nearStart: 0 };
   let leaseStart = config.focus?.leaseStart ?? null;
-  let nearStart = 0;
+  /** The apartments marked: one that has two lines (a price drop and a changed date) is one apartment. */
+  const nearUnits = new Set<string>();
   /** " · 🎯 12 days before your start" for an apartment free near the day the lease is to start, and counts it; "" for any other. */
-  const nearMark = (u: UnitListing, asOf: string): string => {
+  const nearMark = (buildingId: string, u: UnitListing, asOf: string): string => {
     if (leaseStart === null) return "";
     const fit = startFit(u, asOf, leaseStart);
     if (!isNearStart(fit)) return "";
-    nearStart++;
+    nearUnits.add(`${buildingId}|${listingKey(u)}`);
     return ` · ${NEAR} ${startFitWords(fit.daysBefore)}`;
   };
 
@@ -180,9 +192,10 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   const newLines: string[] = [];
   const errorLines: string[] = [];
   // Move-in date changes ride along with an alert; alone they do not raise
-  // one — unless the apartment is now free near the day the lease is to start.
+  // one — unless the apartment has come within reach of the day the lease is
+  // to start, or moved within reach of it.
   const dateLines: string[] = [];
-  let nearDates = 0;
+  let nearMoves = 0;
 
   for (const building of config.buildings) {
     const name = plain(nameOf.get(building.id) ?? building.id);
@@ -254,7 +267,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
       // Measured from an earlier run when the unit was printed in another form in between.
       const since = c.since ? ` (since ${shortDay(c.since)})` : "";
       (concession ? concessionLines : dropLines).push(
-        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${unit ? nearMark(unit, pair.curr.timestamp) : ""}`,
+        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
       );
     }
     if (concession && concessionLines.length > concessionLinesBefore) {
@@ -286,7 +299,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         verb = "back on the site at";
       }
       newLines.push(
-        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${tail.length ? ` · ${tail.join(" · ")}` : ""}${nearMark(u, pair.curr.timestamp)}`,
+        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${tail.length ? ` · ${tail.join(" · ")}` : ""}${nearMark(building.id, u, pair.curr.timestamp)}`,
       );
     }
     for (const row of delta.newAlsoListed ?? []) {
@@ -295,18 +308,65 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         `- **${name}** ${label}${row.beds !== null ? ` (${bedsText(row.beds)})` : ""} appeared without a price — ${plain(row.note)}`,
       );
     }
+    /** The apartments whose changed date has a line already. */
+    const dateSaid = new Set<string>();
     for (const c of delta.dateChanges ?? []) {
       const label = c.unitNumber === c.floorplanName ? plain(c.floorplanName) : `#${plain(c.unitNumber)}`;
       const day = (d: string | null): string => (d ? shortDay(d) : "now");
       const unit = pair.curr.units.find((u) => (u.unitNumber ?? u.floorplanName) === c.unitNumber && u.beds === c.beds);
-      const mark = unit ? nearMark(unit, pair.curr.timestamp) : "";
-      if (mark) nearDates++;
-      dateLines.push(`- **${name}** ${label} (${bedsText(c.beds)}): move-in ${day(c.from)} → **${day(c.to)}**${mark}`);
+      if (unit) dateSaid.add(listingKey(unit));
+      dateLines.push(
+        `- **${name}** ${label} (${bedsText(c.beds)}): move-in ${day(c.from)} → **${day(c.to)}**${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
+      );
+    }
+
+    // An apartment, listed in both runs, that is free near the start day and
+    // whose distance to that day is not what it was — both judged on the day
+    // of this run, so that time passing is not taken for a change: a date
+    // that merely arrives leaves the distance as it was, and so does the day
+    // on which whatever is free now comes within reach. What is left is news:
+    // a date that moved, or one the site gives for the first time (which is
+    // no "date change" above, there being no date to change from).
+    //
+    // "What it was" is the day the tracker last had for the apartment: the
+    // run before's, or — where that run gives none — the last one before it
+    // that does, for as long as the apartment has been listed without a
+    // break. A reading that loses a building's dates for a run, and the next
+    // that has them again, is no news. (On the record to 8 Dec 2026 every
+    // run in which a building's listings went from no date to a date was
+    // one of those: the tracker reading the site another way.)
+    if (leaseStart !== null) {
+      for (const u of pair.curr.units) {
+        if (focusBeds !== null && !focusBeds.includes(u.beds)) continue;
+        const fit = startFit(u, pair.curr.timestamp, leaseStart);
+        if (!isNearStart(fit)) continue;
+        const key = listingKey(u);
+        let listedBefore = false;
+        let was: { unit: UnitListing; asOf: string } | null = null;
+        for (let i = okRuns.length - 2; i >= 0 && was === null; i--) {
+          const then = okRuns[i]!.units.find((x) => listingKey(x) === key);
+          if (!then) break; // not listed then: whatever came before is another listing
+          listedBefore = true;
+          if (startFit(then, pair.curr.timestamp, leaseStart).moveInDay !== null) was = { unit: then, asOf: okRuns[i]!.timestamp };
+        }
+        if (!listedBefore) continue; // not listed in the run before: a new listing, said as one
+        if (was !== null && startFit(was.unit, pair.curr.timestamp, leaseStart).daysBefore === fit.daysBefore) continue;
+        nearMoves++;
+        if (dateSaid.has(key)) {
+          // Its line is written and marked above; counted here as well, so that what raises the alert is always in its title.
+          nearUnits.add(`${building.id}|${key}`);
+          continue;
+        }
+        dateLines.push(
+          `- **${name}** ${labelOf(u)} (${bedsText(u.beds)}): move-in ${moveInSide(was?.unit ?? null, was?.asOf ?? pair.prev.timestamp)} → **${moveInSide(u, pair.curr.timestamp)}**${nearMark(building.id, u, pair.curr.timestamp)}`,
+        );
+      }
     }
   }
 
   const drops = dropLines.length + concessionLines.filter((l) => l.startsWith("- ")).length;
-  if (drops + newLines.length + errorLines.length + nearDates === 0) return none;
+  if (drops + newLines.length + errorLines.length + nearMoves === 0) return none;
+  const nearStart = nearUnits.size;
 
   const parts: string[] = [];
   if (nearStart > 0 && leaseStart !== null) {
