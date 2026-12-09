@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { listingKey } from "../../../shared/src/delta";
 import { leaseTermTable, omittedAsListings } from "../../../shared/src/listing";
 import { parseUnitNumber } from "../../../shared/src/parse";
+import { chicagoDate } from "../../../shared/src/time";
 import {
   UnitMappingSchema,
   type BuildingConfig,
@@ -196,6 +197,13 @@ export default function BuildingPage() {
     );
   }
 
+  // The day the reader's lease is to start: their own, when they have set one
+  // on the dashboard, else the tracker's. Once it has passed, the table is
+  // no longer held against it.
+  const today = chicagoDate(new Date());
+  const wantedStart = ownLeaseStart ?? config.focus?.leaseStart ?? null;
+  const leaseStart = wantedStart !== null && wantedStart >= today ? wantedStart : null;
+
   return (
     <>
       <div className="bldg-head">
@@ -306,7 +314,8 @@ export default function BuildingPage() {
             leftOutKeys={leftOutKeys}
             totalListed={history.latest?.units.length ?? 0}
             hasSnapshot={history.latest != null}
-            leaseStart={ownLeaseStart ?? config.focus?.leaseStart ?? null}
+            leaseStart={leaseStart}
+            today={today}
           />
           {focusEmpty && bedsFilter === null && (
             <div className="table-footnote">

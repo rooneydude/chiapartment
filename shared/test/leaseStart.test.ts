@@ -5,10 +5,13 @@ import {
   leaseBegin,
   leaseEnd,
   listingLeads,
+  recordCoversSeason,
   MIN_LEAD_SAMPLES,
   NEAR_START_AFTER_DAYS,
   NEAR_START_BEFORE_DAYS,
-  NEWLY_LISTED_AFTER_RUNS,
+  METHOD_CHANGE_MIN_UNITS,
+  NEWLY_LISTED_AFTER_DAYS,
+  UNREAD_GAP_DAYS,
   quantile,
   startCandidates,
   startFit,
@@ -51,6 +54,27 @@ describe("how a listing sits against the day the lease is to start", () => {
     expect(startFit({ availableDate: "2026-11-01" }, ASOF, START).moveInDay).toBe("2026-12-08");
     // A week before the start, an apartment free now is a week before it.
     expect(startFit({ availableDate: null, availableNow: true }, "2027-07-12T15:00:00Z", START)).toEqual({ moveInDay: "2027-07-12", daysBefore: 7 });
+  });
+
+  it("counts an apartment that is free now from the reader's own day, when that is later than the last reading", () => {
+    // Read on 8 Dec, looked at on the 9th: free now is free from the 9th, one day nearer the start.
+    expect(startFit({ availableDate: "2026-12-08", availableNow: true }, ASOF, START, "2026-12-09")).toEqual({ moveInDay: "2026-12-09", daysBefore: 222 });
+    // A move-in day that has come by then is free now as well.
+    expect(startFit({ availableDate: "2026-12-09", availableNow: false }, ASOF, START, "2026-12-10")).toEqual({ moveInDay: "2026-12-10", daysBefore: 221 });
+    // One still ahead is not touched; neither is anything when the reader's day is the snapshot's, earlier, or no day.
+    expect(startFit({ availableDate: "2027-02-26" }, ASOF, START, "2026-12-09").moveInDay).toBe("2027-02-26");
+    expect(startFit({ availableDate: null, availableNow: true }, ASOF, START, "2026-12-08").moveInDay).toBe("2026-12-08");
+    expect(startFit({ availableDate: null, availableNow: true }, ASOF, START, "2026-12-01").moveInDay).toBe("2026-12-08");
+    expect(startFit({ availableDate: null, availableNow: true }, ASOF, START, "today").moveInDay).toBe("2026-12-08");
+    // Across buildings too.
+    const read = [{ building: "A", asOf: ASOF, units: [unit("now", { availableNow: true, availableDate: "2026-12-08" })] }];
+    expect(startCandidates(read, null, START, "2026-12-09")[0]!.fit.daysBefore).toBe(222);
+    expect(startCandidates(read, null, START)[0]!.fit.daysBefore).toBe(223);
+  });
+
+  it("gives no figure against a start that is no day", () => {
+    expect(startFit({ availableDate: "2027-02-26" }, ASOF, "2027-7-19")).toEqual({ moveInDay: "2027-02-26", daysBefore: null });
+    expect(startFitWords(startFit({ availableDate: "2027-02-26" }, ASOF, "July 19").daysBefore)).toBe("");
   });
 
   it("says nothing where the site gives no day, or one that is no day", () => {
@@ -114,9 +138,10 @@ describe("the listings closest to the start day, across buildings", () => {
 
 describe("how long before its move-in day an apartment is listed", () => {
   /** A run on a Chicago day (taken at 18:00 UTC, midday there). */
-  const run = (day: string, units: UnitListing[], over: Partial<LeadRun> = {}): LeadRun => ({ timestamp: `${day}T18:00:00Z`, units, ...over });
+  const run = (day: string, units: UnitListing[], over: Partial<LeadRun> = {}): LeadRun => ({ timestamp: `${day}T18:00:00Z`, units, adapter: "sightmap", ...over });
   const dated = (unitNumber: string, availableDate: string) => unit(unitNumber, { availableDate, availableNow: false });
   const free = (unitNumber: string, day: string) => unit(unitNumber, { availableDate: day, availableNow: true });
+  const nothing = { days: [], listedWhenFree: 0, first: null, last: null };
 
   it("counts, for each apartment it saw being listed, the days to its move-in day then", () => {
     const lead = listingLeads([
@@ -126,60 +151,97 @@ describe("how long before its move-in day an apartment is listed", () => {
       // 404 appears 10 days ahead. 202's date moving later is not a new listing.
       run("2026-11-17", [dated("202", "2027-02-01"), dated("404", "2026-11-27"), free("303", "2026-11-17")]),
     ]);
-    expect(lead).toEqual({ days: [10, 60], listedWhenFree: 1, since: "2026-11-15" });
+    expect(lead).toEqual({ days: [10, 60], listedWhenFree: 1, first: "2026-11-16", last: "2026-11-17" });
   });
 
   it("does not count what was already listed in the first run: nobody knows since when", () => {
-    expect(listingLeads([run("2026-11-15", [dated("101", "2027-02-01"), free("102", "2026-11-15")])])).toEqual({ days: [], listedWhenFree: 0, since: "2026-11-15" });
-    expect(listingLeads([])).toEqual({ days: [], listedWhenFree: 0, since: null });
+    expect(listingLeads([run("2026-11-15", [dated("101", "2027-02-01"), free("102", "2026-11-15")])])).toEqual(nothing);
+    expect(listingLeads([])).toEqual(nothing);
   });
 
-  it("does not count a listing with no move-in day on record, and dates its record from the first run that had any", () => {
+  it("does not count a building's whole stock when it is read another way from one run to the next", () => {
+    // The tracker's first day, 3 Aug 2026, at 1225 Old Town: in the morning one row per floor plan, two of them with a
+    // unit number and none with a date; in the afternoon, by another reader, every apartment with its number and date.
+    const plans = Array.from({ length: 19 }, (_, i) => unit(null as unknown as string, { unitNumber: null, floorplanName: `Plan ${i}`, beds: i % 3 }));
+    const morning: LeadRun = { timestamp: "2026-08-03T15:24:15Z", adapter: "playwright-generic", units: [...plans, unit("0812"), unit("1503")] };
+    const stock = Array.from({ length: 27 }, (_, i) => dated(`${1000 + i}`, addDays("2026-08-03", 9 + i * 3)));
+    const afternoon: LeadRun = { timestamp: "2026-08-03T21:29:20Z", adapter: "sightmap", units: stock };
+    // The next day one apartment really is new, 90 days ahead.
+    const next = run("2026-08-04", [...stock, dated("0404", "2026-11-02")]);
+    expect(listingLeads([morning, afternoon, next])).toEqual({ days: [90], listedWhenFree: 0, first: "2026-08-04", last: "2026-08-04" });
+    // The same when the reader keeps its name: a run in which most listings look new is a change of method, not a wave of listings.
+    expect(METHOD_CHANGE_MIN_UNITS).toBe(6);
+    expect(listingLeads([{ ...morning, adapter: "sightmap" }, afternoon, next]).days).toEqual([90]);
+    // A small building may well show one new listing among two: that is not most of six.
+    expect(listingLeads([run("2026-11-15", [dated("1", "2026-12-20")]), run("2026-11-16", [dated("1", "2026-12-20"), dated("2", "2026-12-26")])]).days).toEqual([40]);
+    // Exactly half new, of six: counted. More than half: not.
+    const six = (fresh: number) => [...Array.from({ length: 6 - fresh }, (_, i) => dated(`old${i}`, "2026-12-20")), ...Array.from({ length: fresh }, (_, i) => dated(`new${i}`, "2026-12-26"))];
+    const before = run("2026-11-15", Array.from({ length: 6 }, (_, i) => dated(`old${i}`, "2026-12-20")));
+    expect(listingLeads([before, run("2026-11-16", six(3))]).days).toEqual([40, 40, 40]);
+    expect(listingLeads([before, run("2026-11-16", six(4))]).days).toEqual([]);
+  });
+
+  it("does not count what turns up after days in which the building was not read", () => {
+    expect(UNREAD_GAP_DAYS).toBe(4);
+    const base = [dated("101", "2027-02-01")];
+    // Read on the 15th and again on the 18th (three days on: a refresh that skipped a day or two): 202 counts.
+    expect(listingLeads([run("2026-11-15", base), run("2026-11-18", [...base, dated("202", "2027-01-17")])]).days).toEqual([60]);
+    // Not read for four days: 202 was listed some time in between, and nobody knows when.
+    expect(listingLeads([run("2026-11-15", base), run("2026-11-19", [...base, dated("202", "2027-01-18")])]).days).toEqual([]);
+    // …but what is listed after that is counted again.
+    expect(listingLeads([run("2026-11-15", base), run("2026-11-19", [...base, dated("202", "2027-01-18")]), run("2026-11-20", [...base, dated("202", "2027-01-18"), dated("303", "2027-01-19")])]).days).toEqual([60]);
+  });
+
+  it("does not count a listing with no move-in day on record", () => {
     const lead = listingLeads([
       run("2026-10-01", [unit("101")]),
       run("2026-10-02", [unit("101"), unit("202")]), // 202 is listed, with no date: nothing to learn
       // From here the scraper records dates. 101 and 202 are not new; 303 is, 31 days ahead.
-      run("2026-11-15", [dated("101", "2026-12-01"), dated("202", "2026-12-10"), dated("303", "2026-12-16")]),
+      run("2026-10-03", [dated("101", "2026-12-01"), dated("202", "2026-12-10"), dated("303", "2026-11-03")]),
     ]);
-    expect(lead).toEqual({ days: [31], listedWhenFree: 0, since: "2026-11-15" });
+    expect(lead).toEqual({ days: [31], listedWhenFree: 0, first: "2026-10-03", last: "2026-10-03" });
   });
 
   it("does not take for newly listed an apartment that was on the site before in another form", () => {
     const omitted = { unitNumber: "505", floorplanName: "A1", beds: 0, advertisedPrice: 3000, leaseTermMonths: 18, reason: "over-cap" as const };
     const unpriced = { unitNumber: "606", floorplanName: "PH", beds: 3, note: "Contact for Pricing" };
     const lead = listingLeads([
-      run("2026-11-10", [dated("101", "2026-12-01")], { omitted: [omitted], alsoListed: [unpriced] }),
+      run("2026-11-14", [dated("101", "2026-12-01")], { omitted: [omitted], alsoListed: [unpriced] }),
       // 505 was left out by the old lease cap, 606 was listed without a price: both were on the site.
       run("2026-11-15", [dated("101", "2026-12-01"), dated("505", "2027-01-20"), dated("606", "2027-02-01")]),
     ]);
     expect(lead.days).toEqual([]);
   });
 
-  it("takes an apartment gone for fourteen runs and back as listed again; one gone for a day as the same listing", () => {
-    expect(NEWLY_LISTED_AFTER_RUNS).toBe(14);
+  it("takes an apartment gone for more than a fortnight and back as listed again; one gone for less as the same listing", () => {
+    expect(NEWLY_LISTED_AFTER_DAYS).toBe(14);
     const day = (n: number) => addDays("2026-09-01", n);
-    const runs: LeadRun[] = [run(day(0), [dated("101", "2026-10-01"), dated("999", "2026-12-31")])];
-    // 101 drops out for one run and is back: not a new listing.
-    runs.push(run(day(1), [dated("999", "2026-12-31")]));
-    runs.push(run(day(2), [dated("101", "2026-10-01"), dated("999", "2026-12-31")]));
-    // Then it is gone for fourteen runs…
-    for (let n = 3; n < 3 + 14; n++) runs.push(run(day(n), [dated("999", "2026-12-31")]));
-    // …and listed again, 40 days ahead of a new move-in day.
-    runs.push(run(day(17), [dated("101", addDays(day(17), 40)), dated("999", "2026-12-31")]));
-    expect(listingLeads(runs).days).toEqual([40]);
-    // Gone for thirteen runs only: still the same listing.
-    const shorter = [...runs.slice(0, 16), run(day(16), [dated("101", addDays(day(16), 40)), dated("999", "2026-12-31")])];
-    expect(listingLeads(shorter).days).toEqual([]);
+    const other = dated("999", "2026-12-31");
+    /** 101 is listed on day 0, then gone, and back on day `back` 40 days ahead of a new move-in day; the building is read every day. */
+    const goneUntil = (back: number): LeadRun[] => [
+      run(day(0), [dated("101", "2026-10-01"), other]),
+      ...Array.from({ length: back - 1 }, (_, i) => run(day(i + 1), [other])),
+      run(day(back), [dated("101", addDays(day(back), 40)), other]),
+    ];
+    expect(listingLeads(goneUntil(2)).days).toEqual([]); // a day's absence
+    expect(listingLeads(goneUntil(14)).days).toEqual([]); // last seen 14 days before
+    expect(listingLeads(goneUntil(15)).days).toEqual([40]); // 15 days before: listed again
+    // The fortnight is days, not runs: read three times a day, an apartment gone for five days is still the same listing.
+    const thrice: LeadRun[] = [run(day(0), [dated("101", "2026-10-01"), other])];
+    for (let d = 1; d <= 5; d++) for (const hour of ["14", "18", "22"]) thrice.push({ timestamp: `${day(d)}T${hour}:00:00Z`, adapter: "sightmap", units: [other] });
+    thrice.push(run(day(6), [dated("101", addDays(day(6), 40)), other]));
+    expect(thrice).toHaveLength(17);
+    expect(listingLeads(thrice).days).toEqual([]);
   });
 
   it("goes by the Chicago day of a run, and takes a move-in day that has come as free", () => {
     const lead = listingLeads([
-      { timestamp: "2026-12-01T18:00:00Z", units: [dated("1", "2027-01-01")] },
+      { timestamp: "2026-12-01T18:00:00Z", adapter: "leo", units: [dated("1", "2027-01-01")] },
       // 01:00 UTC on the 3rd is the evening of the 2nd in Chicago: 30 days to 1 Jan, not 29.
-      { timestamp: "2026-12-03T01:00:00Z", units: [dated("1", "2027-01-01"), dated("2", "2027-01-01"), dated("3", "2026-12-02"), dated("4", "2026-11-20")] },
+      { timestamp: "2026-12-03T01:00:00Z", adapter: "leo", units: [dated("1", "2027-01-01"), dated("2", "2027-01-01"), dated("3", "2026-12-02"), dated("4", "2026-11-20")] },
     ]);
     // 3 and 4 carry a day that is today or past: listed when free, whatever their flag says.
-    expect(lead).toEqual({ days: [30], listedWhenFree: 2, since: "2026-12-01" });
+    expect(lead).toEqual({ days: [30], listedWhenFree: 2, first: "2026-12-02", last: "2026-12-02" });
   });
 });
 
@@ -194,11 +256,21 @@ describe("when listings for the start day should appear", () => {
   });
 
   it("puts the first listings at the longest lead on record, and half of them by the median", () => {
-    // The tracker's own record on 9 Dec 2026, in short: 14 to 97 days ahead, half of them 56 or more.
+    // Ten leads, 11 to 97 days, the middle two both 56.
     const leads = [11, 14, 36, 50, 56, 56, 62, 66, 90, 97];
     expect(startOutlook(START, leads)).toEqual({ samples: 10, longestDays: 97, firstFrom: "2027-04-13", medianDays: 56, halfBy: "2027-05-24" });
     // Not sorted is no matter.
     expect(startOutlook(START, [...leads].reverse())?.firstFrom).toBe("2027-04-13");
+    // A median between two days is rounded up, which keeps "half had that much notice or more" true of the day before it.
+    expect(startOutlook(START, [10, 20, 51, 52, 80, 90])).toMatchObject({ medianDays: 52, halfBy: "2027-05-28" });
+    // The tracker's own record on 9 Dec 2026: seventeen listings.
+    expect(startOutlook(START, [12, 16, 17, 34, 35, 40, 48, 62, 63, 64, 78, 80, 90, 90, 90, 91, 97])).toEqual({
+      samples: 17,
+      longestDays: 97,
+      firstFrom: "2027-04-13",
+      medianDays: 63,
+      halfBy: "2027-05-17",
+    });
   });
 
   it("says nothing on a record too thin to date anything by, or for a start that is no day", () => {
@@ -235,8 +307,12 @@ describe("when a lease would end", () => {
   it("begins a lease on the apartment's own move-in day — on the reader's day only when the apartment is free shortly before it", () => {
     // Free in February: nobody holds it until July. Its lease begins in February, which is the day its rents are quoted for.
     expect(leaseBegin({ availableDate: "2027-02-23" }, ASOF, START)).toEqual({ day: "2027-02-23", yours: false });
-    // Free now: from the snapshot's day.
+    // Free now: from the snapshot's day — or from the reader's today, when they look later than the last reading.
     expect(leaseBegin({ availableDate: "2026-12-08", availableNow: true }, ASOF, START)).toEqual({ day: "2026-12-08", yours: false });
+    expect(leaseBegin({ availableDate: "2026-12-08", availableNow: true }, ASOF, START, "2026-12-10")).toEqual({ day: "2026-12-10", yours: false });
+    expect(leaseBegin({ availableDate: "2026-12-08", availableNow: true }, ASOF, null, "2026-12-10")).toEqual({ day: "2026-12-10", yours: false });
+    // Free now and looked at thirty days before the start: the lease would begin on the start day.
+    expect(leaseBegin({ availableDate: "2026-12-08", availableNow: true }, ASOF, START, "2027-06-19")).toEqual({ day: START, yours: true });
     // Free up to thirty days before the start: the lease would begin on the start day.
     expect(leaseBegin({ availableDate: "2027-06-19" }, ASOF, START)).toEqual({ day: START, yours: true });
     expect(leaseBegin({ availableDate: "2027-07-19" }, ASOF, START)).toEqual({ day: START, yours: true });
@@ -263,5 +339,41 @@ describe("the setting", () => {
     for (const wrong of ["July 19", "2027-7-19", "2027-02-31", "07/19/2027", ""]) {
       expect(() => BuildingsConfigSchema.parse(config({ beds: [0], leaseStart: wrong })), wrong).toThrow("focus.leaseStart must be a calendar day written YYYY-MM-DD");
     }
+  });
+});
+
+describe("whether the record has seen the time of year that matters", () => {
+  // Apartments for a 19 Jul 2027 start would be listed from mid March to the day itself.
+  const FROM = "2027-03-14";
+  const TO = "2027-07-19";
+
+  it("says no for a record kept through an autumn only", () => {
+    expect(recordCoversSeason("2026-08-04", "2026-12-08", FROM, TO)).toBe(false);
+    // Up to the day before that time of year begins — in the year itself…
+    expect(recordCoversSeason("2026-08-04", "2027-03-13", FROM, TO)).toBe(false);
+    // …and from the day after it ended the year before.
+    expect(recordCoversSeason("2026-07-20", "2026-12-08", FROM, TO)).toBe(false);
+  });
+
+  it("says yes once the record reaches into it, this year or an earlier one", () => {
+    expect(recordCoversSeason("2026-08-04", "2027-03-14", FROM, TO)).toBe(true);
+    expect(recordCoversSeason("2026-07-19", "2026-12-08", FROM, TO)).toBe(true); // the last day of the season a year before
+    expect(recordCoversSeason("2025-05-01", "2025-05-02", FROM, TO)).toBe(true); // two years before
+    expect(recordCoversSeason("2024-01-01", "2026-12-08", FROM, TO)).toBe(true); // years of record
+    expect(recordCoversSeason("2027-07-19", "2027-08-01", FROM, TO)).toBe(true);
+  });
+
+  it("says no for a record that begins after it, and for days that are no days", () => {
+    expect(recordCoversSeason("2027-07-20", "2027-08-01", FROM, TO)).toBe(false);
+    expect(recordCoversSeason("", "2026-12-08", FROM, TO)).toBe(false);
+    // A record that ends before it begins is no record, though both its days lie in the season.
+    expect(recordCoversSeason("2027-06-01", "2027-04-01", FROM, TO)).toBe(false);
+    expect(recordCoversSeason("2026-08-04", "2026-12-08", TO, FROM)).toBe(false);
+  });
+
+  it("carries the 29th of February back to the 28th", () => {
+    // A season of one day, 29 Feb 2028: the year before it is 28 Feb 2027.
+    expect(recordCoversSeason("2027-02-28", "2027-02-28", "2028-02-29", "2028-02-29")).toBe(true);
+    expect(recordCoversSeason("2027-03-01", "2027-03-01", "2028-02-29", "2028-02-29")).toBe(false);
   });
 });

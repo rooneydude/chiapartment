@@ -44,6 +44,8 @@ export interface OkRun {
   notices?: string[];
   /** What the run could not read although it succeeded. */
   gaps?: string[];
+  /** How the run was read (`source.adapter`): see LeadRun in shared/src/leaseStart.ts. */
+  adapter?: string;
 }
 
 /** How far back a "this detail used to be there" check looks. */
@@ -299,6 +301,7 @@ export function buildData(root: string): void {
         alsoListed: bs.alsoListed,
         notices: bs.notices ?? [],
         gaps: bs.gaps ?? [],
+        adapter: bs.source.adapter,
       });
     }
     if (lastAny && lastSnapTs) {
@@ -381,10 +384,10 @@ export function buildData(root: string): void {
 
     // How far ahead of its move-in day this building has listed an apartment,
     // as far as the runs show it: what tells the owner when listings for the
-    // day their lease is to start should appear. Left out while no run has
-    // recorded a move-in day at all.
+    // day their lease is to start should appear. Left out while the tracker
+    // has not watched a single apartment being listed there.
     const lead = listingLeads(okRuns);
-    if (lead.since !== null) history.listingLead = lead;
+    if (lead.days.length > 0 || lead.listedWhenFree > 0) history.listingLead = lead;
 
     const latest = okRuns[okRuns.length - 1];
     const prev = okRuns[okRuns.length - 2];

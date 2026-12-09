@@ -2,7 +2,7 @@ import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isNearStart, startCandidates } from "../../shared/src/leaseStart";
 import { isAvailableNow } from "../../shared/src/listing";
-import { daysBetween } from "../../shared/src/time";
+import { addDays, daysBetween } from "../../shared/src/time";
 import {
   builtScripts,
   comparePictures,
@@ -13,6 +13,7 @@ import {
   DAY2,
   DAY3,
   launch,
+  LEASE_START,
   nowUnit,
   openApp,
   overflowX,
@@ -162,6 +163,10 @@ const rough: [string, Run][] = [
   ],
 ];
 
+/** "Jul 19, 2027": a day as the page writes it. */
+const long = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
 let site: Awaited<ReturnType<typeof serveDist>>;
 let noWebgl: Browser;
 let ordinaryData: string;
@@ -214,14 +219,12 @@ describe("the dashboard", () => {
     const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData);
     const config = compiledConfig(ordinaryData);
     const start = config.focus!.leaseStart!;
-    expect(start).toMatch(/^\d{4}-\d{2}-\d{2}$/); // the tracker's own day, from buildings.json
-    const long = (day: string) =>
-      new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    expect(start).toBe(LEASE_START); // the day this world's config names, as the compiler passed it on
     // Recomputed here from the compiled data, not read back from the page.
     const market = IDS.map((id) => ({ id, latest: compiledHistory(ordinaryData, id).latest })).flatMap((b) =>
       b.latest ? [{ building: b.id, asOf: b.latest.timestamp, units: b.latest.units }] : [],
     );
-    const against = (day: string) => startCandidates(market, config.focus!.beds, day);
+    const against = (day: string) => startCandidates(market, config.focus!.beds, day, TODAY);
     const nameOf = (id: string) => config.buildings.find((b) => b.id === id)!.name;
 
     // The tracker's day is months away: nothing listed can start near it, and the panel says how close the closest is.
@@ -231,9 +234,11 @@ describe("the dashboard", () => {
     let panel = await say(page, ".start-panel");
     expect(panel).toContain(`For a lease starting ${long(start)}`);
     expect(panel).toContain(`${daysBetween(TODAY, start)} days from today`);
-    expect(panel).toContain("Nothing on the market yet can start near that date.");
+    // It names the sizes it speaks of: a 1 BR free later than these is not what is shopped for.
+    expect(config.focus!.beds).toEqual([0, 2]);
+    expect(panel).toContain("No studio or 2 BR on the market yet can start near that date.");
     expect(panel).toContain(
-      `The latest move-in date listed today is ${long(closest.fit.moveInDay!)} (${nameOf(closest.building)} #${closest.unit.unitNumber}), ${closest.fit.daysBefore} days before your start.`,
+      `The latest move-in date listed today for a studio or 2 BR is ${long(closest.fit.moveInDay!)} (${nameOf(closest.building)} #${closest.unit.unitNumber}), ${closest.fit.daysBefore} days before your start.`,
     );
     // Three days of runs are too few to say when listings for that day will appear, and it says so rather than guess.
     const watched = IDS.reduce((n, id) => n + (compiledHistory(ordinaryData, id).listingLead?.days.length ?? 0), 0);
@@ -243,6 +248,9 @@ describe("the dashboard", () => {
     const rows = () => page.locator(".start-table tbody tr");
     expect(await rows().first().innerText()).toContain(`${nameOf(closest.building)} #${closest.unit.unitNumber}`);
     expect(await rows().count()).toBe(Math.min(6, far.filter((c) => c.fit.daysBefore !== null).length));
+    // Its site headlines an 18-month lease: the row says so, and gives the 12-month price the owner compares at.
+    expect(closest.unit.unitNumber).toBe("0704");
+    expect((await rows().first().innerText()).replace(/\s+/g, " ")).toContain("$4,874 18-mo lease · 12-mo $5,058");
 
     // The reader sets a day three weeks off: now listings are near it, and they are counted and listed closest first.
     const own = "2026-12-10";
@@ -253,7 +261,8 @@ describe("the dashboard", () => {
     panel = await say(page, ".start-panel");
     expect(panel).toContain(`For a lease starting ${long(own)}`);
     expect(panel).toContain("your own date, kept in this browser");
-    expect(panel).toContain(`${near.length} listed apartments can start near that date`);
+    expect(panel).toContain(`${near.length} listed apartments (studio or 2 BR) can start near that date`);
+    expect(panel).toContain(`the phone alert goes by the tracker’s, ${long(start)}`);
     expect(await rows().count()).toBe(near.length);
     expect(await rows().first().innerText()).toContain(`${nameOf(near[0]!.building)} #${near[0]!.unit.unitNumber}`);
     expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBe(own);
@@ -275,6 +284,175 @@ describe("the dashboard", () => {
     await page.getByRole("button", { name: `Back to ${long(start)}` }).click();
     expect(await say(page, ".start-panel")).toContain(`For a lease starting ${long(start)}`);
     expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBeNull();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("says when to expect listings for that day, from the record of how far ahead apartments were listed, and what that record is worth", async () => {
+    // Old Town Park I, three evenings. Eight apartments stand listed throughout; five more are listed with a
+    // move-in day still ahead (30, 60 and 90 days on the second evening, 45 and 75 on the third), one when already free.
+    const D2 = "2026-11-18";
+    const D3 = TODAY;
+    const base = (day: string) => Array.from({ length: 8 }, (_, i) => nowUnit(day, `10${i}`, i % 3, 2000 + i * 100));
+    const ahead = (seen: string, n: string, days: number) => unit(n, 1, 3000, { availableDate: addDays(seen, days) });
+    const second = [ahead(D2, "201", 30), ahead(D2, "202", 60), ahead(D2, "203", 90)];
+    const runs: [string, Run][] = [
+      [DAY1, { "old-town-park-1": { units: base("2026-11-17") } }],
+      [DAY2, { "old-town-park-1": { units: [...base(D2), ...second] } }],
+      [DAY3, { "old-town-park-1": { units: [...base(D3), ...second, ahead(D3, "301", 45), ahead(D3, "302", 75), nowUnit(D3, "303", 0, 2100)] } }],
+    ];
+    const data = compileWorld("watched", runs);
+    expect(compiledHistory(data, "old-town-park-1").listingLead).toEqual({ days: [30, 45, 60, 75, 90], listedWhenFree: 1, first: D2, last: D3 });
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data);
+    const panel = await say(page, ".start-panel");
+    // 90 days before 19 Jul is 20 Apr; 60 days before is 20 May; a month before 20 Apr is 21 Mar.
+    expect(panel).toContain(
+      "When to expect them. The tracker has watched 5 apartments of all sizes being listed with a move-in date still ahead — 5 at Old Town Park I — " +
+        "between Nov 18, 2026 and Nov 19, 2026: a small record, and none of it from March to July, the time of year when apartments for that day would be listed. " +
+        "The longest notice was 90 days; half had 60 days or more. " +
+        "On that record, an apartment free on Jul 19, 2027 itself would be listed from about Apr 20, 2027, and half of such apartments would have been listed by May 20, 2027. " +
+        "One free up to 30 days earlier, which this page also counts as near, would be listed up to a month sooner: from about Mar 21, 2027. " +
+        "(1 more apartment was listed only once it could be moved into.)",
+    );
+    expect(panel).not.toContain("That day has come");
+    await page.locator(".start-details summary").click();
+    const each = await page.locator(".start-details li").allInnerTexts();
+    expect(each).toHaveLength(6);
+    expect(each).toContain("Old Town Park I: 30 to 90 days ahead, half of them 60 or more (5 listings watched, Nov 18 – Nov 19, 2026) · 1 listed only when already free");
+    // The five buildings this world never read have nothing on record, and say so.
+    expect(each.filter((line) => line.endsWith(": no listing with a future move-in date watched yet"))).toHaveLength(5);
+    expect(each).toContain("1225 Old Town: no listing with a future move-in date watched yet");
+    expect(errors).toEqual([]);
+    await context.close();
+
+    // The same record read on 21 Mar 2027: the day from which such a listing could appear has come, and the panel says so.
+    const later = await openApp(noWebgl, site.origin, data, { now: "2027-03-21T18:00:00Z" });
+    expect(await say(later.page, ".start-panel")).toContain("from about Mar 21, 2027. That day has come: such a listing can appear any day now. (1 more apartment");
+    // The day before, it had not.
+    const before = await openApp(noWebgl, site.origin, data, { now: "2027-03-20T18:00:00Z" });
+    expect(await say(before.page, ".start-panel")).not.toContain("That day has come");
+    expect(later.errors).toEqual([]);
+    expect(before.errors).toEqual([]);
+    await later.context.close();
+    await before.context.close();
+
+    // The same record for a lease that starts on 15 Jan 2027: apartments for that day would be listed from
+    // September to January, which is when this record was kept. It is still small, and that is all that is said of it.
+    const inSeason = await openApp(noWebgl, site.origin, compileWorld("watched-in-season", runs, { leaseStart: "2027-01-15" }));
+    const said = await say(inSeason.page, ".start-panel");
+    expect(said).toContain("between Nov 18, 2026 and Nov 19, 2026: a small record. The longest notice was 90 days; half had 60 days or more.");
+    expect(said).not.toContain("none of it from");
+    expect(inSeason.errors).toEqual([]);
+    await inSeason.context.close();
+  });
+
+  it("asks for the day when the tracker names none, and holds nothing against one until the reader sets it", async () => {
+    const data = compileWorld("no-start", ordinary, { leaseStart: null });
+    expect(compiledConfig(data).focus).toEqual({ beds: [0, 2], compareLeaseTermMonths: 12 });
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data);
+    let panel = await say(page, ".start-panel");
+    expect(panel).toContain("When does your lease start?");
+    expect(panel).not.toContain("For a lease starting");
+    expect(await page.locator(".start-table").count()).toBe(0);
+
+    // A building's table says nothing of a start day.
+    await page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await page.locator("table.units").waitFor();
+    expect(await page.locator(".start-sort").count()).toBe(0);
+    expect(await say(page, "table.units")).not.toMatch(/\d+d (early|late)|on your start date/);
+
+    // The reader types a day, key by key. The year passes through 0002, 0020 and 0202 on the way to 2026:
+    // none of those is taken, the field keeps the cursor throughout, and the whole day is taken when it is whole.
+    await page.goto(`${site.origin}/chiapartment/#/`, { waitUntil: "networkidle" });
+    await page.locator(".start-panel").waitFor();
+    const field = page.locator('.start-edit input[type="date"]');
+    await field.focus();
+    await page.evaluate(() => document.querySelector('.start-edit input[type="date"]')!.setAttribute("data-same", "yes"));
+    for (const [keys, value] of [["1210", ""], ["2", "0002-12-10"], ["0", "0020-12-10"], ["2", "0202-12-10"]] as const) {
+      await page.keyboard.type(keys);
+      expect(await field.inputValue()).toBe(value);
+      expect(await say(page, ".start-panel")).toContain("When does your lease start?");
+      // A year half typed is not a day that has passed: the field does not scold it.
+      expect(await say(page, ".start-edit")).not.toContain("That day has passed");
+      expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBeNull();
+    }
+    await page.keyboard.type("6");
+    expect(await field.inputValue()).toBe("2026-12-10");
+    panel = await say(page, ".start-panel");
+    expect(panel).toContain(`For a lease starting ${long("2026-12-10")}`);
+    expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBe("2026-12-10");
+    // The same field, still under the cursor: the page did not swap it out mid-word.
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("data-same"))).toBe("yes");
+    // A day that has passed is not taken, and the field says so; the day in force stays.
+    await field.fill("2026-11-01");
+    expect(await say(page, ".start-edit")).toContain("That day has passed: it is not taken.");
+    expect(await say(page, ".start-panel")).toContain(`For a lease starting ${long("2026-12-10")}`);
+    // Done with the field: what was not taken is gone from it when it is opened again.
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.getByRole("button", { name: "Change date" }).click();
+    expect(await field.inputValue()).toBe("2026-12-10");
+    expect(await say(page, ".start-edit")).not.toContain("That day has passed");
+    await page.getByRole("button", { name: "Done" }).click();
+    panel = await say(page, ".start-panel");
+    expect(panel).toContain(`For a lease starting ${long("2026-12-10")}`);
+    expect(panel).toContain("kept in this browser (the phone alert has no start date to go by)");
+    expect(await page.locator(".start-table tbody tr").count()).toBeGreaterThan(1);
+    await page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await page.locator(".start-sort").waitFor();
+    expect(await say(page, "table.units")).toMatch(/2002[\s\S]*3d early/);
+
+    // And takes it back: the page asks again.
+    await page.goto(`${site.origin}/chiapartment/#/`, { waitUntil: "networkidle" });
+    await page.locator(".start-panel").waitFor();
+    await page.getByRole("button", { name: "Change date" }).click();
+    await page.getByRole("button", { name: "Clear date" }).click();
+    expect(await say(page, ".start-panel")).toContain("When does your lease start?");
+    expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBeNull();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("holds the market against the start day up to the day itself, and no longer once it has passed", async () => {
+    // The day itself: what is free now is free on the day, and is listed as near it.
+    const onTheDay = await openApp(noWebgl, site.origin, compileWorld("start-today", ordinary, { leaseStart: TODAY }));
+    let panel = await say(onTheDay.page, ".start-panel");
+    expect(panel).toContain(`For a lease starting ${long(TODAY)}`);
+    expect(await say(onTheDay.page, ".start-when")).toBe("today");
+    expect(panel).toMatch(/\d+ listed apartments \(studio or 2 BR\) can start near that date/);
+    expect(await say(onTheDay.page, ".start-table tbody tr:first-child")).toContain("on your start date");
+    await onTheDay.page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await onTheDay.page.locator(".start-sort").waitFor();
+    expect(await say(onTheDay.page, "table.units")).toMatch(/2313[\s\S]*on your start date/);
+    expect(onTheDay.errors).toEqual([]);
+    await onTheDay.context.close();
+
+    // The day after (the same world, a browser one day on): the panel says so and lists nothing; the table drops the line.
+    const dayAfter = await openApp(noWebgl, site.origin, compileWorld("start-passed", ordinary, { leaseStart: TODAY }), {
+      now: "2026-11-21T02:00:00Z",
+    });
+    panel = await say(dayAfter.page, ".start-panel");
+    expect(panel).toContain(`For a lease starting ${long(TODAY)}`);
+    expect(await say(dayAfter.page, ".start-when")).toBe("that day has passed");
+    expect(panel).toContain("That day has passed. Change the date to see how the market sits against a new one.");
+    expect(await dayAfter.page.locator(".start-table").count()).toBe(0);
+    await dayAfter.page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await dayAfter.page.locator("table.units").waitFor();
+    expect(await dayAfter.page.locator(".start-sort").count()).toBe(0);
+    expect(await say(dayAfter.page, "table.units")).not.toMatch(/\d+d (early|late)|on your start date/);
+    expect(dayAfter.errors).toEqual([]);
+    await dayAfter.context.close();
+  });
+
+  it("counts an apartment that is free now from the reader's today, not from the day it was last read", async () => {
+    // Read on the 19th; the reader looks two days later. Unit 2313 is free now: 19 days before a 10 Dec start, not 21.
+    const data = compileWorld("two-days-on", ordinary, { leaseStart: "2026-12-10" });
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { now: "2026-11-22T02:00:00Z" });
+    expect(await say(page, ".start-when")).toBe("19 days from today");
+    const row = page.locator(".start-table tbody tr", { hasText: "#2313" });
+    expect(await row.innerText()).toMatch(/Now\s+19 days before/);
+    await page.goto(`${site.origin}/chiapartment/#/b/old-town-park-1`, { waitUntil: "networkidle" });
+    await page.locator(".start-sort").waitFor();
+    expect(await page.locator("table.units tbody tr", { hasText: "2313" }).first().innerText()).toMatch(/19d early/);
     expect(errors).toEqual([]);
     await context.close();
   });

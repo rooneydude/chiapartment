@@ -579,10 +579,11 @@ export interface ListingLead {
    * still ahead: how many days ahead that day was. Ascending.
    */
   days: number[];
-  /** Apartments that were first listed when they could already be moved into. */
+  /** Apartments the tracker saw being listed when they could already be moved into. */
   listedWhenFree: number;
-  /** The first Chicago day on which a run recorded move-in days at all, or null. */
-  since: string | null;
+  /** The Chicago days on which the first and the last of the apartments in `days` were seen being listed; null while there is none. */
+  first: string | null;
+  last: string | null;
 }
 
 /**

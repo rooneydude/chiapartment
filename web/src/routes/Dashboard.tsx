@@ -323,7 +323,7 @@ export default function Dashboard() {
           </span>
         </div>
       </div>
-      <LeaseStartPanel rows={rows} focus={focus} trackerStart={trackerStart} />
+      <LeaseStartPanel rows={rows} focus={focus} trackerStart={trackerStart} compareTerm={compareTerm} />
       <div className="cards">
       {entries.map((entry) => {
         if (entry.history === null) {

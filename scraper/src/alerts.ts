@@ -32,10 +32,12 @@ export const DASHBOARD_URL = "https://rooneydude.github.io/chiapartment/";
  * concession, not a rent cut.
  *
  * When the config names the day the owner's lease is to start
- * (focus.leaseStart), a new listing or a price drop on an apartment that is
- * free near that day is marked 🎯, put first in its section and counted in
- * the title. For most of the year no listing is near it, and the alert reads
- * as it always did.
+ * (focus.leaseStart), a new listing, a price drop or a changed move-in date
+ * on an apartment that is free near that day is marked 🎯, put first in its
+ * section and counted in the title — and a move-in date that changes on such
+ * an apartment raises the alert by itself, which no other date change does.
+ * For most of the year no listing is near the day, and once it has passed
+ * none is marked: the alert reads as it always did.
  */
 
 export interface AlertResult {
@@ -154,7 +156,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   const compareTerm = config.focus?.compareLeaseTermMonths ?? 12;
   const nameOf = new Map(config.buildings.map((b) => [b.id, b.name]));
   const none: AlertResult = { markdown: null, title: null, drops: 0, newUnits: 0, errors: 0, nearStart: 0 };
-  const leaseStart = config.focus?.leaseStart ?? null;
+  let leaseStart = config.focus?.leaseStart ?? null;
   let nearStart = 0;
   /** " · 🎯 12 days before your start" for an apartment free near the day the lease is to start, and counts it; "" for any other. */
   const nearMark = (u: UnitListing, asOf: string): string => {
@@ -169,14 +171,18 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
   if (snaps.length < 2) return none;
 
   const latest = snaps[snaps.length - 1]!;
+  // A start day that has passed is no longer shopped for: nothing is held against it.
+  if (leaseStart !== null && chicagoDate(latest.timestamp) > leaseStart) leaseStart = null;
 
   const dropLines: string[] = [];
   // Drops that are part of an across-the-board repricing: a concession.
   const concessionLines: string[] = [];
   const newLines: string[] = [];
   const errorLines: string[] = [];
-  // Move-in date changes ride along with an alert; alone they do not raise one.
+  // Move-in date changes ride along with an alert; alone they do not raise
+  // one — unless the apartment is now free near the day the lease is to start.
   const dateLines: string[] = [];
+  let nearDates = 0;
 
   for (const building of config.buildings) {
     const name = plain(nameOf.get(building.id) ?? building.id);
@@ -292,12 +298,15 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
     for (const c of delta.dateChanges ?? []) {
       const label = c.unitNumber === c.floorplanName ? plain(c.floorplanName) : `#${plain(c.unitNumber)}`;
       const day = (d: string | null): string => (d ? shortDay(d) : "now");
-      dateLines.push(`- **${name}** ${label} (${bedsText(c.beds)}): move-in ${day(c.from)} → **${day(c.to)}**`);
+      const unit = pair.curr.units.find((u) => (u.unitNumber ?? u.floorplanName) === c.unitNumber && u.beds === c.beds);
+      const mark = unit ? nearMark(unit, pair.curr.timestamp) : "";
+      if (mark) nearDates++;
+      dateLines.push(`- **${name}** ${label} (${bedsText(c.beds)}): move-in ${day(c.from)} → **${day(c.to)}**${mark}`);
     }
   }
 
   const drops = dropLines.length + concessionLines.filter((l) => l.startsWith("- ")).length;
-  if (drops + newLines.length + errorLines.length === 0) return none;
+  if (drops + newLines.length + errorLines.length + nearDates === 0) return none;
 
   const parts: string[] = [];
   if (nearStart > 0 && leaseStart !== null) {
@@ -312,7 +321,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
     );
   }
   if (newLines.length) parts.push(`## 🆕 New listings\n${nearFirst(newLines).join("\n")}`);
-  if (dateLines.length) parts.push(`## 📅 Move-in dates changed\n${dateLines.join("\n")}`);
+  if (dateLines.length) parts.push(`## 📅 Move-in dates changed\n${nearFirst(dateLines).join("\n")}`);
   if (errorLines.length) parts.push(`## Scrape problems\n${errorLines.join("\n")}`);
   parts.push(
     `\n[Open the dashboard](${DASHBOARD_URL}) · snapshot ${latest.timestamp} · weekday brief: [brief.json](${DASHBOARD_URL}data/brief.json)`,

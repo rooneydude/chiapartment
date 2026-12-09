@@ -125,12 +125,15 @@ function UnitDetail({
   recorded,
   dateChange,
   leaseStart,
+  today,
 }: {
   u: UnitListing;
   asOf: string;
   compareTerm: number;
   /** The day the reader's lease is to start, or null when none is set. */
   leaseStart: string | null;
+  /** The reader's today in Chicago: an apartment that is free now is free from it. */
+  today: string | undefined;
   meta: BuildingHistory["perUnitMeta"][string] | undefined;
   floor: number | null;
   /** Price change since the previous scrape, when there is one. */
@@ -160,14 +163,14 @@ function UnitDetail({
   facts.push(mi.kind === "unknown" ? missing(publishes, "moveInDate").detail : mi.title);
   // Where that move-in day stands against the day the reader's lease is to
   // start — on a phone, where the "To start" column gives way, said here.
-  const fit = leaseStart !== null ? startFit(u, asOf, leaseStart) : null;
+  const fit = leaseStart !== null ? startFit(u, asOf, leaseStart, today) : null;
   if (fit !== null && fit.daysBefore !== null && leaseStart !== null) {
     facts.push(
       `${fit.daysBefore >= 0 ? "Free" : "Not free until"} ${startFitWords(fit.daysBefore)} (${longDate(leaseStart)})`,
     );
   }
   // The day a lease on this apartment would begin, for the day each lease length would end.
-  const begin = leaseBegin(u, asOf, leaseStart);
+  const begin = leaseBegin(u, asOf, leaseStart, today);
   if (floor !== null) facts.unshift(`Floor ${floor}`);
   if (dateChange) {
     facts.push(
@@ -401,6 +404,7 @@ export default function AvailabilityTable({
   totalListed,
   hasSnapshot,
   leaseStart = null,
+  today,
 }: {
   units: UnitListing[];
   delta: SnapshotDelta | null;
@@ -423,8 +427,13 @@ export default function AvailabilityTable({
   totalListed: number;
   /** False when the building has never been scraped successfully. */
   hasSnapshot: boolean;
-  /** The day the reader's lease is to start (YYYY-MM-DD); null or left out: no "To start" column. */
+  /** The day the reader's lease is to start (YYYY-MM-DD); null or left out: nothing is held against one. */
   leaseStart?: string | null;
+  /**
+   * The reader's today in Chicago (YYYY-MM-DD). An apartment that is free
+   * now is counted from it, not from the day the building was last read.
+   */
+  today?: string;
 }) {
   const oldMethod = leftOutKeys !== null;
   const recordedAs = (u: UnitListing): Recorded =>
@@ -498,7 +507,7 @@ export default function AvailabilityTable({
           return moveIn(u, asOf).days;
         case "start": {
           // Closest to the day the lease is to start first, on either side of it.
-          const days = leaseStart !== null ? startFit(u, asOf, leaseStart).daysBefore : null;
+          const days = leaseStart !== null ? startFit(u, asOf, leaseStart, today).daysBefore : null;
           return days === null ? null : Math.abs(days);
         }
         case "listed": {
@@ -521,7 +530,7 @@ export default function AvailabilityTable({
           { numeric: true },
         ),
     );
-  }, [units, sortKey, sortDir, m, meta, leaseTerm, asOf, leaseStart]);
+  }, [units, sortKey, sortDir, m, meta, leaseTerm, asOf, leaseStart, today]);
 
   // A unit picked in the 3D scene or the chart scrolls into view here.
   useEffect(() => {
@@ -653,7 +662,7 @@ export default function AvailabilityTable({
                     : priceAtTerm(u, first.firstTerm);
               const recorded = recordedAs(u);
               const dateChange = dateChangeByKey.get(listingKey(u));
-              const toStart = leaseStart !== null ? startFit(u, asOf, leaseStart).daysBefore : null;
+              const toStart = leaseStart !== null ? startFit(u, asOf, leaseStart, today).daysBefore : null;
               // An old-method rent against a first price with no lease length
               // on record is two different kinds of number.
               const sigmaComparable = !(recorded === "capped" && first?.firstTerm === undefined);
@@ -883,6 +892,7 @@ export default function AvailabilityTable({
                           recorded={recorded}
                           dateChange={dateChange}
                           leaseStart={leaseStart}
+                          today={today}
                         />
                       </td>
                     </tr>

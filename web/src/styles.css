@@ -1461,6 +1461,11 @@ table.units tbody tr.empty-row td {
   color: var(--text-secondary);
 }
 
+.start-edit-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 .start-edit input[type="date"] {
   font: inherit;
   color: var(--text-primary);

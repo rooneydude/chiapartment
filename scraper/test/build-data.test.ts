@@ -716,3 +716,47 @@ describe("buildData: warnings and notes that must not vanish", () => {
     expect(day.buildings.find((r) => r.id === "aaa")!.stale).toBeUndefined();
   });
 });
+
+describe("buildData: how far ahead of a move-in day the building lists", () => {
+  const write = (ts: string, adapter: string, units: object[]) =>
+    writeFileSync(
+      join(ROOT, "data", "snapshots", `${ts.replaceAll(":", "-")}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: ts,
+        buildings: [{ buildingId: "test-bldg", status: "ok", source: { adapter, fetchedUrl: "https://example.com/" }, units }],
+      }),
+    );
+  const dated = (unitNumber: string, availableDate: string) => ({ ...unit(unitNumber, 2000), availableDate, availableNow: false });
+
+  it("records each apartment it watched being listed, and takes nothing from the first run by another reader", () => {
+    setup();
+    // Read as floor plans in the morning and as apartments from the afternoon on: the afternoon's stock is not new.
+    write("2026-08-03T15:00:00Z", "playwright-generic", [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }]);
+    write("2026-08-03T21:00:00Z", "sightmap", [dated("101", "2026-09-01"), dated("102", "2026-10-01")]);
+    write("2026-08-04T21:00:00Z", "sightmap", [
+      dated("101", "2026-09-01"),
+      dated("102", "2026-10-01"),
+      dated("103", "2026-11-02"), // listed today, 90 days ahead
+      { ...unit("104", 2000), availableNow: true, availableDate: "2026-08-04" }, // listed today, already free
+    ]);
+    buildData(ROOT);
+    expect(readHistory().listingLead).toEqual({ days: [90], listedWhenFree: 1, first: "2026-08-04", last: "2026-08-04" });
+  });
+
+  it("keeps the count of apartments listed only once they were free, where that is all it has watched", () => {
+    setup();
+    write("2026-08-03T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
+    write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01"), { ...unit("104", 2000), availableNow: true, availableDate: "2026-08-04" }]);
+    buildData(ROOT);
+    expect(readHistory().listingLead).toEqual({ days: [], listedWhenFree: 1, first: null, last: null });
+  });
+
+  it("writes no record for a building it has watched nothing being listed at", () => {
+    setup();
+    write("2026-08-03T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
+    write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
+    buildData(ROOT);
+    expect(readHistory().listingLead).toBeUndefined();
+  });
+});

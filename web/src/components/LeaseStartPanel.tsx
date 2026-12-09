@@ -4,14 +4,17 @@ import {
   isNearStart,
   NEAR_START_AFTER_DAYS,
   NEAR_START_BEFORE_DAYS,
+  quantile,
+  recordCoversSeason,
   startCandidates,
   startFitWords,
   startOutlook,
   type StartCandidate,
 } from "../../../shared/src/leaseStart";
-import { chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
+import { priceAtTerm } from "../../../shared/src/listing";
+import { addDays, chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, BuildingHistory } from "../../../shared/src/types";
-import { bedsLabel, longDate, moveIn, priceLabel } from "../lib/format";
+import { bedsLabel, longDate, money, moveIn, priceLabel, shortDate } from "../lib/format";
 import { useStore } from "../state/store";
 
 interface Row {
@@ -21,32 +24,60 @@ interface Row {
 
 /** How many of the closest listings are shown while none is near the start day. */
 const CLOSEST_SHOWN = 6;
+/** A record of fewer first listings than this is called small where it is quoted. */
+const SMALL_RECORD = 30;
+/** "March": the month a day falls in. */
+const monthName = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+/** "studio", "2 BR": a size inside a sentence. */
+const sizeName = (beds: number): string => (beds === 0 ? "studio" : `${beds} BR`);
+/** "a, b and c". */
+const listed = (items: string[]): string =>
+  items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
 /**
- * "For a lease starting Jul 19, 2027": which listings can start near that
- * day, or — for most of the year — that none can yet, how close the closest
- * are, and when listings for that day should appear, going by how far ahead
- * of a move-in day these buildings have listed apartments so far.
+ * "For a lease starting Jul 19, 2027": which listings of the sizes shopped
+ * for can start near that day, or — for most of the year — that none can
+ * yet, how close the closest are and what they cost, and when listings for
+ * that day should appear, going by how far ahead of a move-in day these
+ * buildings have listed apartments so far.
  *
  * The day is the tracker's own (buildings.json) unless the reader sets
- * another in this browser.
+ * another in this browser. The phone alert always goes by the tracker's.
  */
 export default function LeaseStartPanel({
   rows,
   focus,
   trackerStart,
+  compareTerm,
 }: {
   rows: Row[];
   focus: number[] | null;
   trackerStart: string | null;
+  /** The lease length the owner compares prices at (focus.compareLeaseTermMonths). */
+  compareTerm: number;
 }) {
   const own = useStore((s) => s.leaseStart);
   const setOwn = useStore((s) => s.setLeaseStart);
   const [editing, setEditing] = useState(false);
+  /** What is in the date field while it is being typed in; null = the day in force. */
+  const [draft, setDraft] = useState<string | null>(null);
   const start = own ?? trackerStart;
   const today = chicagoDate(new Date());
+  const closePicker = () => {
+    setDraft(null);
+    setEditing(false);
+  };
+  const ownDay = own !== null && trackerStart !== null && own !== trackerStart;
+  /** The reader's own day is known to this browser only; the phone alert goes by the tracker's, or by none. */
+  const ownNote =
+    own === null || own === trackerStart
+      ? ""
+      : trackerStart === null
+        ? " · kept in this browser (the phone alert has no start date to go by)"
+        : ` · your own date, kept in this browser (the phone alert goes by the tracker’s, ${longDate(trackerStart)})`;
 
   const picker = (
     <span className="start-edit">
@@ -54,75 +85,134 @@ export default function LeaseStartPanel({
         <span className="start-edit-label">Lease starts</span>
         <input
           type="date"
-          value={start ?? ""}
+          value={draft ?? start ?? ""}
           min={today}
           onChange={(e) => {
-            if (isIsoDay(e.target.value)) setOwn(e.target.value);
+            const day = e.target.value;
+            setDraft(day);
+            // The field stays where it is until the reader is done with it.
+            setEditing(true);
+            // A year typed digit by digit passes through the years 2, 20 and 202:
+            // only a whole day, today or later, is taken as the start day.
+            if (isIsoDay(day) && day >= today) setOwn(day);
           }}
         />
       </label>
-      {own !== null && trackerStart !== null && own !== trackerStart && (
+      {draft !== null && isIsoDay(draft) && draft >= "1000" && draft < today && (
+        <span className="start-edit-note">That day has passed: it is not taken.</span>
+      )}
+      {ownDay && (
         <button
           className="retry-btn"
           onClick={() => {
             setOwn(null);
-            setEditing(false);
+            closePicker();
           }}
         >
           Back to {longDate(trackerStart)}
         </button>
       )}
+      {own !== null && trackerStart === null && (
+        <button
+          className="retry-btn"
+          onClick={() => {
+            setOwn(null);
+            closePicker();
+          }}
+        >
+          Clear date
+        </button>
+      )}
       {start !== null && (
-        <button className="retry-btn" onClick={() => setEditing(false)}>
+        <button className="retry-btn" onClick={closePicker}>
           Done
         </button>
       )}
     </span>
   );
 
-  if (start === null) {
+  const untilStart = start === null ? null : daysBetween(today, start);
+  // One head whether a day is set or not, so the date field stays in place (and keeps the cursor) while a day is typed.
+  const head = (
+    <div className="start-head">
+      <h2>
+        {start === null ? (
+          "When does your lease start?"
+        ) : (
+          <>
+            For a lease starting <strong>{longDate(start)}</strong>
+          </>
+        )}
+      </h2>
+      {/* An empty slot when no day is set: the date field keeps its place in the head either way. */}
+      {untilStart !== null && (
+        <span className="start-when">
+          {untilStart > 0 ? `${plural(untilStart, "day")} from today` : untilStart === 0 ? "today" : "that day has passed"}
+          {ownNote}
+        </span>
+      )}
+      {editing || start === null ? (
+        picker
+      ) : (
+        <button className="retry-btn" onClick={() => setEditing(true)}>
+          Change date
+        </button>
+      )}
+    </div>
+  );
+
+  if (start === null || untilStart === null) {
     return (
       <section className="panel start-panel" aria-label="Your lease start date">
-        <div className="start-head">
-          <h2>When does your lease start?</h2>
-        </div>
+        {head}
         <p className="start-text">
           Set the day, and the tracker shows how close each listing’s move-in date is to it and when listings for that day
           should appear.
         </p>
-        {picker}
       </section>
     );
   }
 
-  const untilStart = daysBetween(today, start);
-  const sizes = focus === null ? "apartments" : focus.map(bedsLabel).join(" and ");
+  /** "studio or 2 BR", or "apartment" when every size is shopped for. */
+  const aSize = focus === null ? "apartment" : focus.map(sizeName).join(" or ");
   const candidates = startCandidates(
     rows
       .filter((r) => r.history.latest !== null)
       .map((r) => ({ building: r.building, asOf: r.history.latest!.timestamp, units: r.history.latest!.units })),
     focus,
     start,
+    // An apartment that is free now is free from the reader's today, not from the day it was last read.
+    today,
   );
   const dated = candidates.filter((c) => c.fit.daysBefore !== null);
   const near = dated.filter((c) => isNearStart(c.fit));
   const undated = candidates.length - dated.length;
-  /** The listing with the latest move-in day on the market: how far ahead the market looks today. */
+  /** The listing with the latest move-in day among those sizes: how far ahead their market looks today. */
   const furthest = dated.reduce<StartCandidate<BuildingConfig> | null>(
     (best, c) => (best === null || c.fit.moveInDay! > best.fit.moveInDay! ? c : best),
     null,
   );
 
-  // How far ahead of a move-in day these buildings have listed apartments, all of them together.
-  const leads = rows.flatMap((r) => r.history.listingLead?.days ?? []);
+  // How far ahead of a move-in day these buildings have listed apartments (of any size), all of them together.
+  const watched = rows
+    .map((r) => ({ name: r.building.name, lead: r.history.listingLead }))
+    .filter((b) => (b.lead?.days.length ?? 0) > 0);
+  const leads = watched.flatMap((b) => b.lead!.days);
   const outlook = startOutlook(start, leads);
-  const leadSince = rows
-    .map((r) => r.history.listingLead?.since ?? null)
-    .filter((d): d is string => d !== null)
-    .sort()[0];
+  const firstSeen = watched.map((b) => b.lead!.first!).sort()[0];
+  const lastSeen = watched.map((b) => b.lead!.last!).sort().pop();
+  const whenFree = rows.reduce((n, r) => n + (r.history.listingLead?.listedWhenFree ?? 0), 0);
+  /** An apartment free at the early edge of "near" would be listed this much sooner. */
+  const nearFrom = outlook !== null ? addDays(outlook.firstFrom, -NEAR_START_BEFORE_DAYS) : null;
+  // What the record is worth: how many listings it rests on, and whether it has
+  // yet seen the time of year in which apartments for the start day come out.
+  const caveats: string[] = [];
+  if (outlook !== null && outlook.samples < SMALL_RECORD) caveats.push("a small record");
+  if (nearFrom && firstSeen && lastSeen && !recordCoversSeason(firstSeen, lastSeen, nearFrom, start)) {
+    const months = monthName(nearFrom) === monthName(start) ? monthName(start) : `${monthName(nearFrom)} to ${monthName(start)}`;
+    caveats.push(`none of it from ${months}, the time of year when apartments for that day would be listed`);
+  }
 
-  /** "146 days before", "on your start date", "6 days after": the header says against what. */
-  const against = (daysBefore: number | null): string => startFitWords(daysBefore).replace(/ your start$/, "");
   const table = (items: StartCandidate<BuildingConfig>[]) => (
     <div className="tbl-wrap start-tbl-wrap">
       <table className="units start-table">
@@ -139,6 +229,8 @@ export default function LeaseStartPanel({
           {items.map((c) => {
             const u = c.unit;
             const mi = moveIn(u, c.asOf);
+            // The owner's comparison lease length, where the site prices it and advertises another.
+            const atCompare = u.leaseTermMonths != null && u.leaseTermMonths !== compareTerm ? priceAtTerm(u, compareTerm) : null;
             return (
               <tr key={`${c.building.id}:${u.unitNumber ?? u.floorplanName}:${u.beds}`}>
                 <td>
@@ -154,11 +246,16 @@ export default function LeaseStartPanel({
                 </td>
                 <td className="num">
                   {priceLabel(u.price, u.priceMax)}
-                  {u.leaseTermMonths != null ? <div className="start-minor">{u.leaseTermMonths}-mo lease</div> : null}
+                  {u.leaseTermMonths != null ? (
+                    <div className="start-minor">
+                      {u.leaseTermMonths}-mo lease
+                      {atCompare !== null ? ` · ${compareTerm}-mo ${money(atCompare)}` : ""}
+                    </div>
+                  ) : null}
                 </td>
                 <td title={mi.title}>
                   {mi.kind === "now" ? "Now" : mi.label}
-                  <div className="start-minor">{against(c.fit.daysBefore)}</div>
+                  <div className="start-minor">{startFitWords(c.fit.daysBefore).replace(/ your start$/, "")}</div>
                 </td>
               </tr>
             );
@@ -170,22 +267,7 @@ export default function LeaseStartPanel({
 
   return (
     <section className="panel start-panel" aria-label="Your lease start date">
-      <div className="start-head">
-        <h2>
-          For a lease starting <strong>{longDate(start)}</strong>
-        </h2>
-        <span className="start-when">
-          {untilStart > 0 ? `${plural(untilStart, "day")} from today` : untilStart === 0 ? "today" : "that day has passed"}
-          {own !== null && trackerStart !== null && own !== trackerStart ? " · your own date, kept in this browser" : ""}
-        </span>
-        {editing ? (
-          picker
-        ) : (
-          <button className="retry-btn" onClick={() => setEditing(true)}>
-            Change date
-          </button>
-        )}
-      </div>
+      {head}
 
       {untilStart < 0 ? (
         <p className="start-text">That day has passed. Change the date to see how the market sits against a new one.</p>
@@ -195,7 +277,8 @@ export default function LeaseStartPanel({
             <>
               <p className="start-text">
                 <strong>
-                  {plural(near.length, "listed apartment")} can start near that date
+                  {plural(near.length, "listed apartment")}
+                  {focus === null ? "" : ` (${aSize})`} can start near that date
                 </strong>{" "}
                 — free up to {NEAR_START_BEFORE_DAYS} days before it, or up to {NEAR_START_AFTER_DAYS} days after. Closest
                 first.
@@ -204,37 +287,36 @@ export default function LeaseStartPanel({
             </>
           ) : (
             <p className="start-text">
-              <strong>Nothing on the market yet can start near that date.</strong>{" "}
+              <strong>No {aSize} on the market yet can start near that date.</strong>{" "}
               {furthest !== null ? (
                 <>
-                  The latest move-in date listed today is {longDate(furthest.fit.moveInDay!)} ({furthest.building.name}
+                  The latest move-in date listed today for {focus === null ? "any apartment" : `a ${aSize}`} is{" "}
+                  {longDate(furthest.fit.moveInDay!)} ({furthest.building.name}
                   {furthest.unit.unitNumber ? ` #${furthest.unit.unitNumber}` : ""}), {startFitWords(furthest.fit.daysBefore)}.
                 </>
               ) : (
-                <>No listing of these sizes has a move-in date on record.</>
+                <>No listing of that kind has a move-in date on record.</>
               )}
             </p>
           )}
 
           <p className="start-text">
             <strong>When to expect them.</strong>{" "}
-            {outlook !== null ? (
+            {outlook !== null && firstSeen && lastSeen && nearFrom ? (
               <>
-                The tracker has watched {plural(outlook.samples, "apartment")} come onto the market in these buildings
-                with a move-in date still ahead{leadSince ? ` (since ${longDate(leadSince)})` : ""}. None was listed more
-                than {outlook.longestDays} days ahead, and half were listed {outlook.medianDays} days ahead or more. On that
-                record, apartments for a {longDate(start)} start{" "}
-                {outlook.firstFrom > today ? (
-                  <>
-                    begin to appear around <strong>{longDate(outlook.firstFrom)}</strong>
-                  </>
-                ) : (
-                  <>
-                    have been coming onto the market since about <strong>{longDate(outlook.firstFrom)}</strong>
-                  </>
-                )}
-                , and about half of them {outlook.halfBy > today ? "are" : "were"} out by{" "}
-                <strong>{longDate(outlook.halfBy)}</strong>.
+                The tracker has watched {plural(outlook.samples, "apartment")} of all sizes being listed with a move-in date
+                still ahead — {listed(watched.map((b) => `${b.lead!.days.length} at ${b.name}`))} — between{" "}
+                {longDate(firstSeen)} and {longDate(lastSeen)}
+                {caveats.length > 0 ? `: ${caveats.join(", and ")}` : ""}. The longest notice was{" "}
+                {outlook.longestDays} days; half had {outlook.medianDays} days or more. On that record, an apartment free on{" "}
+                {longDate(start)} itself would be listed from about <strong>{longDate(outlook.firstFrom)}</strong>, and half of
+                such apartments would have been listed by <strong>{longDate(outlook.halfBy)}</strong>. One free up to{" "}
+                {NEAR_START_BEFORE_DAYS} days earlier, which this page also counts as near, would be listed up to a month
+                sooner: from about <strong>{longDate(nearFrom)}</strong>.
+                {nearFrom <= today ? " That day has come: such a listing can appear any day now." : ""}
+                {whenFree > 0
+                  ? ` (${plural(whenFree, "more apartment")} ${whenFree === 1 ? "was" : "were"} listed only once ${whenFree === 1 ? "it" : "they"} could be moved into.)`
+                  : ""}
               </>
             ) : (
               <>
@@ -249,15 +331,18 @@ export default function LeaseStartPanel({
               {rows.map(({ building, history }) => {
                 const lead = history.listingLead;
                 const days = lead?.days ?? [];
+                const half = Math.round(quantile(days, 0.5) ?? 0);
                 return (
                   <li key={building.id}>
                     <strong>{building.name}</strong>:{" "}
-                    {days.length > 0
-                      ? `${days[0] === days[days.length - 1] ? `${days[0]}` : `${days[0]} to ${days[days.length - 1]}`} days ahead (${plural(days.length, "listing")} watched)`
-                      : building.publishes?.moveInDate === false
-                        ? "its site publishes no move-in dates"
-                        : "no listing with a future move-in date watched yet"}
-                    {lead && lead.listedWhenFree > 0 ? ` · ${lead.listedWhenFree} first listed when already free` : ""}
+                    {days.length > 1
+                      ? `${days[0]} to ${days[days.length - 1]} days ahead, half of them ${half} or more (${days.length} listings watched, ${shortDate(lead!.first!)} – ${longDate(lead!.last!)})`
+                      : days.length === 1
+                        ? `${days[0]} days ahead (1 listing watched, ${longDate(lead!.first!)})`
+                        : building.publishes?.moveInDate === false
+                          ? "its site publishes no move-in dates"
+                          : "no listing with a future move-in date watched yet"}
+                    {lead && lead.listedWhenFree > 0 ? ` · ${lead.listedWhenFree} listed only when already free` : ""}
                   </li>
                 );
               })}
@@ -267,14 +352,15 @@ export default function LeaseStartPanel({
           {near.length === 0 && dated.length > 0 && (
             <>
               <p className="start-text start-sub">
-                Closest to your date today, among the {sizes} listed — what the latest move-in dates on offer cost now:
+                Closest to your date today — what the latest move-in dates on offer for a {aSize} cost now:
               </p>
               {table(dated.slice(0, CLOSEST_SHOWN))}
             </>
           )}
           <p className="start-note">
             Each rent is what the site advertises today for the move-in date shown; a site prices a later start only once
-            it lists one. “Near” is a rule of thumb: how long a building will hold an apartment is its own decision.
+            it lists one. “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
+            apartment that is free now is counted from today.
             {undated > 0 ? ` ${plural(undated, "listing")} of these sizes ${undated === 1 ? "has" : "have"} no move-in date on record and ${undated === 1 ? "is" : "are"} left out here.` : ""}
           </p>
         </>
