@@ -24,8 +24,13 @@ afterAll(() => {
   for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A snapshot on the branch: when it was taken, and (unless every building) which buildings it covers, or its text as it stands. */
-type Taken = string | { at: string; buildings?: string[]; text?: string };
+/** How a building fared in a snapshot: read, failed (a dead network, a page the scraper could not make out), or refused by the site's bot protection. */
+type Fared = "read" | "failed" | "refused";
+/**
+ * A snapshot on the branch: when it was taken, and (unless every building) which buildings it covers, how each
+ * fared (unless said: all read but The Leo, which failed), or its text as it stands.
+ */
+type Taken = string | { at: string; buildings?: string[]; fared?: (id: string) => Fared; text?: string };
 const fileName = (at: string): string => `${at.replace(/:/g, "-")}.json`;
 
 /** A project with these snapshots, and this list of buildings (null: no readable list). */
@@ -37,10 +42,12 @@ function tree(taken: Taken[], buildings: string[] | null = ALL): string {
   for (const t of taken) {
     const at = typeof t === "string" ? t : t.at;
     const covered = typeof t === "string" ? ALL : (t.buildings ?? ALL);
-    const text =
-      typeof t !== "string" && t.text !== undefined
-        ? t.text
-        : JSON.stringify({ schemaVersion: 1, timestamp: at, buildings: covered.map((buildingId) => ({ buildingId, status: buildingId === "the-leo" ? "error" : "ok" })) });
+    const fared = (typeof t !== "string" ? t.fared : undefined) ?? ((id: string): Fared => (id === "the-leo" ? "failed" : "read"));
+    const building = (buildingId: string) => {
+      const how = fared(buildingId);
+      return { buildingId, status: how === "read" ? "ok" : "error", ...(how === "refused" ? { blocked: true } : {}) };
+    };
+    const text = typeof t !== "string" && t.text !== undefined ? t.text : JSON.stringify({ schemaVersion: 1, timestamp: at, buildings: covered.map(building) });
     writeFileSync(join(root, "data", "snapshots", fileName(at)), text);
   }
   return root;
@@ -124,9 +131,15 @@ describe("a run GitHub started on the schedule", () => {
     const onTime = await ask(root, "2026-12-01T14:00:00Z"); // 8:00:00 AM
     expect(onTime).toMatchObject({ code: 0, wrote: "due=true\n", complained: "" });
     expect(onTime.said).toContain("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.");
-    // The same sentence is on the run's summary page, for whoever opens one of the twenty-four.
-    expect(onTime.summary).toBe("A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.\n");
-    expect(early.summary).toMatch(/^Nothing to do: the refresh for Mon, Nov 30 was done /);
+    // The same sentence is on the run's summary page, for whoever opens one of the twenty-four — and under it
+    // what had to be assumed on the way (here: this stand-in run has no token to ask GitHub with), which is a warning on the run as well.
+    expect(onTime.summary).toBe(
+      "A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM.\n\nGitHub was not asked whether earlier tries failed (no token, or no repository named): none is assumed.\n",
+    );
+    expect(onTime.said).toContain("::warning::GitHub was not asked whether earlier tries failed (no token, or no repository named): none is assumed.");
+    // Nothing assumed: the sentence and no more.
+    expect(early.summary).toBe("Nothing to do: the refresh for Mon, Nov 30 was done at Nov 30, 3:47 PM, Chicago time (2026-11-30T21-47-26Z.json).\n");
+    expect(early.said).not.toContain("warning");
   });
 
   it("finds it done for the rest of the refresh day, which lasts until 8 the next morning", async () => {
@@ -174,6 +187,9 @@ describe("a run GitHub started on the schedule", () => {
     for (const text of ["", "{", "null", '{"buildings":"all"}', '{"schemaVersion":1}']) {
       expect((await ask(tree([YESTERDAY, { at: THIS_MORNING, text }]), "2026-12-01T15:17:00Z")).wrote, JSON.stringify(text)).toBe("due=true\n");
     }
+    // Nor is one a try at the day's refresh: any number of them, and it is still due.
+    const unreadable = tree([YESTERDAY, { at: THIS_MORNING, text: "{" }, { at: "2026-12-01T14:30:00Z", text: "" }, { at: "2026-12-01T14:40:00Z", text: "null" }]);
+    expect((await ask(unreadable, "2026-12-01T15:17:00Z")).wrote).toBe("due=true\n");
     // A partial one, then the full one: done.
     const both = tree([YESTERDAY, { at: THIS_MORNING, buildings: ["the-leo"] }, "2026-12-01T14:40:00Z"]);
     expect((await ask(both, "2026-12-01T15:17:00Z")).said).toContain("was done at Dec 1, 8:40 AM, Chicago time (2026-12-01T14-40-00Z.json).");
@@ -181,11 +197,67 @@ describe("a run GitHub started on the schedule", () => {
     expect((await ask(tree([YESTERDAY, THIS_MORNING], [...ALL, "a-new-building"]), "2026-12-01T15:17:00Z")).wrote).toBe("due=true\n");
   });
 
+  it("does not take for the day's refresh one that read none of the buildings: it is tried once more, and not a third time", async () => {
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    // 8:12 AM: every building asked, none read and none refusing — a dead network, a broken scraper.
+    const once = tree([YESTERDAY, none(THIS_MORNING)]);
+    const again = await ask(once, "2026-12-01T15:17:00Z");
+    expect(again.wrote).toBe("due=true\n");
+    expect(again.said).toContain("A refresh is due: the refresh taken at Dec 1, 8:12 AM read none of the buildings (it is tried once more).");
+    // The second try reads them: done.
+    const healed = tree([YESTERDAY, none(THIS_MORNING), "2026-12-01T15:20:00Z"]);
+    expect((await ask(healed, "2026-12-01T16:17:00Z")).said).toContain(
+      "Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 9:20 AM, Chicago time (2026-12-01T15-20-00Z.json).",
+    );
+    // The second try reads nothing either: that is all for today…
+    const twice = tree([YESTERDAY, none(THIS_MORNING), none("2026-12-01T15:20:00Z")]);
+    const stopped = await ask(twice, "2026-12-01T16:17:00Z");
+    expect(stopped.wrote).toBe("due=false\n");
+    expect(stopped.said).toContain(
+      "Nothing to do: 2 refreshes for Tue, Dec 1 read none of the buildings (the last at Dec 1, 9:20 AM, Chicago time, 2026-12-01T15-20-00Z.json); the next is tried tomorrow morning.",
+    );
+    expect((await ask(twice, "2026-12-02T13:59:59Z")).wrote).toBe("due=false\n");
+    // …and tomorrow morning is a new day.
+    expect((await ask(twice, "2026-12-02T14:00:00Z")).wrote).toBe("due=true\n");
+
+    // One building read is a morning's reading, however many failed.
+    const one = tree([YESTERDAY, { at: THIS_MORNING, fared: (id) => (id === "stead-220" ? "read" : "failed") }]);
+    expect((await ask(one, "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
+    // What was read of a building the tracker no longer follows is not a reading of the ones it does.
+    const gone = tree([YESTERDAY, { at: THIS_MORNING, buildings: [...ALL, "an-old-building"], fared: (id) => (id === "an-old-building" ? "read" : "failed") }]);
+    expect((await ask(gone, "2026-12-01T15:17:00Z")).said).toContain("read none of the buildings (it is tried once more).");
+    // Runs by hand for some of the buildings, which read none of them, are neither the day's refresh nor tries at it.
+    const byHand = tree([
+      YESTERDAY,
+      { at: THIS_MORNING, buildings: ["the-leo", "stead-220"], fared: () => "failed" },
+      { at: "2026-12-01T14:30:00Z", buildings: ["the-leo"], fared: () => "failed" },
+    ]);
+    const still = await ask(byHand, "2026-12-01T15:17:00Z");
+    expect(still.wrote).toBe("due=true\n");
+    expect(still.said).toContain("A refresh is due: no snapshot of every building has been taken yet for Tue, Dec 1 (what was taken covers only some of them, or cannot be read).");
+  });
+
+  it("leaves a morning in which a site refused the tracker as it is: a refusal is recorded, not argued with", async () => {
+    // Every site refusing: recorded, and asked again tomorrow.
+    const all = tree([YESTERDAY, { at: THIS_MORNING, fared: () => "refused" }]);
+    const run = await ask(all, "2026-12-01T15:17:00Z");
+    expect(run.wrote).toBe("due=false\n");
+    expect(run.said).toContain("Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 8:12 AM, Chicago time (2026-12-01T14-12-05Z.json).");
+    // One site refusing and the others failing: the same. Another try would ask the site that refused a second time.
+    const one = tree([YESTERDAY, { at: THIS_MORNING, fared: (id) => (id === "the-leo" ? "refused" : "failed") }]);
+    expect((await ask(one, "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
+  });
+
   it("goes by any snapshot of the day when the list of buildings cannot be read, and says so", async () => {
     const root = tree([YESTERDAY, { at: THIS_MORNING, buildings: ["the-leo"] }], null);
     const run = await ask(root, "2026-12-01T15:17:00Z");
     expect(run.wrote).toBe("due=false\n");
-    expect(run.said).toContain("buildings.json could not be read, so any snapshot taken today counts as the day's refresh.");
+    expect(run.said).toContain("::warning::buildings.json could not be read, so any snapshot taken today counts as the day's refresh.");
+    expect(run.summary).toBe(
+      "Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 8:12 AM, Chicago time (2026-12-01T14-12-05Z.json).\n\nbuildings.json could not be read, so any snapshot taken today counts as the day's refresh.\n",
+    );
+    // None can be found wanting then, not even one that read nothing.
+    expect((await ask(tree([YESTERDAY, { at: THIS_MORNING, fared: () => "failed" }], null), "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
   });
 
   it("is due on a branch with no snapshot at all, and ignores files that are not snapshots", async () => {
@@ -287,6 +359,31 @@ describe("after scheduled runs that tried and failed", () => {
     }
   });
 
+  it("tries a refresh that read no building again about an hour later: the run that took it ended red, and counts as a failed try", async () => {
+    const none = (at: string): Taken => ({ at, fared: () => "failed" });
+    const unread = (): string => tree([YESTERDAY, none("2026-12-01T14:20:00Z")]);
+    const gh = await github(failedAt("2026-12-01T14:17:10Z"));
+    try {
+      const soon = await ask(unread(), "2026-12-01T14:40:00Z", { env: gh.env });
+      expect(soon.wrote).toBe("due=false\n");
+      expect(soon.said).toContain(
+        "Nothing to do: the refresh taken at Dec 1, 8:20 AM read none of the buildings (it is tried once more), but 1 scheduled refresh has failed since 8 AM (the last started at Dec 1, 8:17 AM); the next try waits until Dec 1, 9:07 AM, Chicago time.",
+      );
+      const next = await ask(unread(), "2026-12-01T15:17:30Z", { env: gh.env });
+      expect(next.wrote).toBe("due=true\n");
+      expect(next.said).toContain(
+        "A refresh is due: the refresh taken at Dec 1, 8:20 AM read none of the buildings (it is tried once more); 1 scheduled refresh has failed since 8 AM (the last started at Dec 1, 8:17 AM), and the wait after it is over.",
+      );
+      // After a second one nothing more is tried today, whatever the count of failures: GitHub is not even asked.
+      const asked = gh.asked.length;
+      const twice = tree([YESTERDAY, none("2026-12-01T14:20:00Z"), none("2026-12-01T15:20:00Z")]);
+      expect((await ask(twice, "2026-12-01T19:17:30Z", { env: gh.env })).wrote).toBe("due=false\n");
+      expect(gh.asked).toHaveLength(asked);
+    } finally {
+      await gh.close();
+    }
+  });
+
   it("counts only this refresh day's failures, of scheduled runs, that have happened", async () => {
     // Yesterday's failures (before 8 this morning) are yesterday's; a run that was started by hand, or was cancelled, is not a failed try.
     const gh = await github([
@@ -328,9 +425,13 @@ describe("after scheduled runs that tried and failed", () => {
       try {
         const run = await ask(root(), "2026-12-01T14:40:00Z", { env: gh.env });
         expect(run, answer).toMatchObject({ code: 0, wrote: "due=true\n" });
-        expect(run.said, answer).toContain("GitHub could not be asked whether earlier tries failed (");
+        expect(run.said, answer).toContain("::warning::GitHub could not be asked whether earlier tries failed (");
         expect(run.said, answer).toContain(why);
         expect(run.said, answer).toContain("): none is assumed.");
+        // On the run's summary page too, under the answer.
+        expect(run.summary, answer).toMatch(
+          /^A refresh is due: no snapshot has been taken yet for Tue, Dec 1; the newest is from Nov 30, 3:47 PM\.\n\nGitHub could not be asked whether earlier tries failed \(.+\): none is assumed\.\n$/,
+        );
       } finally {
         await gh.close();
       }

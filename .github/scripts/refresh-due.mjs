@@ -27,6 +27,13 @@
 //     this morning is asked again tomorrow, not every hour. A snapshot of
 //     only some buildings (a manual run for two of them) is not the day's
 //     refresh.
+//   - Unless that snapshot read none of the buildings and no site's bot
+//     protection refused the tracker: that is a dead network or a broken
+//     scraper, not a morning's reading, and it is tried once more (about an
+//     hour later: the run that took it ended red, and counts as a failed
+//     try below). After a second such snapshot nothing more is tried until
+//     the next morning. Where a site did refuse, nothing is tried again:
+//     a refusal is recorded, not argued with.
 //   - If it is not done, it is due — unless scheduled runs have already
 //     tried and failed in this refresh day. Then each new try waits an hour
 //     longer than the one before (about one hour after the first failure,
@@ -113,15 +120,22 @@ function buildingIds(root) {
   }
 }
 
-/** Does this snapshot cover every building? One that cannot be read covers none. */
-function coversAll(root, name, ids) {
-  if (ids === null) return true;
+/**
+ * What a snapshot is worth as the day's refresh:
+ *   "done"    — it covers every building, and one of them was read or refused the tracker (its bot protection);
+ *   "unread"  — it covers every building, none was read and none refused: a dead network, a broken scraper;
+ *   "partial" — it covers only some of the buildings, or cannot be read.
+ */
+function worth(root, name, ids) {
+  if (ids === null) return "done";
   try {
     const snapshot = JSON.parse(readFileSync(join(root, "data", "snapshots", name), "utf8"));
-    const covered = new Set(snapshot.buildings.map((b) => b.buildingId));
-    return ids.every((id) => covered.has(id));
+    const tracked = snapshot.buildings.filter((b) => ids.includes(b.buildingId));
+    const covered = new Set(tracked.map((b) => b.buildingId));
+    if (!ids.every((id) => covered.has(id))) return "partial";
+    return tracked.some((b) => b.status === "ok" || b.blocked === true) ? "done" : "unread";
   } catch {
-    return false;
+    return "partial";
   }
 }
 
@@ -171,15 +185,23 @@ async function decide(root, env, event, now, rehearsed, say) {
   const taken = snapshotsOn(root).filter((s) => !rehearsed || s.when <= now);
   const ids = buildingIds(root);
   if (ids === null) say("buildings.json could not be read, so any snapshot taken today counts as the day's refresh.");
-  const today = taken.filter((s) => refreshDay(s.when) === day);
-  const done = today.find((s) => coversAll(root, s.name, ids));
+  const today = taken.filter((s) => refreshDay(s.when) === day).map((s) => ({ ...s, worth: worth(root, s.name, ids) }));
+  const done = today.find((s) => s.worth === "done");
   if (done) return { due: false, why: `the refresh for ${dayName(day)} was done at ${clock(done.when)}, Chicago time (${done.name}).` };
+  // A refresh that read none of the buildings is tried once more, and after a second one not again today.
+  const unread = today.filter((s) => s.worth === "unread");
+  if (unread.length >= 2) {
+    const last = unread[unread.length - 1];
+    return { due: false, why: `${unread.length} refreshes for ${dayName(day)} read none of the buildings (the last at ${clock(last.when)}, Chicago time, ${last.name}); the next is tried tomorrow morning.` };
+  }
 
   const newest = taken.length > 0 ? taken[taken.length - 1] : null;
   const sofar =
-    today.length > 0
-      ? `no snapshot of every building has been taken yet for ${dayName(day)} (what was taken covers only some of them, or cannot be read)`
-      : `no snapshot has been taken yet for ${dayName(day)}${newest ? `; the newest is from ${clock(newest.when)}` : ""}`;
+    unread.length === 1
+      ? `the refresh taken at ${clock(unread[0].when)} read none of the buildings (it is tried once more)`
+      : today.length > 0
+        ? `no snapshot of every building has been taken yet for ${dayName(day)} (what was taken covers only some of them, or cannot be read)`
+        : `no snapshot has been taken yet for ${dayName(day)}${newest ? `; the newest is from ${clock(newest.when)}` : ""}`;
   const failed = await failedTries(env, now, day, say);
   if (failed !== null && failed.count > 0) {
     // One hour longer after each failure, less ten minutes so that the run GitHub starts an hour later is in time.
@@ -226,12 +248,13 @@ async function main() {
   }
   const root = process.cwd();
   const onGitHub = (env.GITHUB_ACTIONS ?? "") !== "";
+  const warn = (line) => console.log(onGitHub ? `::warning::${line}` : `warning: ${line}`);
+  // What had to be assumed on the way to the answer: a warning on the run, and a line on its summary page.
   const notes = [];
   const say = (line) => {
     notes.push(line);
-    console.log(line);
+    warn(line);
   };
-  const warn = (line) => console.log(onGitHub ? `::warning::${line}` : `warning: ${line}`);
 
   let due;
   let why;
@@ -255,7 +278,7 @@ async function main() {
   const output = `due=${due ? "true" : "false"}\n`;
   if ((env.GITHUB_OUTPUT ?? "") !== "") appendFileSync(env.GITHUB_OUTPUT, output);
   else process.stdout.write(output);
-  if ((env.GITHUB_STEP_SUMMARY ?? "") !== "") appendFileSync(env.GITHUB_STEP_SUMMARY, `${verdict}\n`);
+  if ((env.GITHUB_STEP_SUMMARY ?? "") !== "") appendFileSync(env.GITHUB_STEP_SUMMARY, `${[verdict, ...notes].join("\n\n")}\n`);
 }
 
 await main();

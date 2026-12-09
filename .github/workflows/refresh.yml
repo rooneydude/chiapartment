@@ -202,6 +202,10 @@ jobs:
   # either way, so the site itself shows what failed. This job only turns the
   # RUN red when not a single building could be read — a dead network or a
   # broken scraper should not look like a quiet day.
+  # A red scheduled run is also a failed try to the runs that follow (job
+  # `due`): such a refresh is not the day's, and is tried once more about an
+  # hour later — unless a site's bot protection refused the tracker, which
+  # is recorded and left at that.
   health:
     needs: scrape
     if: needs.scrape.outputs.ok == '0'

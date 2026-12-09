@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
@@ -330,6 +330,9 @@ describe("the refresh workflow keeps no logic of its own", () => {
       "runs-on": "ubuntu-latest",
       steps: "",
     });
+    // It ends the run red when no building could be read. To the runs that follow, a red scheduled run
+    // is a failed try (refresh-due.mjs): that is what has such a refresh tried again an hour later, not at once.
+    expect(refreshText.trimEnd().endsWith('buildings could be scraped (${{ needs.scrape.outputs.failed }}). See the scrape job\'s summary."\n          exit 1')).toBe(true);
   });
 
   /** The name the site's archive is uploaded under and asked for by, and where the published site's address comes from. */
@@ -1406,6 +1409,48 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     expect(alerts.code, alerts.stderr).toBe(0);
     expect(existsSync(join(p.temp, "alert-body.md"))).toBe(false);
     expect(existsSync(gh.called)).toBe(false);
+  });
+
+  it("a refresh that read no building is not the day's to the first job, unless a site refused the tracker", async () => {
+    const p = project("unread");
+    mkdirSync(join(p.root, ".github", "scripts"));
+    copyFileSync(join(REPO, ".github", "scripts", "refresh-due.mjs"), join(p.root, ".github", "scripts", "refresh-due.mjs"));
+    // Nothing recorded to read from: to the real scraper, kept offline, every page of every site is missing.
+    // (The link to the recorded responses is taken out of the throwaway project; the responses stay where they are.)
+    unlinkSync(join(p.root, "scraper", "fixtures"));
+    const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
+    for (const id of tracked) {
+      mkdirSync(join(p.root, "scraper", "fixtures", id), { recursive: true });
+      writeFileSync(join(p.root, "scraper", "fixtures", id, "manifest.json"), "[]");
+    }
+    const ask = stepNamed(jobSteps("refresh.yml", "due"), DUE);
+    const noToken = { "github.token": "" };
+
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const scrape = await scrapeOffline(p, "schedule", flags);
+    expect(scrape.code, scrape.stderr).toBe(0);
+    // What turns the run red (job `health`), and so makes it a failed try to the runs that follow.
+    expect(scrape.outputs).toMatchObject({ ok: "0", total: String(tracked.length) });
+    expect(snapshots(p)).toHaveLength(1);
+    const file = snapshots(p)[0]!;
+    const snap = readSnapshot(p, file);
+    expect(snap.buildings.map((b) => `${b.buildingId}: ${b.status}${b.blocked ? ", refused" : ""}`)).toEqual(tracked.map((id) => `${id}: error`));
+
+    // The next run GitHub starts does not take that for the day's refresh. This is the join between the two
+    // programs again: how the scraper writes down a building it could not read is what the first job goes by.
+    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    expect(next.code, next.stderr).toBe(0);
+    expect(next.written).toBe("due=true\n");
+    expect(next.stdout).toContain("read none of the buildings (it is tried once more).");
+
+    // Had a site's bot protection refused the tracker, that is recorded and left until the next morning.
+    snap.buildings[0]!.blocked = true;
+    writeFileSync(join(p.root, "data", "snapshots", file), JSON.stringify(SnapshotSchema.parse(snap)));
+    const refused = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    expect(refused.code, refused.stderr).toBe(0);
+    expect(refused.written).toBe("due=false\n");
+    expect(refused.stdout).toContain(`Chicago time (${file}).`);
   });
 
   it("turns the run red, with the reason, on a day when no building could be read", async () => {
