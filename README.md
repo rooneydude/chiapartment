@@ -63,11 +63,13 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   publishes all of them. When either job fails, the run's last job, the
   page alarm, tells the owner. It watches the page for five minutes, in
   case another deployment is on its way; if the page has not caught up by
-  then, and no such alarm has been raised that day already, it opens an
-  issue titled "Tracker problem …" that says what happened, what the page
-  shows, and that nothing is lost (`scraper/src/page-alarm.ts`). An issue
-  reaches a phone where the owner has the GitHub app and watches the
-  repository, as the price alerts do.
+  then, it opens an issue titled "Tracker problem …" that says what
+  happened, what the page shows, and that nothing is lost
+  (`scraper/src/page-alarm.ts`). It does not say the same thing twice in
+  a day (one failure often shows in two runs), but anything else it has
+  to say — other prices that could not be shown, another kind of failure
+  — it says. An issue reaches a phone where the owner has the GitHub app
+  and watches the repository, as the price alerts do.
 - **Weekday brief.** Compiled at build time as
   [`brief.json`](https://rooneydude.github.io/chiapartment/data/brief.json)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
@@ -177,10 +179,12 @@ top of the file — and says what each part is for; the pause and the wait
 between the tries are run, with a stand-in for `sleep`. Whether the page
 alarm runs is GitHub's to decide as well, and is held the same way; what
 it does is run, with stand-ins for the site, for GitHub's list of issues
-and for `gh`. Every workflow file is also read by a YAML parser, and what
-the tests' own line-by-line reader makes of each job and step is compared
-with it (`scraper/test/workflows-yaml.test.ts`): a file that is not YAML
-is refused by GitHub before any job runs. The check that
+and for `gh` — one that works, one that fails and one that does not come
+back. Every workflow file is also read by a YAML parser, and for the two
+the tracker runs on (`deploy.yml`, `refresh.yml`) what the tests' own
+line-by-line reader makes of each job and step is compared with it
+(`scraper/test/workflows-yaml.test.ts`): a file that is not YAML is
+refused by GitHub before any job runs. The check that
 follows a deployment is rehearsed too, against a stand-in for the live
 site: one that serves what was built, one that is a snapshot behind, one
 whose copy arrives a moment late, one built from the wrong commit, and one

@@ -760,47 +760,80 @@ in the browser:
   used: it has only been read about, and a key GitHub refused would stop
   every deployment and, very likely, every refresh with them.
 
-- **30 Nov 2026 — the tracker tells its owner when a run could not
-  update the page.** On 24 Nov two runs ended red and the page stayed
-  behind for a day (the entry above); the runs said so to anyone who
-  opened them, and nothing said so to the owner. Now the deploy workflow
-  ends with a job, the page alarm, that runs only when publishing, or
-  the check after it, failed (`scraper/src/page-alarm.ts`).
+- **9 Dec 2026 — the tracker tells its owner when a run could not update
+  the page.** On 24 Nov two runs ended red and the page stayed behind
+  for a day (the entry above); the runs said so to anyone who opened
+  them, and nothing said so to the owner. Now the deploy workflow ends
+  with a job, the page alarm, that runs only when publishing, or the
+  check after it, failed (`scraper/src/page-alarm.ts`). It was written
+  on 30 Nov, reviewed twice by 1 Dec, and merged on 9 Dec.
 
   It does not speak at once. Another deployment may be waiting its turn
   (a merge that also starts a refresh asks for two), so it looks at the
   page ten times over five minutes and says nothing if the page catches
   up: if it serves this run's copy or a later one, with the newest
-  snapshot on the branch, which is what the check itself asks. It does
-  not speak twice in a day: when one failure shows in two runs, the
-  second finds the first one's issue and stays silent. Otherwise it
-  opens an issue, "Tracker problem <day>: …", in the owner's words: what
-  happened, what the page shows now, what the newest prices collected
-  are, that nothing is lost, and what happens next. The words go by
-  what the alarm itself reads from the page. After a deployment that
-  changes only the page, the prices on it are the newest there are, and
-  the alarm says "a change to the page could not be published", not
-  that prices are old. An issue reaches a phone where the owner has the
-  GitHub app and watches the repository, as the price alerts do.
+  snapshot on the branch, which is what the check itself asks. A run
+  that failed before it had built its copy never said when that copy
+  was built. It is watched all the same, held to the moment the alarm
+  began: a copy built after that is a later deployment's.
+
+  It does not say the same thing twice in a day. One failure often
+  shows in two runs; the second finds the first one's issue, with the
+  same title and the same words, and stays silent. Anything else it has
+  to say, it says, on the same day too: other prices that could not be
+  shown, another kind of failure. (As first written it spoke once a day
+  and no more, whatever it had to say: a morning's "the prices on the
+  page are the newest there are" would have stood alone over an
+  evening's prices that could not be published. The second review
+  caught that before it was merged.)
+
+  Otherwise it opens an issue, "Tracker problem <day>: …", in the
+  owner's words: what happened, what the page shows now, what the
+  newest prices collected are, that nothing is lost, and what happens
+  next. The words go by what the alarm itself reads from the page, at
+  its last look. When the page shows the newest prices it says so, and
+  says "a newer copy of the page could not be published": at most a
+  change to the page itself did not get out, and after a merge of notes
+  or tests not even that. An issue reaches a phone where the owner has
+  the GitHub app and watches the repository, as the price alerts do.
 
   An alarm must not be what fails silently. It tries three times to
-  open the issue. And the job's last step runs only when a step before
-  it failed — the install, the program, all three tries — and says with
-  `gh` alone that the page may be behind and the alert could not be
-  written.
+  open the issue. `gh` is given a minute for each try and is stopped if
+  it has not finished; before the second and the third try GitHub is
+  asked whether the try that seemed to fail had opened the issue after
+  all, and once more after the third, before it gives up. And the job's
+  last step runs only when a step before it failed —
+  the install, the program, all three tries — and says with `gh` alone
+  that the page may be behind and the alert could not be written.
+  Everything the program waits for has a limit of its own (a look at
+  the page, a question to GitHub, a try at the issue): about thirteen
+  minutes if every one of them runs out. The run's log says first what
+  the run is held to, and has every look as it was found and what
+  GitHub answered.
 
   The job asks for the right to open issues itself, so the two jobs
   before it stay without it; the refresh hands that right on when it
   calls the deployment.
 
-  How far it is known to work. The words, the "caught up" rule, the one
-  alarm a day and the three tries have unit tests; the alarm step's own
-  command is run in a test with stand-ins for the site, for GitHub's
-  list of issues and for `gh`; the wiring is held whole. 81 deliberate
-  breaks of the wiring and the logic were each caught. Whether GitHub
-  runs such a job is not something a test here can run, so that was run
-  on GitHub's own runners, twice, with stand-ins for the two jobs before
-  it (pull request 110):
+  How far it is known to work. In the tests: the words, the "caught up"
+  rule, what counts as said already, the three tries and the questions
+  between them (33 unit tests); `gh` itself, run against programs that
+  work, fail and do not come back; the alarm step's own command, read
+  out of the workflow and run with stand-ins for the site, for GitHub's
+  list of issues and for `gh` — once exactly as the workflow writes it,
+  which holds it to ten looks half a minute apart and three tries of a
+  minute each; and the wiring, held whole. 156 deliberate breaks of the
+  wiring and the logic are each caught by a test (three of them got past
+  the tests first written for the second review's fixes, and showed what
+  those tests did not hold). That GitHub hands an issue's words back as
+  they were sent, which "the same words" rests on, was checked against
+  the real thing: the price alert of 30 Nov (issue 112), written again
+  from the same data, is byte for byte what GitHub has stored.
+
+  Whether GitHub runs such a job is not something a test here can run,
+  so its parts were run on GitHub's own runners, with stand-ins for the
+  two jobs before it (pull request 110, in temporary workflows since
+  removed):
 
   - in a workflow started directly (run 46468458943): publishing fails,
     so the check is skipped, and the alarm runs; the check fails, and the
@@ -816,23 +849,37 @@ in the browser:
     not hand the right on is refused by GitHub before any job runs (run
     46468458960, "startup failure"): this is why refresh.yml hands it
     on, for without that line the whole refresh would be refused;
-  - a step that runs only after a failed step did run after one, and did
-    not after none;
-  - the program itself, on a real runner, looked at the real page, asked
-    the real GitHub whether the day's alarm had been raised, and called
-    `gh issue create` with the right title, file and repository — `gh`
-    being a stand-in that time, so that no issue was opened.
+  - the program, on a real runner (run 46681041145; two small changes
+    made after it — a last look for the issue after the third try, and
+    Node's reason in the log when `gh` cannot be run — have not been on
+    one), looked at the real page three times, two seconds apart, was
+    answered by the real GitHub that nothing of the kind had been said
+    that day, and
+    called `gh issue create` with the right title, file and repository —
+    `gh` being a stand-in, so that no issue was opened. Run exactly as
+    the job writes it, it said it would keep to ten looks half a minute
+    apart and three tries of a minute each, and stopped at the first
+    look: the page had caught up;
+  - in the same run, with a stand-in `gh` that failed every time: three
+    tries, the step red, and then the job's last step, copied word for
+    word, ran and called `gh` with its title, its words and the
+    repository. And with a stand-in `gh` that did not come back: each of
+    the three tries was stopped when its time was up (three seconds
+    there, where the job gives a minute), and the step ended red twelve
+    seconds after the alarm was raised.
 
   In the first of those runs an earlier form of the program, followed by
   a `gh issue create` of the same form, did open one issue, marked as a
   test (issue 111, closed at once): the token, the right and the call
   work.
 
-  Not exercised: the real job after a real failure; a run that is
-  cancelled (the alarm is written not to run then, by GitHub's own
-  account of `failure()`); the last step with the real `gh`; and whether
-  an issue's notification reaches the owner's phone, which only the
-  owner can see.
+  Not exercised on GitHub: the real job after a real failure; the real
+  `gh` called by the program as it now is, and by the last step; the
+  whole five-minute watch; the answer "said already" from the real
+  GitHub (there was no such issue to find); a run that is cancelled (the
+  alarm is written not to run then, by GitHub's own account of
+  `failure()`); and whether an issue's notification reaches the owner's
+  phone, which only the owner can see.
 
   One thing went wrong on the way, and changed the tests. The last step
   was first written on one line, with a colon and a space inside it
@@ -842,26 +889,62 @@ in the browser:
   goes line by line, took the line for a command. It was caught here by
   a second look, not by a test. So every workflow file is now parsed by
   a YAML parser in the tests (`yaml`, a new development dependency), and
-  what the reader makes of each job and step is compared with what the
-  parser makes of it.
+  for deploy.yml and refresh.yml what the reader makes of each job and
+  step is compared with what the parser makes of it.
 
-  An independent review (two reviewers; each of nine findings challenged
-  by a third) found no realistic way for a page that is behind to go
-  unreported, and none for the change to stop a refresh or a deployment.
-  What it did find is in the paragraphs above: two issues for one
-  failure, an alarm half a minute before a waiting deployment put the
-  page right, one try and nothing behind it, old prices spoken of when
-  only the page had changed, a title too like a price alert's, a first
-  rehearsal that had left the called workflow out.
+  It was reviewed twice, independently, before it was merged. The first
+  review (two reviewers, 24 findings; the nine rated medium were each
+  challenged by a third reviewer, stood, and were rated low) found no
+  realistic way for a page that is behind to go unreported, and none for
+  the change to stop a refresh or a deployment. What it did find: two
+  issues for one failure, an alarm half a minute before a waiting
+  deployment put the page right, one try and nothing behind it, old
+  prices spoken of when only the page had changed, a title too like a
+  price alert's, a first rehearsal that had left the called workflow
+  out. The second, of the rework (two reviewers, 13 findings; the seven
+  rated medium were each challenged by a third reviewer and stood, two
+  of them rated low), again found nothing that would stop a refresh or a
+  deployment. It found the once-a-day rule described above; a `gh` that
+  could hang with no limit; a run that failed before its build spoken of
+  at once; "a change to the page" claimed where there may have been
+  none; tests that would not have noticed a `gh` whose failure was
+  ignored, a watch cut short, or words taken from an earlier look; and
+  sentences in this entry that said more than the rehearsals had shown.
+  All of it is answered above. A third, narrower check of those fixes (9
+  Dec; two reviewers, seven findings, all rated low) found no way for a
+  page that is behind to go unreported. Two of its points changed the
+  program (a last look for the issue after the third try; Node's reason
+  in the log when `gh` cannot be run at all); the others are in the list
+  below.
 
   Left as they are:
 
-  - A refresh that fails before it has saved anything is red and raises
-    no alarm, and neither does a day on which no refresh starts at all.
-    The alarm is for a run that got as far as publishing.
+  - A refresh that fails before its deployment starts — in practice,
+    before it has saved anything — is red and raises no alarm, and
+    neither does a day on which no refresh starts at all. The alarm is
+    for a run that got as far as publishing.
   - A job that GitHub itself stops at its time limit ends "cancelled",
-    which is not an alarm; and until it is stopped (six hours) a hung
-    publishing job holds the queue.
+    which is not an alarm, and that goes for the alarm's own job; until
+    it is stopped (six hours) a hung publishing job holds the queue.
+  - The alarm knows the branch as it was when its job started. Prices
+    collected while it watches the page are not in its words; if the run
+    that collected them fails too, that run's alarm says so.
+  - When the alarm's own install fails, the last step speaks at once,
+    and each time: it does not watch the page first, and does not know
+    what has been said already.
+  - A second failure on the same day that has nothing new to say — the
+    same kind, the same prices on the page, nothing collected since — is
+    not said again, even if the first issue was closed in between. Two
+    runs of one failure both speak when what each read differs (a page
+    that could not be read, for two different reasons), each saying what
+    it saw.
+  - After a run that failed before its build, a deployment that was
+    already waiting may build in the seconds before the alarm starts to
+    watch. Its copy is as good, and is not taken for it: the alarm is
+    then raised for a page that is right.
+  - When GitHub cannot be asked whether an issue is there, the alarm
+    takes it not to be: after a try that had opened the issue and lost
+    the answer, that is a second issue, the same as the first.
   - Nothing closes the issue, or says when the page is right again: the
     next refresh puts the page right, and the dashboard shows when its
     data is from.

@@ -531,7 +531,7 @@ describe("the refresh workflow keeps no logic of its own", () => {
     // Whether the job runs is GitHub's to decide, from `needs` and `if`, so
     // that is not something a test here can run. What is held is the wiring.
     // (What was seen of it on GitHub's own runners before it was merged, and
-    // what was not, is in AUDIT.md, 30 Nov 2026.)
+    // what was not, is in AUDIT.md, 9 Dec 2026.)
     const alarm = readJob("deploy.yml", "alarm");
     expect(alarm.keys).toEqual({ needs: "[publish, verify]", if: "failure()", "runs-on": "ubuntu-latest", permissions: "", steps: "" });
     // The job's own settings whole, comments aside. `failure()`, not
