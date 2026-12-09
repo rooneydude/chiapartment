@@ -335,19 +335,31 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
     // that has them again, is no news. (On the record to 8 Dec 2026 every
     // run in which a building's listings went from no date to a date was
     // one of those: the tracker reading the site another way.)
+    //
+    // Rows that share one key in a run — a plan listed twice with no unit
+    // numbers — cannot be told apart from one run to the next, so nothing is
+    // made of them here: which of the two a day belonged to cannot be said.
     if (leaseStart !== null) {
+      const listedOnce = new Set<string>();
+      const listedTwice = new Set<string>();
+      for (const u of pair.curr.units) {
+        const key = listingKey(u);
+        (listedOnce.has(key) ? listedTwice : listedOnce).add(key);
+      }
       for (const u of pair.curr.units) {
         if (focusBeds !== null && !focusBeds.includes(u.beds)) continue;
         const fit = startFit(u, pair.curr.timestamp, leaseStart);
         if (!isNearStart(fit)) continue;
         const key = listingKey(u);
+        if (listedTwice.has(key)) continue;
         let listedBefore = false;
         let was: { unit: UnitListing; asOf: string } | null = null;
         for (let i = okRuns.length - 2; i >= 0 && was === null; i--) {
-          const then = okRuns[i]!.units.find((x) => listingKey(x) === key);
-          if (!then) break; // not listed then: whatever came before is another listing
+          const then = okRuns[i]!.units.filter((x) => listingKey(x) === key);
+          // Not listed then — or listed twice, and which row was this one cannot be said: whatever came before is another listing.
+          if (then.length !== 1) break;
           listedBefore = true;
-          if (startFit(then, pair.curr.timestamp, leaseStart).moveInDay !== null) was = { unit: then, asOf: okRuns[i]!.timestamp };
+          if (startFit(then[0]!, pair.curr.timestamp, leaseStart).moveInDay !== null) was = { unit: then[0]!, asOf: okRuns[i]!.timestamp };
         }
         if (!listedBefore) continue; // not listed in the run before: a new listing, said as one
         if (was !== null && startFit(was.unit, pair.curr.timestamp, leaseStart).daysBefore === fit.daysBefore) continue;

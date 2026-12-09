@@ -581,6 +581,24 @@ describe("listings near the day the lease is to start", () => {
     ]);
   });
 
+  it("makes nothing, by nearness, of two listings that share one key", () => {
+    // A plan listed twice with no unit numbers: two rows under one key, which cannot be told apart from run to run.
+    const row = (availableDate: string): UnitListing => ({ ...unit(null, 0, 2500, "Studio"), availableDate, availableNow: false });
+    // A second row of the plan appears, free on another day near the start. Which row a day belongs to cannot be
+    // said, so no apartment's day has "moved".
+    expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9))]), snap(at(-59), [row(day(-9)), row(day(-3))])]).markdown).toBeNull();
+    // One of two rows goes, and the one that is left has another day: the same.
+    expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9)), row(day(-3))]), snap(at(-59), [row(day(-5))])]).markdown).toBeNull();
+    // An apartment that can be told apart is not held back by such rows beside it.
+    const twins = [row(day(-9)), row(day(-9))];
+    const r = buildAlerts(WITH, [snap(at(-60), [...twins, dated("101", 0, 2500, day(-45))]), snap(at(-59), [...twins, dated("101", 0, 2500, day(-9))])]);
+    expect(r.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(r.nearStart).toBe(1);
+    expect(r.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in Jun 4, 2027 → **Jul 10, 2027** · 🎯 9 days before your start",
+    ]);
+  });
+
   it("raises the alert for a date that moves within reach of the day, and not for one that leaves it", () => {
     const within = buildAlerts(WITH, [snap(at(-60), [dated("202", 2, 4700, day(-12))]), snap(at(-59), [dated("202", 2, 4700, day(-5))])]);
     expect(within.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
