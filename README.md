@@ -39,10 +39,14 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   or after 8 am does it, and the others find it done and end in a few
   seconds, green. "Done" is a snapshot of every building taken since 8
   that morning, whether each could be read or not: a site that refuses
-  the tracker is asked again the next day, not every hour. A scheduled
-  refresh that fails before it has saved anything is tried again, each
-  time after a longer wait, seven times in a day at most. Runs take
-  turns, and none is cancelled for arriving while another is at work.
+  the tracker is asked again the next day, not every hour. The one
+  exception is a refresh that read none of the buildings with no site
+  refusing — a dead network, a broken scraper: its run ends red, and it
+  is tried once more about an hour later, and not a third time that day.
+  A scheduled refresh that fails before it has saved anything is tried
+  again, each time after a longer wait, seven times in a day at most.
+  Runs take turns, and none is cancelled for arriving while another is
+  at work.
   Also on demand via the **Refresh prices** workflow in the Actions tab (or
   `npm run refresh` locally, `-- --commit` to also commit). A commit that
   changes `.github/refresh-trigger` on the published branch starts one too
@@ -64,22 +68,24 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   deployment a second job — outside that queue — looks at the live site
   and fails, saying what it found, unless the page is the copy that was
   just built, or a later one, and holds the newest snapshot on the branch
-  (`scraper/src/verify-live.ts`). A green run therefore means the page
-  shows the newest data there is. A red **publish** job means publishing
-  was not confirmed and the check has not looked at the page, which is
-  most likely unchanged; a red **verify** job means the page is behind or
-  could not be read. Neither ever means that data was lost: every snapshot
-  is committed before anything is deployed, and the next deployment
-  publishes all of them. When either job fails, the run's last job, the
-  page alarm, tells the owner. It watches the page for five minutes, in
-  case another deployment is on its way; if the page has not caught up by
-  then, it opens an issue titled "Tracker problem …" that says what
-  happened, what the page shows, and that nothing is lost
-  (`scraper/src/page-alarm.ts`). It does not say the same thing twice in
-  a day (one failure often shows in two runs), but anything else it has
-  to say — other prices that could not be shown, another kind of failure
-  — it says. An issue reaches a phone where the owner has the GitHub app
-  and watches the repository, as the price alerts do.
+  (`scraper/src/verify-live.ts`). A green run that published therefore
+  means the page shows the newest data there is. (Most runs publish
+  nothing: an hourly run that finds the day's refresh done ends green in
+  seconds, and has not looked at the page.) A red **publish** job means
+  publishing was not confirmed and the check has not looked at the page,
+  which is most likely unchanged; a red **verify** job means the page is
+  behind or could not be read. Neither ever means that data was lost:
+  every snapshot is committed before anything is deployed, and the next
+  deployment publishes all of them. When either job fails, the run's
+  last job, the page alarm, tells the owner. It watches the page for
+  five minutes, in case another deployment is on its way; if the page
+  has not caught up by then, it opens an issue titled "Tracker problem
+  …" that says what happened, what the page shows, and that nothing is
+  lost (`scraper/src/page-alarm.ts`). It does not say the same thing
+  twice in a day (one failure often shows in two runs), but anything
+  else it has to say — other prices that could not be shown, another
+  kind of failure — it says. An issue reaches a phone where the owner
+  has the GitHub app and watches the repository, as the price alerts do.
 - **Weekday brief.** Compiled at build time as
   [`brief.json`](https://rooneydude.github.io/chiapartment/data/brief.json)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
@@ -124,11 +130,14 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   move-in date how many days early or late it is, can put the closest
   first, and gives the last day of a lease of each length. The price
   alert marks a new listing, a price drop or a changed move-in date on
-  an apartment free near that day, and a move-in date that changes on
-  such an apartment raises the alert by itself. A reader can set another
-  day on the dashboard; it is kept in that browser, and the alert goes
-  on using the tracker's. Once the day has passed nothing is held
-  against it.
+  an apartment free near that day, and counts the apartments so marked.
+  An apartment whose move-in day comes within reach of that day — a
+  date that moved, or one the site gives for the first time — raises
+  the alert by itself; the passing of time does not, nor does a date
+  that goes missing for a run and comes back as it was. A reader can
+  set another day on the dashboard; it is kept in that browser and used
+  there until it has passed, and the alert goes on using the tracker's.
+  Once the day has passed nothing is held against it.
 - **Like-for-like changes.** A price change is only a price change when the
   two prices are comparable. If the site merely switches which lease length
   it headlines, the old term's price is looked up in the new lease table;

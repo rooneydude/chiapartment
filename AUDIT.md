@@ -974,9 +974,14 @@ in the browser:
   of every building taken since 8 that morning — whether each building
   could be read or not, so that a site which refuses the tracker is
   asked again the next day and not every hour. A snapshot of only some
-  buildings (a manual run for two of them) is not the day's refresh. A
-  run somebody asked for, by hand or with the trigger file, is always
-  due.
+  buildings (a manual run for two of them) is not the day's refresh. Nor
+  is one that read none of the buildings with no site refusing the
+  tracker: that is a dead network or a broken scraper, not a morning's
+  reading. Its run ends red, so the next try waits its hour like any
+  other failed one, and after a second such snapshot nothing more is
+  tried until the next morning. (Where a site did refuse, nothing is
+  tried again that day: a refusal is recorded, not argued with.) A run
+  somebody asked for, by hand or with the trigger file, is always due.
 
   If a scheduled refresh fails before it has saved anything, the next
   try waits about an hour, the one after it two, and so on: seven tries
@@ -1036,16 +1041,13 @@ in the browser:
   than asked for — and so how soon after 8 the refresh lands. The runs'
   start times are the measure.
 
-  Left as it is: a morning on which no building at all can be read still
-  counts as the day's refresh. The run is red, and the price alert names
-  the buildings that failed (one that a site's bot protection refused,
-  from the second time on); it is not tried again that day unless
-  somebody asks. A refresh whose prices were saved but could not be
-  published is not published again by the hourly runs: the page alarm
-  says so, and the next day's refresh publishes everything. And the
-  queue of deployments still holds one waiting (24 Nov, above):
-  deployments are one or two a day, and `queue: max` has been seen at
-  work on a whole run's queue, not on one job's.
+  Left as it is: a refresh whose prices were saved but could not be
+  published is not published again by the hourly runs, which find the
+  day's refresh done: the page alarm says so, and the next day's refresh
+  publishes everything. And the queue of deployments still holds one
+  waiting (24 Nov, above): deployments are one or two a day, and
+  `queue: max` has been seen at work on a whole run's queue, not on one
+  job's.
 
 - **9 Dec 2026 — the tracker knows the day the lease is to start.** The
   owner's lease is to start on 19 Jul 2027 (`focus.leaseStart` in
@@ -1062,12 +1064,15 @@ in the browser:
   closest first, and gives the last day of a lease of each length (12
   months from 19 Jul 2027 run to 18 Jul 2028). The price alert marks
   (🎯) a new listing, a price drop or a changed move-in date on an
-  apartment free near the day, puts those lines first and counts them in
-  its title; a move-in date that changes on such an apartment raises the
-  alert by itself, which no other date change does. A reader can set
-  another day on the dashboard: it is kept in that browser, and the
-  panel says that the phone alert goes on using the tracker's. Once the
-  day has passed, nothing is held against it.
+  apartment free near the day, puts those lines first and counts the
+  apartments so marked in its title. An apartment whose move-in day
+  comes within reach of the day — a date that moved, or one the site
+  gives for the first time — raises the alert by itself, which no other
+  date change does; the passing of time raises nothing. A reader can set
+  another day on the dashboard: it is kept in that browser and used
+  there until it has passed, and the panel says that the phone alert
+  goes on using the tracker's. Once the day has passed, nothing is held
+  against it.
 
   When listings for that day should appear. No site prices a July
   move-in in December: a building lists an apartment some weeks before
@@ -1115,8 +1120,8 @@ in the browser:
   day, today or later, is taken now, and the field keeps its place while
   it is typed in.
 
-  How it was checked. 39 new tests (512 with the rest) and five new
-  ones in a browser (19): the panel read against the compiled data;
+  How it was checked. 39 new tests and five new ones in a browser: the
+  panel read against the compiled data;
   the sentence about when to expect listings, rendered from a known
   record, on the day it names and the day before; a day typed key by
   key; a tracker that names no day; the day itself and the day after; a
@@ -1134,6 +1139,105 @@ in the browser:
   equally close are put in order of advertised rent, not of the 12-month
   price. The reader's own day does not reach the phone alert, which is
   written by the scheduled job and cannot know it.
+
+- **9 Dec 2026 — a last independent look at the three changes before the
+  merge.** The page alarm, the hourly schedule and the lease-start view
+  were written one after another on one branch, so the whole was read
+  once more by two reviewers who had seen none of it — one on the
+  schedule, one on the lease-start view — each told to try to break it
+  on the real data. They named twelve faults. The four they rated
+  highest were each handed to another reviewer to refute; none was
+  refuted, though three were judged slighter than first rated.
+
+  Changed because of it.
+
+  - The phone alert said nothing when an apartment that was already
+    listed was first given a move-in date near the start day: to the
+    tracker a date that appears is not a date that changed. It raises
+    the alert now, with a line of its own ("move-in not given → Jul 12,
+    2027"). Where that can happen today is narrower than the review
+    took it to be. Its counts (43 such events at Old Town Park III, 26
+    each at I and II, 20 at Stead 220) turned out, run by run, to be
+    the tracker itself reading the sites another way: on 3 Aug, 8 Sep
+    and 15–19 Nov. Under the present scraper, in the 22 readings since
+    19 Nov, every listing at five of the six buildings has a move-in day
+    or "now"; only Stead 220 lists rows with none — its three penthouse
+    rows, one of them a studio. So the new line is for those and for
+    whatever is listed that way next spring. And a date that goes
+    missing for a run and comes back as it was is not news: "what it
+    was" is the last day the tracker had for the apartment while it
+    stayed listed, not only the run before's.
+  - The alert's title counted marked lines, so an apartment with a price
+    drop and a changed date was two "near your start date". It counts
+    apartments.
+  - A move-in date that merely arrived (free on the 23rd, and on the
+    23rd the site says "now") raised the alert by itself. Time passing
+    raises nothing now; the line still rides along when something else
+    raises the alert.
+  - A reader's own start day that had passed went on hiding the
+    tracker's, on the panel and in every building's table. The page
+    goes back to the tracker's day once the reader's has passed; and
+    where it is the tracker's day that has passed, the note no longer
+    says that the phone alert goes by it.
+  - Under a lease table, the day a lease would begin was called "the day
+    of this snapshot" when it was the reader's today, and "this
+    apartment's move-in date" when that date had already come. Each is
+    called what it is.
+  - A morning on which no building could be read counted as the day's
+    refresh. It no longer does, unless a site refused the tracker (the
+    entry on the schedule, above).
+  - What the first job had to assume on the way to its answer (GitHub
+    could not be asked; the list of buildings could not be read) was
+    said in the log only. It is a warning on the run now, and a line on
+    its summary page.
+
+  Left as it is, and why.
+
+  - A refresh that is saved but not published is not republished by the
+    hourly runs (above). The page alarm tells the owner, nothing is
+    lost, and the next refresh publishes it. Having the hourly runs
+    republish is a change to how deployments queue, better made on its
+    own than at the end of this one.
+  - When GitHub cannot be asked how many runs failed, none is assumed
+    to have, so a refresh that fails before saving anything is then
+    tried again by the next run GitHub starts; and a run that was
+    cancelled or timed out is not counted as failed. Both err on the
+    side of trying again.
+  - The first job reads the branch as it is, and the scrape job after it
+    the commit the run started from. They differ only if something lands
+    on the branch in the seconds between, and then the commit step
+    merges or stops, as it does for any two runs.
+  - The first job can itself fail to start (GitHub's checkout, the
+    download of Node). That run is red and counts as a failed try: the
+    next waits its hour.
+  - An apartment that moves out of reach of the start day raises
+    nothing. Its changed date rides along with the next alert, without
+    the mark.
+  - When the tracker itself begins to read a building's move-in dates (a
+    change to the scraper), every apartment near the day gets a "not
+    given →" line, once.
+
+  How it was checked. 14 more tests (526 in all) and two more in a
+  browser (21). Of 52 deliberate breaks of these fixes, 50 failed a test
+  at once; the other two showed tests that held too little (which run's
+  day the new line speaks of; which earlier day counts when a date goes
+  missing), and all 52 fail now. Two things were replayed on the real
+  record of 146 snapshots. The first job's new rule was run beside the
+  old one at 584 moments — a minute, an hour, four hours and twelve
+  hours after each snapshot — and gave the same answer every time, as it
+  should on a record in which every refresh read at least one building.
+  And the alert was run after each of the 145 later snapshots with a
+  start day ten days ahead of it, so that whatever was free then counted
+  as near. The rule as it stood before this review would have raised the
+  alert for nearness alone 3 times, twice for a date that had merely
+  arrived (Old Town Park III #0808 on 23 Nov, #0901 on 26 Nov). The rule
+  as it is now: 8 times. One is a date that really moved (The Leo #1307,
+  9 Oct; the old rule had it too). Two are the scraper beginning to read
+  a building's dates (The Leo on 8 Sep, two lines; every building on 15
+  Nov, twelve). Five are the previous scraper recording a day for an Old
+  Town Park apartment it had recorded none for. None is from the present
+  scraper's three weeks. Without the look back to the last day the
+  tracker had, it would have been 10.
 
 ---
 

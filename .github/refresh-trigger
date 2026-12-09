@@ -1,2 +1,2 @@
-# 2026-12-09: first refresh whose deployment can tell the owner when the page is behind
+# 2026-12-09: first refresh with the page alarm, the hourly schedule and the lease-start view
 # (no flags: scrape all buildings)
