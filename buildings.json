@@ -5,7 +5,8 @@
       0,
       2
     ],
-    "compareLeaseTermMonths": 12
+    "compareLeaseTermMonths": 12,
+    "leaseStart": "2027-07-19"
   },
   "skyline": {
     "clusterRadiusM": 1000,

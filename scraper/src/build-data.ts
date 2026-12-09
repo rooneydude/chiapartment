@@ -9,6 +9,7 @@ import {
   listingKey,
   priorChicagoDayRun,
 } from "../../shared/src/delta";
+import { listingLeads } from "../../shared/src/leaseStart";
 import { comparePrices, uniformReprice } from "../../shared/src/listing";
 import {
   SnapshotSchema,
@@ -377,6 +378,13 @@ export function buildData(root: string): void {
 
     const methodChanges = findMethodChanges(okRuns);
     if (methodChanges.length > 0) history.methodChanges = methodChanges;
+
+    // How far ahead of its move-in day this building has listed an apartment,
+    // as far as the runs show it: what tells the owner when listings for the
+    // day their lease is to start should appear. Left out while no run has
+    // recorded a move-in day at all.
+    const lead = listingLeads(okRuns);
+    if (lead.since !== null) history.listingLead = lead;
 
     const latest = okRuns[okRuns.length - 1];
     const prev = okRuns[okRuns.length - 2];

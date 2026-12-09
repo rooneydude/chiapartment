@@ -35,3 +35,8 @@ export function daysBetween(from: string, to: string): number {
   const b = Date.parse(`${to}T00:00:00Z`);
   return Math.round((b - a) / 86400e3);
 }
+
+/** The ISO day `days` whole days after `isoDay` (before it, when negative). */
+export function addDays(isoDay: string, days: number): string {
+  return new Date(Date.parse(`${isoDay}T00:00:00Z`) + days * 86400e3).toISOString().slice(0, 10);
+}
