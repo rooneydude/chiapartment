@@ -107,7 +107,7 @@ try {
       else process.stdout.write(line);
       break;
     }
-    // The deploy workflow's last job: does the site serve what was just deployed?
+    // The deploy workflow's check: does the site serve what was just deployed?
     case "verify-live": {
       const { DEFAULT_ATTEMPTS, DEFAULT_TIMEOUT_MS, DEFAULT_WAIT_MS, describeCopy, instant, liveDataUrl, staleSiteMessage, verifyLive } = await import(
         "./verify-live"
@@ -164,6 +164,37 @@ try {
       if (!hasAlerts) process.exit(0);
       break;
     }
+    // The deploy workflow's last job, the page alarm, which runs when
+    // publishing or the check after it failed: it watches the page for a few
+    // minutes and, unless the page catches up or the same has been said
+    // already today, opens the issue that tells the owner. Exit 0 in each of
+    // those cases; non-zero if the issue could not be opened, and when it is
+    // called wrongly (a flag it does not know, a hand-over that does not say
+    // how the two jobs ended, or in which neither failed).
+    case "page-alarm": {
+      const { DEFAULT_LOOKS, DEFAULT_WAIT_MS, GH_TIMEOUT_MS, runPageAlarm } = await import("./page-alarm");
+      const { DEFAULT_TIMEOUT_MS } = await import("./verify-live");
+      const known = ["out", "looks", "wait-ms", "timeout-ms", "retry-ms", "try-ms"];
+      for (const name of flags.keys()) {
+        if (!known.includes(name)) throw new Error(`page-alarm does not know --${name}. It takes ${known.map((k) => `--${k}=…`).join(", ")}.`);
+      }
+      // Where the issue's words are written. Not given, or given without a
+      // folder, is refused: the words would land where nothing looks for them.
+      const outFlag = flags.get("out");
+      if (typeof outFlag !== "string" || outFlag.trim() === "") throw new Error("page-alarm needs a folder to write the issue's words into, written like this: --out=/some/folder");
+      // For rehearsals: one pause, in place of the two the job keeps before
+      // the second and the third try at opening the issue.
+      const retryMs = flags.get("retry-ms") === undefined ? null : numberFlag("retry-ms", 15_000, 0, 600_000);
+      await runPageAlarm(root, outFlag, process.env, {
+        looks: numberFlag("looks", DEFAULT_LOOKS, 1, 60),
+        waitMs: numberFlag("wait-ms", DEFAULT_WAIT_MS, 0, 600_000),
+        timeoutMs: numberFlag("timeout-ms", DEFAULT_TIMEOUT_MS, 1, 120_000),
+        // Also for rehearsals: how long one try at opening the issue may take.
+        tryMs: numberFlag("try-ms", GH_TIMEOUT_MS, 1, 600_000),
+        ...(retryMs === null ? {} : { pausesMs: [retryMs, retryMs] }),
+      });
+      break;
+    }
     case "unitmap": {
       const { generateUnitmaps } = await import("./unitmap");
       const buildingsFlag = flags.get("buildings");
@@ -178,7 +209,7 @@ try {
     }
     default:
       console.error(
-        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--wait-ms=n] [--timeout-ms=n]`,
+        `Usage: tsx scraper/src/cli.ts <refresh|build-data|skyline|unitmap|alerts|ci-flags|built-at|verify-live|page-alarm> [--fixtures] [--capture] [--commit] [--buildings=a,b] [--out=dir] [--attempts=n] [--looks=n] [--wait-ms=n] [--timeout-ms=n] [--retry-ms=n] [--try-ms=n]`,
       );
       process.exit(2);
   }

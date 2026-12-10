@@ -1,9 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { chicagoDate } from "../../shared/src/time";
 import { SnapshotSchema, type BuildingHistory, type CompiledConfig, type Snapshot } from "../../shared/src/types";
+import { FALLBACK_TITLE } from "../src/page-alarm";
 import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type Step } from "./helpers/workflow";
 
 /**
@@ -29,6 +31,8 @@ import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type S
  */
 
 const SCRAPE_JOB = jobSteps("refresh.yml", "scrape");
+/** The refresh workflow's first job has one step of our own. */
+const DUE = "Is the day's refresh still to do?";
 const BROWSER = "Does any building need a browser?";
 const FLAGS = "Resolve flags (inputs or trigger file)";
 const SCRAPE = "Scrape";
@@ -39,6 +43,8 @@ const BUILT = "Note what was built";
 const PAUSE = "Give GitHub a moment to list the archive";
 const WAIT = "Wait before publishing a second time";
 const LIVE = "The site serves what was deployed";
+const ALARM = "Tell the owner the page is behind";
+const FALLBACK = "If the alert could not be written, say that much";
 
 /** What a stand-in site was asked: the path, the rest of the address, a header the check sends, and when. */
 interface Asked {
@@ -165,6 +171,47 @@ function standInForSleep(p: Project): { path: string; slept: string } {
   return { path: bin, slept: join(p.temp, "slept.txt") };
 }
 
+/**
+ * A stand-in for `gh` that writes down every call, one after another, and
+ * answers as `gh issue create` does: with the new issue's address. With
+ * GH_FAILS set it fails instead, as `gh` does: those words on its error
+ * stream, and a status that is not 0. With GH_HANGS set it does not come
+ * back (for ten seconds, which is longer than anything here waits).
+ */
+function standInForGhThatCounts(p: Project): { path: string; called: string; calls: () => string[][] } {
+  const bin = join(p.root, ".stand-in-gh-counting");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    '#!/usr/bin/env bash\n{ printf -- "--- token=%s\\n" "$GH_TOKEN"; printf "%s\\n" "$@"; } >> "$GH_CALLED"\nif [ -n "$GH_HANGS" ]; then exec sleep 10; fi\nif [ -n "$GH_FAILS" ]; then echo "$GH_FAILS" >&2; exit 1; fi\necho "https://github.com/example/tracker/issues/121"\n',
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const called = join(p.temp, "gh-calls.txt");
+  const calls = (): string[][] =>
+    existsSync(called)
+      ? readFileSync(called, "utf8")
+          .split(/^--- /m)
+          .filter((call) => call !== "")
+          .map((call) => call.trimEnd().split("\n"))
+      : [];
+  return { path: bin, called, calls };
+}
+
+/** A stand-in for GitHub's list of issues: answers every request with this list, and writes down what was asked. */
+function serveIssues(issues: unknown[]): Promise<{ url: string; asked: string[]; close: () => Promise<void> }> {
+  const asked: string[] = [];
+  const server: Server = createServer((req, res) => {
+    asked.push(req.url ?? "");
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(issues));
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      resolve({ url: `http://127.0.0.1:${port}`, asked, close: () => new Promise<void>((done) => server.close(() => done())) });
+    });
+  });
+}
+
 /** A stand-in for the `gh` program that only writes down how it was called. */
 function standInForGh(p: Project): { path: string; called: string } {
   const bin = join(p.root, ".stand-in");
@@ -236,24 +283,46 @@ describe("the refresh workflow keeps no logic of its own", () => {
     }
   });
 
-  it("has three jobs, none conditional but the alarm", () => {
-    expect(jobNames("refresh.yml")).toEqual(["scrape", "deploy", "health"]);
-    // The scrape always runs, on a plain runner; its outputs feed the alarm.
-    expect(readJob("refresh.yml", "scrape").keys).toEqual({ "runs-on": "ubuntu-latest", concurrency: "", outputs: "", steps: "" });
-    // One scrape at a time, never cut short, and the queue is the scrape's
-    // alone: a refresh does not wait for another's deployment or its check.
+  it("has four jobs, and the first decides whether the others run", () => {
+    expect(jobNames("refresh.yml")).toEqual(["due", "scrape", "deploy", "health"]);
     const refreshText = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
-    expect(refreshText).toMatch(/\n  scrape:\n    runs-on: ubuntu-latest\n(?:    #.*\n)*    concurrency:\n      group: refresh\n    outputs:\n/);
-    expect(refreshText).not.toMatch(/^concurrency:/m);
+    // A run is asked for every hour; which of them does the day's refresh is
+    // the first job's to say. And a push starts one only when it changes the
+    // trigger file: every other push to the branch is not a refresh.
+    expect(bare(refreshText)).toContain(
+      '\n  push:\n    branches: [claude/repo-reset-4my0gv, main]\n    paths: [".github/refresh-trigger"]\n  schedule:\n    - cron: "17 * * * *"\n\npermissions:\n',
+    );
+    // What the run may do; then the queue; then the first job. Whole,
+    // comments aside. One refresh RUN at a time, from its first job to its
+    // last, and none cut short: the first job decides from what is on the
+    // branch, so of two runs GitHub starts together the second has to wait
+    // until the first has committed its snapshot, or both would scrape.
+    // Every run that arrives meanwhile waits its turn (`queue: max`): left
+    // to itself GitHub keeps one waiting and ends the others "cancelled".
+    // No job has a queue of its own (the same name on a run and on one of
+    // its jobs would have the job wait for its own run).
+    expect(bare(refreshText)).toContain(
+      "\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\nconcurrency:\n  group: refresh\n  queue: max\n\njobs:\n  due:\n",
+    );
+    expect(refreshText.match(/^ *concurrency:.*$/gm)).toEqual(["concurrency:"]);
     expect(refreshText).not.toContain("cancel-in-progress");
-    // The site is rebuilt after every scrape, by the deploy workflow.
+    // The scrape runs when the first job says a refresh is due, and only
+    // then; its outputs feed the last job.
+    expect(readJob("refresh.yml", "scrape").keys).toEqual({ needs: "due", if: "needs.due.outputs.due == 'true'", "runs-on": "ubuntu-latest", outputs: "", steps: "" });
+    expect(bare(refreshText)).toContain(
+      "\n  scrape:\n    needs: due\n    if: needs.due.outputs.due == 'true'\n    runs-on: ubuntu-latest\n    outputs:\n      ok: ${{ steps.scrape.outputs.ok }}\n      total: ${{ steps.scrape.outputs.total }}\n      failed: ${{ steps.scrape.outputs.failed }}\n    steps:\n",
+    );
+    // The site is rebuilt after every scrape, by the deploy workflow — and
+    // not when there was none: a job is skipped when the job it needs was.
     expect(readJob("refresh.yml", "deploy").keys).toEqual({ needs: "scrape", uses: "./.github/workflows/deploy.yml", permissions: "" });
-    // What the run may do, and what of that it hands the deployment, whole:
-    // without `pages` or `id-token` no try at publishing can work, and a
-    // called workflow may be handed no more than its caller has.
-    expect(refreshText).toContain("\npermissions:\n  contents: write\n  pages: write\n  id-token: write\n  issues: write # price alerts\n\njobs:\n");
+    // What of its rights the run hands the deployment, whole: without
+    // `pages` or `id-token` no try at publishing can work, and a called
+    // workflow may be handed no more than its caller has.
+    // (The fourth is for the alarm at the end of the deployment: a called
+    // workflow whose job asks for a right its caller did not hand on is
+    // refused by GitHub before anything runs, the scrape included.)
     expect(refreshText).toContain(
-      "\n  deploy:\n    needs: scrape\n    uses: ./.github/workflows/deploy.yml\n    permissions:\n      contents: read\n      pages: write\n      id-token: write\n\n",
+      "\n  deploy:\n    needs: scrape\n    uses: ./.github/workflows/deploy.yml\n    permissions:\n      contents: read\n      pages: write\n      id-token: write\n      issues: write # the alarm when the page could not be updated\n\n",
     );
     expect(readJob("refresh.yml", "health").keys).toEqual({
       needs: "scrape",
@@ -261,6 +330,9 @@ describe("the refresh workflow keeps no logic of its own", () => {
       "runs-on": "ubuntu-latest",
       steps: "",
     });
+    // It ends the run red when no building could be read. To the runs that follow, a red scheduled run
+    // is a failed try (refresh-due.mjs): that is what has such a refresh tried again an hour later, not at once.
+    expect(refreshText.trimEnd().endsWith('buildings could be scraped (${{ needs.scrape.outputs.failed }}). See the scrape job\'s summary."\n          exit 1')).toBe(true);
   });
 
   /** The name the site's archive is uploaded under and asked for by, and where the published site's address comes from. */
@@ -272,6 +344,24 @@ describe("the refresh workflow keeps no logic of its own", () => {
   /** The steps of a job that are conditional or may fail without ending it, by id or else by name. */
   const quietOrConditional = (job: { steps: { name: string; keys: Record<string, string> }[] }): string[] =>
     job.steps.filter((s) => "if" in s.keys || "continue-on-error" in s.keys).map((s) => s.keys["id"] ?? s.name);
+
+  /** The page alarm's two steps of our own: the program, which does all of it; and what is said when the program could not. */
+  const TELL_THE_OWNER = 'npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"';
+  const SAY_THAT_MUCH = [
+    "gh issue create \\",
+    `  --title "${FALLBACK_TITLE}" \\`,
+    '  --body "A run could not publish the page, or could not check it, and the step that writes the alert failed as well. What went wrong is on the run\'s page: $RUN_URL" \\',
+    '  --repo "$GITHUB_REPOSITORY"',
+  ].join("\n");
+
+  /** One job of refresh.yml as text, from its name to the next job's, comments included. */
+  const refreshJobText = (job: string): string => {
+    const text = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
+    const start = text.indexOf(`\n  ${job}:\n`);
+    expect(start, `refresh.yml has a job "${job}"`).toBeGreaterThan(-1);
+    const next = text.slice(start + 1).search(/\n  [a-z][\w-]*:\n/);
+    return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
+  };
 
   /** A workflow's text without the lines that are only a comment. */
   const bare = (text: string): string =>
@@ -290,8 +380,38 @@ describe("the refresh workflow keeps no logic of its own", () => {
     return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
   };
 
+  it("every run starts by asking whether the day's refresh is still to do, with nothing installed", () => {
+    // GitHub is asked for a run every hour because it starts them hours
+    // late, and by how much drifts; the first to start at or after 8 in the
+    // morning in Chicago does the refresh. What "done" means is the
+    // program's to say (.github/scripts/refresh-due.mjs, run by its own
+    // test and, with the real scraper, further down). Held here: that the
+    // job runs it, on the branch as it is now, with what it needs to ask
+    // GitHub how many of the day's runs failed — and nothing more.
+    const due = readJob("refresh.yml", "due");
+    expect(due.keys).toEqual({ "runs-on": "ubuntu-latest", permissions: "", outputs: "", steps: "" });
+    expect(bare(refreshJobText("due"))).toContain(
+      "\n  due:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      actions: read # to ask how many of today's scheduled runs have failed\n    outputs:\n      due: ${{ steps.due.outputs.due }}\n    steps:\n",
+    );
+    // No `npm ci`: twenty-three runs in twenty-four end here, and a package
+    // registry that is down must not be why the question cannot be answered.
+    expect(due.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "node .github/scripts/refresh-due.mjs"]);
+    // The branch, not the commit the run started from: a run that waited its
+    // turn has to see the snapshot the run before it committed. And the
+    // job's token stays out of the checkout: only the last step is handed it.
+    expect(due.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}", "persist-credentials": "false" }, { "node-version": "22" }, {}]);
+    expect(due.steps.map((s) => Object.keys(s.env))).toEqual([[], [], ["GH_TOKEN"]]);
+    const ask = stepNamed(due.steps, DUE);
+    expect(ask.keys).toEqual({ name: DUE, id: "due" });
+    // No flags: the clock and the event are the run's own (the program takes others for rehearsals only).
+    expect(ask.run).toBe("node .github/scripts/refresh-due.mjs");
+    expect(ask.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    expect(quietOrConditional(due)).toEqual([]);
+    expect(existsSync(join(REPO, ".github", "scripts", "refresh-due.mjs"))).toBe(true);
+  });
+
   it("the site is built by one command, whose first half this file runs, and then looked at", () => {
-    expect(jobNames("deploy.yml")).toEqual(["publish", "verify"]);
+    expect(jobNames("deploy.yml")).toEqual(["publish", "verify", "alarm"]);
     // Started three ways and no other — by a push to the published branch, by
     // hand, and by the refresh — and allowed three things and no others:
     // without `pages` or `id-token` no try at publishing can work. The top
@@ -468,6 +588,73 @@ describe("the refresh workflow keeps no logic of its own", () => {
     } finally {
       p.remove();
     }
+  });
+
+  it("the page alarm runs when publishing or the check failed, and only then; it alone may open issues", () => {
+    // Whether the job runs is GitHub's to decide, from `needs` and `if`, so
+    // that is not something a test here can run. What is held is the wiring.
+    // (What was seen of it on GitHub's own runners before it was merged, and
+    // what was not, is in AUDIT.md, 9 Dec 2026.)
+    const alarm = readJob("deploy.yml", "alarm");
+    expect(alarm.keys).toEqual({ needs: "[publish, verify]", if: "failure()", "runs-on": "ubuntu-latest", permissions: "", steps: "" });
+    // The job's own settings whole, comments aside. `failure()`, not
+    // `always()`: a run that someone cancelled is not an alarm. To read the
+    // repository and to open issues, and nothing else — asked for by this
+    // job alone, so that the two jobs before it stay without it.
+    expect(bare(jobText("alarm"))).toContain(
+      "\n  alarm:\n    needs: [publish, verify]\n    if: failure()\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n",
+    );
+    expect(bare(jobText("publish"))).not.toContain("issues:");
+    expect(bare(jobText("verify"))).not.toContain("issues:");
+    expect(bare(deployText()).match(/^ *issues: .*$/gm)).toEqual(["      issues: write"]);
+
+    // Its steps, in order, and what each is handed: the branch as it is now
+    // (the newest snapshot on it is what the alarm reports), without the
+    // job's token left in the checkout; Node; the dependencies; the program,
+    // which does all of it; and the step that speaks when one of those
+    // failed.
+    expect(alarm.steps.map((s) => s.keys["uses"] ?? s.run ?? "")).toEqual(["actions/checkout@v4", "actions/setup-node@v4", "npm ci", TELL_THE_OWNER, SAY_THAT_MUCH]);
+    expect(alarm.steps.map((s) => s.with)).toEqual([{ ref: "${{ github.ref_name }}", "persist-credentials": "false" }, { "node-version": "22", cache: "npm" }, {}, {}, {}]);
+    const tell = stepNamed(alarm.steps, ALARM);
+    // No time limit here: the program keeps its own for everything it waits
+    // for (a look, a question to GitHub, a try at opening the issue), about
+    // thirteen minutes if every one runs out.
+    expect(tell.keys).toEqual({ name: ALARM });
+    // One command, with no flag but where to write: how long it watches the
+    // page and how often it tries to open the issue are the program's own.
+    expect(tell.run).toBe(TELL_THE_OWNER);
+    // How the two jobs ended, when this run's copy was built and where the
+    // site is — each from the job that knows it — and the run's own address,
+    // for the person who wants the details.
+    expect(tell.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      PUBLISH: "${{ needs.publish.result }}",
+      VERIFY: "${{ needs.verify.result }}",
+      BUILT_AT: "${{ needs.publish.outputs.built_at }}",
+      SITE_URL: "${{ needs.publish.outputs.page_url }}",
+      RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+    });
+
+    // An alarm must not be the thing that fails silently. The one
+    // conditional step in the job runs when a step before it failed — the
+    // install, the program, or its three tries at opening the issue — and
+    // says, with `gh` alone, that the page may be behind. Nothing here may
+    // fail quietly: an alarm that could not be raised at all is a red job.
+    expect(quietOrConditional(alarm)).toEqual([FALLBACK]);
+    const sayThatMuch = stepNamed(alarm.steps, FALLBACK);
+    expect(sayThatMuch.keys).toEqual({ name: FALLBACK, if: "failure()" });
+    expect(alarm.steps.indexOf(sayThatMuch)).toBe(alarm.steps.length - 1);
+    expect(sayThatMuch.run).toBe(SAY_THAT_MUCH);
+    expect(sayThatMuch.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+    });
+    expect(alarm.steps.filter((s) => Object.keys(s.env).length > 0).map((s) => s.name)).toEqual([ALARM, FALLBACK]);
+    // Its title is the one the program knows not to take for the day's alarm.
+    expect(SAY_THAT_MUCH).toContain('--title "Tracker problem: the page may be behind, and the alert about it could not be written"');
+
+    expect(scripts["ci:page-alarm"]).toBe("tsx scraper/src/cli.ts page-alarm");
+    expect(readFileSync(join(REPO, "scraper", "src", "cli.ts"), "utf8")).toContain('case "page-alarm": {');
   });
 
   it("deployments wait for one another; none is cancelled while it publishes, and none waits for another's check", () => {
@@ -648,6 +835,10 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     expect(body).toContain("▼$100");
     expect(body).not.toContain("New listings");
     expect(body).not.toContain("Scrape problems");
+    // The foot of every price alert, whole, with the dashboard's address written out.
+    expect(body.trimEnd().split("\n").pop()).toBe(
+      `[Open the dashboard](https://rooneydude.github.io/chiapartment/) · snapshot ${today.timestamp} · weekday brief: [brief.json](https://rooneydude.github.io/chiapartment/data/brief.json)`,
+    );
     expect(readFileSync(gh.called, "utf8").trimEnd().split("\n")).toEqual([
       "token=stand-in-token",
       "issue",
@@ -829,6 +1020,319 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     }
   });
 
+  it("the first job says a refresh is due until the scraper has taken the day's snapshot, and then that there is nothing to do", async () => {
+    const p = project("due");
+    mkdirSync(join(p.root, ".github", "scripts"));
+    copyFileSync(join(REPO, ".github", "scripts", "refresh-due.mjs"), join(p.root, ".github", "scripts", "refresh-due.mjs"));
+    const ask = stepNamed(jobSteps("refresh.yml", "due"), DUE);
+    // No token here, so GitHub is not asked how many runs failed: the program's own test stands in for GitHub.
+    const noToken = { "github.token": "" };
+
+    // A run GitHub started on the schedule, on a branch with no snapshot: due.
+    const first = await p.run(ask, "schedule", noToken);
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.written).toBe("due=true\n");
+    expect(first.stdout).toContain("A refresh is due: no snapshot has been taken yet for ");
+
+    // So the scrape job runs. The real scraper (kept offline) writes the day's snapshot…
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const scrape = await scrapeOffline(p, "schedule", flags);
+    expect(scrape.code, scrape.stderr).toBe(0);
+    expect(snapshots(p)).toHaveLength(1);
+    const file = snapshots(p)[0]!;
+    const taken = readSnapshot(p, file).timestamp;
+
+    // …and the next run GitHub starts finds it. This is the join between the
+    // two programs: the file name and the list of buildings the scraper
+    // writes are what the first job reads.
+    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${taken}` });
+    expect(next.code, next.stderr).toBe(0);
+    expect(next.written).toBe("due=false\n");
+    expect(next.stdout).toContain(`Chicago time (${file}).`);
+    expect(readFileSync(p.summary, "utf8")).toContain("Nothing to do: the refresh for ");
+
+    // A run somebody asked for is due all the same…
+    expect((await p.run(ask, "push", noToken, { append: ` --now=${taken}` })).written).toBe("due=true\n");
+    expect((await p.run(ask, "workflow_dispatch", noToken, { append: ` --now=${taken}` })).written).toBe("due=true\n");
+    // …and so is the first scheduled run of the next morning.
+    const aDayOn = new Date(Date.parse(taken) + 26 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    expect((await p.run(ask, "schedule", noToken, { append: ` --now=${aDayOn}` })).written).toBe("due=true\n");
+  });
+
+  /**
+   * The alarm's step, run as the job runs it, with stand-ins for the site,
+   * for GitHub's list of issues and for `gh`. `today` is the day in Chicago
+   * that the alarm's titles carry.
+   */
+  async function rehearseTheAlarm(name: string, today: string): Promise<void> {
+    const p = project(name);
+    // Two snapshots on the branch, as on 24 Nov 2026, and the site's data compiled from them.
+    const OLD = "2026-11-23T17:01:39Z"; // 11:01 AM in Chicago
+    const NEW = "2026-11-24T23:29:46Z"; // 5:29 PM in Chicago
+    for (const timestamp of [OLD, NEW]) {
+      writeFileSync(join(p.root, "data", "snapshots", `${timestamp.replace(/:/g, "-")}.json`), JSON.stringify({ schemaVersion: 1, timestamp, buildings: [] }));
+    }
+    const build = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(build.code, build.stderr).toBe(0);
+    const dataDir = join(p.root, "web", "public", "data");
+    const config = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as CompiledConfig;
+    const builtAt = config.health!.generated;
+    expect(config.health!.latestSnapshot).toBe(NEW);
+    // The page as it stayed that day: the copy from before, built from the older snapshot.
+    const earlier = new Date(Date.parse(builtAt) - 30 * 3_600_000).toISOString();
+    const before = JSON.stringify({ ...config, health: { ...config.health, generated: earlier, snapshots: 1, latestSnapshot: OLD } });
+
+    const alarm = jobSteps("deploy.yml", "alarm");
+    const tell = stepNamed(alarm, ALARM);
+    const gh = standInForGhThatCounts(p);
+    const title = join(p.temp, "page-alarm-title.txt");
+    const body = join(p.temp, "page-alarm-body.md");
+    const failedCheck = { "needs.publish.result": "success", "needs.verify.result": "failure" };
+    /**
+     * The step, after a run whose publishing failed (so its check was
+     * skipped); `over` changes how the run went. The command is the
+     * workflow's own, with the watching shortened unless `flags` says
+     * otherwise: two looks, a moment apart, where the job waits five
+     * minutes.
+     */
+    const run = (site: string, github: string, over: Record<string, string> = {}, flags = " --looks=2 --wait-ms=20", env: Record<string, string> = {}): Promise<Ran> => {
+      rmSync(gh.called, { force: true });
+      const handed = {
+        "github.token": "stand-in-token",
+        "needs.publish.result": "failure",
+        "needs.verify.result": "skipped",
+        "needs.publish.outputs.built_at": builtAt,
+        "needs.publish.outputs.page_url": site,
+        "github.server_url": "https://github.com",
+        "github.repository": "example/tracker",
+        "github.run_id": "45510402909",
+        ...over,
+      };
+      return p.run(tell, "schedule", handed, { env: { GH_CALLED: gh.called, GITHUB_API_URL: github, ...env }, path: gh.path, append: flags });
+    };
+    const OLD_COPY = `a copy built at ${earlier}, from the snapshot of ${OLD}`;
+
+    const none = await serveIssues([{ number: 109, title: "Price alert 2026-11-29: 1 error", body: "…" }]);
+    const behind = await serveData(dataDir, { "config.json": before });
+    try {
+      // Publishing failed and the page stays on the old copy: it is looked at twice, and one issue is opened, in the owner's words.
+      const failed = await run(behind.url, none.url);
+      expect(failed.code, failed.stderr).toBe(0);
+      expect(behind.asked).toHaveLength(2);
+      // The run's log, whole: what it is held to, each look as it was found, what GitHub answered, the alarm, and what `gh` said.
+      expect(failed.stdout).toBe(
+        [
+          "Up to 2 looks at the page, 0.02 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.",
+          `The page has caught up when it serves this run's copy (built at ${builtAt}) or a later one, with the newest snapshot on the branch (${NEW}).`,
+          `Look 1 of 2: the page serves ${OLD_COPY}.`,
+          "It has not caught up; looking again in 0.02 s, in case a deployment is on its way.",
+          `Look 2 of 2: the page serves ${OLD_COPY}.`,
+          "GitHub was asked whether this has been said already today: it has not.",
+          `Alarm: Tracker problem ${today}: the page could not be updated`,
+          "https://github.com/example/tracker/issues/121",
+          "",
+        ].join("\n"),
+      );
+      expect(gh.calls()).toEqual([["token=stand-in-token", "issue", "create", "--title", `Tracker problem ${today}: the page could not be updated`, "--body-file", body, "--repo", "example/tracker"]]);
+      expect(readFileSync(title, "utf8")).toBe(`Tracker problem ${today}: the page could not be updated`);
+      expect(readFileSync(body, "utf8")).toBe(
+        [
+          "**The apartment page may be behind.** This run could not publish the page.",
+          "",
+          "- **On the page now:** prices collected Nov 23, 11:01 AM, Chicago time.",
+          "- **Newest prices collected:** Nov 24, 5:29 PM, Chicago time. They are saved in the tracker's history: nothing is lost.",
+          "- **What happens next:** the next refresh should publish everything collected so far; there is one every day. There is nothing you need to do. If this alert comes again after it, the tracker needs a look.",
+          "",
+          `[What went wrong, step by step](https://github.com/example/tracker/actions/runs/45510402909) · [Open the dashboard](${behind.url})`,
+          "",
+        ].join("\n"),
+      );
+      // GitHub was asked once whether this had been said already, about this repository.
+      expect(none.asked).toHaveLength(1);
+      expect(none.asked[0]).toMatch(/^\/repos\/example\/tracker\/issues\?state=all&per_page=100&since=/);
+
+      // The same failure shows in a second run (the other run of a merge, say), which would say the same: no second issue.
+      // The issue is as the first run opened it: its title, and its words with that run's own address in the line of links.
+      const said = { number: 121, title: readFileSync(title, "utf8"), body: readFileSync(body, "utf8").replace("/runs/45510402909", "/runs/45510402000") };
+      const told = await serveIssues([said]);
+      try {
+        const second = await run(behind.url, told.url);
+        expect(second.code, second.stderr).toBe(0);
+        expect(second.stdout).toContain("No second alarm: the same has been said already today (issue 121).");
+        expect(gh.calls()).toEqual([]);
+        expect(existsSync(body)).toBe(false); // and nothing left of the alarm before it
+        // Another kind of failure on the same day is not held back by it: the check failed, said by what the page shows.
+        const stale = await run(behind.url, told.url, failedCheck);
+        expect(stale.code, stale.stderr).toBe(0);
+        expect(gh.calls()).toHaveLength(1);
+        expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: the page is not showing the newest prices`);
+      } finally {
+        await told.close();
+      }
+
+      // A `gh` that fails, every time: three tries, and then the step ends red — which is what makes the job's last step speak.
+      const failing = await run(behind.url, none.url, {}, " --looks=1 --retry-ms=20", { GH_FAILS: "HTTP 502: Bad Gateway" });
+      expect(failing.code).toBe(1);
+      expect(gh.calls()).toHaveLength(3);
+      expect(failing.stdout).toContain("then up to 3 tries at opening the issue, 60 s for each, after pauses of 0.02 s and 0.02 s.");
+      expect(failing.stdout).toContain("Opening the issue failed (try 1 of 3): HTTP 502: Bad Gateway\n");
+      expect(failing.stdout).toContain("Opening the issue failed (try 3 of 3): HTTP 502: Bad Gateway\n");
+      expect(failing.stderr).toContain("::error::The issue could not be opened in 3 tries (HTTP 502: Bad Gateway).");
+
+      // A `gh` that does not come back: each try is stopped when its time is up (here a third of a second, where the
+      // job gives a minute), and the step ends red the same way. Nothing `gh` does can hold the step.
+      const began = Date.now();
+      const hanging = await run(behind.url, none.url, {}, " --looks=1 --retry-ms=20 --try-ms=300", { GH_HANGS: "1" });
+      expect(hanging.code).toBe(1);
+      expect(Date.now() - began).toBeLessThan(9_000); // three stand-ins that would each have taken ten seconds
+      expect(gh.calls()).toHaveLength(3);
+      expect(hanging.stdout).toContain("then up to 3 tries at opening the issue, 0.3 s for each, after pauses of 0.02 s and 0.02 s.");
+      expect(hanging.stderr).toContain("::error::The issue could not be opened in 3 tries (gh had not finished after 0.3 s and was stopped).");
+
+      // Asked after a run in which nothing failed, it refuses and opens nothing: the job's condition is broken, not the page.
+      const looked = behind.asked.length;
+      const fine = await run(behind.url, none.url, { "needs.publish.result": "success", "needs.verify.result": "success" });
+      expect(fine.code).toBe(1);
+      expect(fine.stderr).toContain("::error::Neither job failed (publishing: success; the check: success), so there is nothing to raise an alarm about.");
+      // …and so it does when it is not told how a job ended.
+      const untold = await run(behind.url, none.url, { "needs.publish.result": "" });
+      expect(untold.code).toBe(1);
+      expect(untold.stderr).toContain('::error::PUBLISH should say how a job ended (success, failure, cancelled, skipped); it says "".');
+      expect(gh.calls()).toEqual([]);
+      expect(behind.asked).toHaveLength(looked); // neither of those two looked at the page
+
+      // The command's own flags: a mistyped one is refused rather than ignored, and so is a missing folder to write into.
+      const mistyped = await run(behind.url, none.url, {}, " --loks=2");
+      expect(mistyped.code).toBe(1);
+      expect(mistyped.stderr).toContain("::error::page-alarm does not know --loks. It takes --out=…, --looks=…, --wait-ms=…, --timeout-ms=…, --retry-ms=…, --try-ms=….");
+      const tooMany = await run(behind.url, none.url, {}, " --looks=61");
+      expect(tooMany.code).toBe(1);
+      expect(tooMany.stderr).toContain("::error::--looks takes a whole number from 1 to 60, written like this: --looks=10");
+      for (const flags of ["", "--out", "--out=", '--out="$NO_SUCH_VARIABLE"']) {
+        const nowhere = await p.run({ name: "page-alarm", run: `npm run -s ci:page-alarm -- ${flags}`, env: {}, with: {}, keys: {} }, "schedule", {}, { env: { PUBLISH: "failure", VERIFY: "skipped" } });
+        expect(nowhere.code, flags).toBe(1);
+        expect(nowhere.stderr, flags).toContain("::error::page-alarm needs a folder to write the issue's words into, written like this: --out=/some/folder");
+      }
+      expect(behind.asked).toHaveLength(looked);
+    } finally {
+      await behind.close();
+    }
+
+    // The page catches up while it is watched — another deployment got there: no issue.
+    const late = await serveData(dataDir, { "config.json": before }, 1);
+    try {
+      const quiet = await run(late.url, none.url, failedCheck);
+      expect(quiet.code, quiet.stderr).toBe(0);
+      expect(late.asked).toHaveLength(2);
+      expect(quiet.stdout).toContain(`Look 2 of 2: the page serves a copy built at ${builtAt}, from the snapshot of ${NEW}.\nNo alarm: the page has caught up (look 2).\n`);
+      expect(gh.calls()).toEqual([]);
+      expect(existsSync(body)).toBe(false);
+    } finally {
+      await late.close();
+    }
+
+    const current = await serveData(dataDir);
+    try {
+      // The command exactly as the workflow writes it — no flag but where to write — on a page that has caught up. It
+      // stops at the first look, and has said first what it would have kept to: ten looks half a minute apart, twenty
+      // seconds for each, and its three tries of a minute each. (Every other run here shortens the watch; this one
+      // holds the job's own.)
+      const asWritten = await run(current.url, none.url, {}, "");
+      expect(asWritten.code, asWritten.stderr).toBe(0);
+      expect(asWritten.stdout.split("\n")[0]).toBe("Up to 10 looks at the page, 30 s apart, 20 s for each; then up to 3 tries at opening the issue, 60 s for each, after pauses of 15 s and 45 s.");
+      expect(asWritten.stdout).toContain("No alarm: the page has caught up (look 1).\n");
+      expect(gh.calls()).toEqual([]);
+
+      // A run that failed before it built its copy never said when that was built. It is watched all the same, held to
+      // the moment the alarm began. This page's copy was built before that, so the alarm is raised — and it does not
+      // speak of old prices, because the page shows the newest.
+      const lookedSoFar = current.asked.length;
+      const unknown = await run(current.url, none.url, { "needs.publish.outputs.built_at": "" });
+      expect(unknown.code, unknown.stderr).toBe(0);
+      expect(current.asked).toHaveLength(lookedSoFar + 2);
+      expect(unknown.stdout).toMatch(
+        /\nThe page has caught up when it serves a copy built after this alarm began to watch \(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\): the run failed before it had built its own, with the newest snapshot on the branch \(2026-11-24T23:29:46Z\)\.\n/,
+      );
+      expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: a newer copy of the page could not be published`);
+      expect(readFileSync(body, "utf8")).toContain("- **On the page now:** the newest prices collected (Nov 24, 5:29 PM, Chicago time).\n");
+    } finally {
+      await current.close();
+    }
+
+    // …and when a later deployment's copy is on the page — built after the alarm began to watch — such a run's page has caught up.
+    const afterwards = JSON.stringify({ ...config, health: { ...config.health, generated: new Date(Date.now() + 3_600_000).toISOString() } });
+    const landed = await serveData(dataDir, { "config.json": afterwards });
+    try {
+      const quiet = await run(landed.url, none.url, { "needs.publish.outputs.built_at": "" });
+      expect(quiet.code, quiet.stderr).toBe(0);
+      expect(quiet.stdout).toContain("No alarm: the page has caught up (look 1).\n");
+      expect(gh.calls()).toEqual([]);
+    } finally {
+      await landed.close();
+    }
+
+    // A page that cannot be read: the issue says that it is not known what the page shows.
+    const gone = await serveData(join(p.root, "no-such-folder"));
+    try {
+      const unread = await run(gone.url, none.url);
+      expect(unread.code, unread.stderr).toBe(0);
+      expect(gh.calls()[0]![4]).toBe(`Tracker problem ${today}: the page could not be updated`);
+      expect(readFileSync(body, "utf8")).toContain("- **On the page now:** not known. Looked at just now, the page answered HTTP 404 for its data.\n");
+    } finally {
+      await gone.close();
+    }
+    // A page that takes the call and says nothing is given as long as it is told, and no longer.
+    const silent = await serveSilence();
+    try {
+      const started = Date.now();
+      const waited = await run(silent.url, none.url, {}, " --looks=1 --timeout-ms=300");
+      expect(waited.code, waited.stderr).toBe(0);
+      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(readFileSync(body, "utf8")).toContain("- **On the page now:** not known. Looked at just now, the page did not answer within 0.3 s.\n");
+    } finally {
+      await silent.close();
+      await none.close();
+    }
+
+    // The job's last step, which runs when a step before it failed: with `gh` alone it says that much.
+    rmSync(gh.called, { force: true });
+    const sayThatMuch = await p.run(stepNamed(alarm, FALLBACK), "schedule", { "github.token": "stand-in-token", "github.server_url": "https://github.com", "github.repository": "example/tracker", "github.run_id": "45510402909" }, {
+      env: { GH_CALLED: gh.called },
+      path: gh.path,
+    });
+    expect(sayThatMuch.code, sayThatMuch.stderr).toBe(0);
+    expect(gh.calls()).toEqual([
+      [
+        "token=stand-in-token",
+        "issue",
+        "create",
+        "--title",
+        "Tracker problem: the page may be behind, and the alert about it could not be written",
+        "--body",
+        "A run could not publish the page, or could not check it, and the step that writes the alert failed as well. What went wrong is on the run's page: https://github.com/example/tracker/actions/runs/45510402909",
+        "--repo",
+        "example/tracker",
+      ],
+    ]);
+  }
+
+  it("after a failed deployment the page alarm opens one issue that says what the page shows; none once the page has caught up, and none that says the same again", async () => {
+    // The alarm's titles carry the day in Chicago, taken from this machine's
+    // clock, which no flag of the command replaces. A rehearsal that ran
+    // across midnight there cannot know which day each title got: it is done
+    // again, and any other failure is a failure.
+    for (let go = 1; ; go++) {
+      const day = chicagoDate(new Date());
+      try {
+        await rehearseTheAlarm(`alarm-${go}`, day);
+        return;
+      } catch (error) {
+        if (chicagoDate(new Date()) === day) throw error;
+      }
+    }
+  });
+
   it("a site that says nothing does not hold the run, and a mistyped flag is refused rather than ignored", async () => {
     const p = project("silent");
     const look = stepNamed(jobSteps("deploy.yml", "verify"), LIVE);
@@ -905,6 +1409,55 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     expect(alerts.code, alerts.stderr).toBe(0);
     expect(existsSync(join(p.temp, "alert-body.md"))).toBe(false);
     expect(existsSync(gh.called)).toBe(false);
+  });
+
+  it("a refresh that read no building is not the day's to the first job, unless a site refused the tracker", async () => {
+    const p = project("unread");
+    mkdirSync(join(p.root, ".github", "scripts"));
+    copyFileSync(join(REPO, ".github", "scripts", "refresh-due.mjs"), join(p.root, ".github", "scripts", "refresh-due.mjs"));
+    // Nothing recorded to read from: to the real scraper, kept offline, every page of every site is missing.
+    // (The link to the recorded responses is taken out of the throwaway project; the responses stay where they are.)
+    unlinkSync(join(p.root, "scraper", "fixtures"));
+    const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
+    for (const id of tracked) {
+      mkdirSync(join(p.root, "scraper", "fixtures", id), { recursive: true });
+      writeFileSync(join(p.root, "scraper", "fixtures", id, "manifest.json"), "[]");
+    }
+    const ask = stepNamed(jobSteps("refresh.yml", "due"), DUE);
+    const noToken = { "github.token": "" };
+
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const scrape = await scrapeOffline(p, "schedule", flags);
+    expect(scrape.code, scrape.stderr).toBe(0);
+    // What turns the run red (job `health`), and so makes it a failed try to the runs that follow.
+    expect(scrape.outputs).toMatchObject({ ok: "0", total: String(tracked.length) });
+    expect(snapshots(p)).toHaveLength(1);
+    const file = snapshots(p)[0]!;
+    const snap = readSnapshot(p, file);
+    expect(snap.buildings.map((b) => `${b.buildingId}: ${b.status}${b.blocked ? ", refused" : ""}`)).toEqual(tracked.map((id) => `${id}: error`));
+
+    // The next run GitHub starts does not take that for the day's refresh. This is the join between the two
+    // programs again: how the scraper writes down a building it could not read is what the first job goes by.
+    // Not at once, though: the second try is to come once the trouble may have passed, 50 minutes from that snapshot.
+    const soon = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    expect(soon.code, soon.stderr).toBe(0);
+    expect(soon.written).toBe("due=false\n");
+    expect(soon.stdout).toContain("read none of the buildings; the next try is not before ");
+    const later = new Date(new Date(snap.timestamp).getTime() + 50 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const next = await p.run(ask, "schedule", noToken, { append: ` --now=${later}` });
+    expect(next.code, next.stderr).toBe(0);
+    expect(next.written).toBe("due=true\n");
+    // (Run between 7:10 and 8 in the morning in Chicago, the 50 minutes end in a new refresh day, which is due for its own reason.)
+    expect(next.stdout).toMatch(/read none of the buildings \(it is tried once more\)\.|no snapshot has been taken yet for /);
+
+    // Had a site's bot protection refused the tracker, that is recorded and left until the next morning.
+    snap.buildings[0]!.blocked = true;
+    writeFileSync(join(p.root, "data", "snapshots", file), JSON.stringify(SnapshotSchema.parse(snap)));
+    const refused = await p.run(ask, "schedule", noToken, { append: ` --now=${snap.timestamp}` });
+    expect(refused.code, refused.stderr).toBe(0);
+    expect(refused.written).toBe("due=false\n");
+    expect(refused.stdout).toContain(`Chicago time (${file}).`);
   });
 
   it("turns the run red, with the reason, on a day when no building could be read", async () => {

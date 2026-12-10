@@ -159,6 +159,25 @@ async function look(url: URL, doFetch: typeof fetch, timeoutMs: number): Promise
   return copy === null ? { seen: "serves data that does not say when it was built" } : { copy };
 }
 
+/**
+ * One look at the site, for a caller that only wants to say what it serves
+ * now (the alarm for a page that is behind): the copy, or why that could not
+ * be learned. Never throws for anything the site does; a `siteUrl` that is
+ * not a web address is the caller's mistake and does throw.
+ */
+export function lookOnce(
+  siteUrl: string,
+  opts: { fetch?: typeof fetch; timeoutMs?: number; now?: () => number } = {},
+): Promise<{ copy: BuiltCopy } | { seen: string }> {
+  const url = liveDataUrl(siteUrl);
+  // An address not asked for before, for any cache in between that goes by
+  // the whole address. (GitHub Pages' own cache may not: a copy can be up to
+  // ten minutes old, which is why a caller that needs to be sure looks more
+  // than once.)
+  url.searchParams.set("checked", `${(opts.now ?? Date.now)()}-once`);
+  return look(url, opts.fetch ?? fetch, Math.max(1, Math.floor(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)));
+}
+
 export async function verifyLive(check: LiveCheck): Promise<LiveResult> {
   const attempts = Math.max(1, Math.floor(check.attempts ?? DEFAULT_ATTEMPTS));
   const waitMs = Math.max(0, check.waitMs ?? DEFAULT_WAIT_MS);

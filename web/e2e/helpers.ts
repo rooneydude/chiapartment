@@ -43,6 +43,11 @@ export const DAY3 = "2026-11-19T22:11:27Z";
 export const TODAY = "2026-11-19";
 /** The moment the browser believes it is: a few hours after the last run. */
 export const NOW = "2026-11-20T02:00:00Z";
+/**
+ * The day the lease is to start in a test world, unless the test names
+ * another: the tests' own, so they do not move when the owner changes theirs.
+ */
+export const LEASE_START = "2027-07-19";
 
 // ---------------------------------------------------------------- the data
 
@@ -91,11 +96,23 @@ export function removeWorlds(): void {
 
 const SOURCE = { adapter: "test", fetchedUrl: "https://example.com/" };
 
-/** Write the runs as snapshots, compile them with the real compiler, return the compiled data folder. */
-export function compileWorld(name: string, runs: [timestamp: string, run: Run][]): string {
+/**
+ * Write the runs as snapshots, compile them with the real compiler, return
+ * the compiled data folder. The buildings are the tracker's own
+ * (buildings.json); the day the lease is to start is the tests'
+ * (`leaseStart`: a day, or null for a tracker that names none).
+ */
+export function compileWorld(
+  name: string,
+  runs: [timestamp: string, run: Run][],
+  { leaseStart = LEASE_START }: { leaseStart?: string | null } = {},
+): string {
   const root = mkdtempSync(join(tmpdir(), `chiapartment-e2e-${name}-`));
   worlds.push(root);
-  copyFileSync(join(REPO, "buildings.json"), join(root, "buildings.json"));
+  const config = JSON.parse(readFileSync(join(REPO, "buildings.json"), "utf8")) as { focus: Record<string, unknown> };
+  if (leaseStart === null) delete config.focus.leaseStart;
+  else config.focus.leaseStart = leaseStart;
+  writeFileSync(join(root, "buildings.json"), JSON.stringify(config, null, 2));
   mkdirSync(join(root, "data", "snapshots"), { recursive: true });
   // The 3D view's surroundings and 1225's unit positions, as committed.
   const skyline = join(REPO, "data", "skyline.geojson");
@@ -217,6 +234,8 @@ export async function openApp(
     height?: number;
     /** Data files answered differently from the first request on. */
     overrides?: Record<string, { status: number; body: string }>;
+    /** The moment the browser believes it is, when not `NOW`. */
+    now?: string;
   } = {},
 ): Promise<Opened> {
   const context = await browser.newContext({
@@ -236,7 +255,7 @@ export async function openApp(
   const requested: string[] = [];
   page.on("request", (r) => requested.push(new URL(r.url()).pathname));
   const overrides = new Map<string, { status: number; body: string }>(Object.entries(opts.overrides ?? {}));
-  await page.clock.setFixedTime(new Date(NOW));
+  await page.clock.setFixedTime(new Date(opts.now ?? NOW));
   await page.route("**/chiapartment/data/**", (route) => {
     const rel = new URL(route.request().url()).pathname.split("/data/")[1] ?? "";
     const forced = overrides.get(rel);

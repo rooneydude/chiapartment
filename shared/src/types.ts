@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isIsoDay } from "./time";
 
 // ---------------------------------------------------------------------------
 // Config (buildings.json)
@@ -104,6 +105,16 @@ export const BuildingsConfigSchema = z.object({
        * drops or re-prices anything at scrape time.
        */
       compareLeaseTermMonths: z.number().int().positive().optional(),
+      /**
+       * The day the owner's lease is to start, YYYY-MM-DD. View-time only:
+       * the dashboard says how far each listing's move-in day is from it and
+       * when listings for that day should appear, and the price alert marks
+       * a listing near it. It never filters, drops or re-prices anything.
+       */
+      leaseStart: z
+        .string()
+        .refine(isIsoDay, { message: "focus.leaseStart must be a calendar day written YYYY-MM-DD" })
+        .optional(),
     })
     .optional(),
   skyline: z
@@ -558,6 +569,24 @@ export interface DataWarning {
 }
 
 /**
+ * How long before its move-in day a building puts an apartment on the
+ * market, as far as the tracker has seen it happen (build-time, from every
+ * run; see shared/src/leaseStart.ts).
+ */
+export interface ListingLead {
+  /**
+   * For each apartment the tracker saw being listed with its move-in day
+   * still ahead: how many days ahead that day was. Ascending.
+   */
+  days: number[];
+  /** Apartments the tracker saw being listed when they could already be moved into. */
+  listedWhenFree: number;
+  /** The Chicago days on which the first and the last of the apartments in `days` were seen being listed; null while there is none. */
+  first: string | null;
+  last: string | null;
+}
+
+/**
  * An also-listed row as the dashboard gets it: plus, when the tracker has
  * seen the same plan / unit with a price before, what that price was and
  * when it was last on the site (build-time, never stored in snapshots).
@@ -612,6 +641,8 @@ export interface BuildingHistory {
   gaps?: string[];
   /** Where the meaning of the stored prices changed — see MethodChange. */
   methodChanges?: MethodChange[];
+  /** How far ahead of its move-in day this building lists an apartment — see ListingLead. Additive. */
+  listingLead?: ListingLead;
 }
 
 /** Shape of the compiled config.json (buildings.json + build-time health). */

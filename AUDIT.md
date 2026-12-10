@@ -760,6 +760,627 @@ in the browser:
   used: it has only been read about, and a key GitHub refused would stop
   every deployment and, very likely, every refresh with them.
 
+- **9 Dec 2026 — the tracker tells its owner when a run could not update
+  the page.** On 24 Nov two runs ended red and the page stayed behind
+  for a day (the entry above); the runs said so to anyone who opened
+  them, and nothing said so to the owner. Now the deploy workflow ends
+  with a job, the page alarm, that runs only when publishing, or the
+  check after it, failed (`scraper/src/page-alarm.ts`). It was written
+  on 30 Nov, reviewed twice by 1 Dec, and merged on 9 Dec.
+
+  It does not speak at once. Another deployment may be waiting its turn
+  (a merge that also starts a refresh asks for two), so it looks at the
+  page ten times over five minutes and says nothing if the page catches
+  up: if it serves this run's copy or a later one, with the newest
+  snapshot on the branch, which is what the check itself asks. A run
+  that failed before it had built its copy never said when that copy
+  was built. It is watched all the same, held to the moment the alarm
+  began: a copy built after that is a later deployment's.
+
+  It does not say the same thing twice in a day. One failure often
+  shows in two runs; the second finds the first one's issue, with the
+  same title and the same words, and stays silent. Anything else it has
+  to say, it says, on the same day too: other prices that could not be
+  shown, another kind of failure. (As first written it spoke once a day
+  and no more, whatever it had to say: a morning's "the prices on the
+  page are the newest there are" would have stood alone over an
+  evening's prices that could not be published. The second review
+  caught that before it was merged.)
+
+  Otherwise it opens an issue, "Tracker problem <day>: …", in the
+  owner's words: what happened, what the page shows now, what the
+  newest prices collected are, that nothing is lost, and what happens
+  next. The words go by what the alarm itself reads from the page, at
+  its last look. When the page shows the newest prices it says so, and
+  says "a newer copy of the page could not be published": at most a
+  change to the page itself did not get out, and after a merge of notes
+  or tests not even that. An issue reaches a phone where the owner has
+  the GitHub app and watches the repository, as the price alerts do.
+
+  An alarm must not be what fails silently. It tries three times to
+  open the issue. `gh` is given a minute for each try and is stopped if
+  it has not finished; before the second and the third try GitHub is
+  asked whether the try that seemed to fail had opened the issue after
+  all, and once more after the third, before it gives up. And the job's
+  last step runs only when a step before it failed —
+  the install, the program, all three tries — and says with `gh` alone
+  that the page may be behind and the alert could not be written.
+  Everything the program waits for has a limit of its own (a look at
+  the page, a question to GitHub, a try at the issue): about thirteen
+  minutes if every one of them runs out. The run's log says first what
+  the run is held to, and has every look as it was found and what
+  GitHub answered.
+
+  The job asks for the right to open issues itself, so the two jobs
+  before it stay without it; the refresh hands that right on when it
+  calls the deployment.
+
+  How far it is known to work. In the tests: the words, the "caught up"
+  rule, what counts as said already, the three tries and the questions
+  between them (33 unit tests); `gh` itself, run against programs that
+  work, fail and do not come back; the alarm step's own command, read
+  out of the workflow and run with stand-ins for the site, for GitHub's
+  list of issues and for `gh` — once exactly as the workflow writes it,
+  which holds it to ten looks half a minute apart and three tries of a
+  minute each; and the wiring, held whole. 156 deliberate breaks of the
+  wiring and the logic are each caught by a test (three of them got past
+  the tests first written for the second review's fixes, and showed what
+  those tests did not hold). That GitHub hands an issue's words back as
+  they were sent, which "the same words" rests on, was checked against
+  the real thing: the price alert of 30 Nov (issue 112), written again
+  from the same data, is byte for byte what GitHub has stored.
+
+  Whether GitHub runs such a job is not something a test here can run,
+  so its parts were run on GitHub's own runners, with stand-ins for the
+  two jobs before it (pull request 110, in temporary workflows since
+  removed):
+
+  - in a workflow started directly (run 46468458943): publishing fails,
+    so the check is skipped, and the alarm runs; the check fails, and the
+    alarm runs, handed how each job ended and what the publishing job
+    wrote before the other failed; nothing fails, and the alarm is
+    skipped;
+  - inside a called workflow, which is how every refresh runs it (run
+    46485644835): the same three, with the same results;
+  - a called workflow's job that asks for the right to open issues has
+    it when the caller hands it on (asked to open an issue with no title,
+    it was refused for the missing title, HTTP 422), and the job beside
+    it, which asks for nothing, has not (HTTP 403). A caller that does
+    not hand the right on is refused by GitHub before any job runs (run
+    46468458960, "startup failure"): this is why refresh.yml hands it
+    on, for without that line the whole refresh would be refused;
+  - the program, on a real runner (run 46681041145; two small changes
+    made after it — a last look for the issue after the third try, and
+    Node's reason in the log when `gh` cannot be run — have not been on
+    one), looked at the real page three times, two seconds apart, was
+    answered by the real GitHub that nothing of the kind had been said
+    that day, and
+    called `gh issue create` with the right title, file and repository —
+    `gh` being a stand-in, so that no issue was opened. Run exactly as
+    the job writes it, it said it would keep to ten looks half a minute
+    apart and three tries of a minute each, and stopped at the first
+    look: the page had caught up;
+  - in the same run, with a stand-in `gh` that failed every time: three
+    tries, the step red, and then the job's last step, copied word for
+    word, ran and called `gh` with its title, its words and the
+    repository. And with a stand-in `gh` that did not come back: each of
+    the three tries was stopped when its time was up (three seconds
+    there, where the job gives a minute), and the step ended red twelve
+    seconds after the alarm was raised.
+
+  In the first of those runs an earlier form of the program, followed by
+  a `gh issue create` of the same form, did open one issue, marked as a
+  test (issue 111, closed at once): the token, the right and the call
+  work.
+
+  Not exercised on GitHub: the real job after a real failure; the real
+  `gh` called by the program as it now is, and by the last step; the
+  whole five-minute watch; the answer "said already" from the real
+  GitHub (there was no such issue to find); a run that is cancelled (the
+  alarm is written not to run then, by GitHub's own account of
+  `failure()`); and whether an issue's notification reaches the owner's
+  phone, which only the owner can see.
+
+  One thing went wrong on the way, and changed the tests. The last step
+  was first written on one line, with a colon and a space inside it
+  ("Tracker problem: the page …"). That is not YAML, and GitHub refuses
+  a workflow file that is not: deploy.yml refused is no deployment and,
+  since the refresh calls it, no refresh. The tests' own reader, which
+  goes line by line, took the line for a command. It was caught here by
+  a second look, not by a test. So every workflow file is now parsed by
+  a YAML parser in the tests (`yaml`, a new development dependency), and
+  for deploy.yml and refresh.yml what the reader makes of each job and
+  step is compared with what the parser makes of it.
+
+  It was reviewed twice, independently, before it was merged. The first
+  review (two reviewers, 24 findings; the nine rated medium were each
+  challenged by a third reviewer, stood, and were rated low) found no
+  realistic way for a page that is behind to go unreported, and none for
+  the change to stop a refresh or a deployment. What it did find: two
+  issues for one failure, an alarm half a minute before a waiting
+  deployment put the page right, one try and nothing behind it, old
+  prices spoken of when only the page had changed, a title too like a
+  price alert's, a first rehearsal that had left the called workflow
+  out. The second, of the rework (two reviewers, 13 findings; the seven
+  rated medium were each challenged by a third reviewer and stood, two
+  of them rated low), again found nothing that would stop a refresh or a
+  deployment. It found the once-a-day rule described above; a `gh` that
+  could hang with no limit; a run that failed before its build spoken of
+  at once; "a change to the page" claimed where there may have been
+  none; tests that would not have noticed a `gh` whose failure was
+  ignored, a watch cut short, or words taken from an earlier look; and
+  sentences in this entry that said more than the rehearsals had shown.
+  All of it is answered above. A third, narrower check of those fixes (9
+  Dec; two reviewers, seven findings, all rated low) found no way for a
+  page that is behind to go unreported. Two of its points changed the
+  program (a last look for the issue after the third try; Node's reason
+  in the log when `gh` cannot be run at all); the others are in the list
+  below.
+
+  Left as they are:
+
+  - A refresh that fails before its deployment starts — in practice,
+    before it has saved anything — is red and raises no alarm, and
+    neither does a day on which no refresh starts at all. The alarm is
+    for a run that got as far as publishing.
+  - A job that GitHub itself stops at its time limit ends "cancelled",
+    which is not an alarm, and that goes for the alarm's own job; until
+    it is stopped (six hours) a hung publishing job holds the queue.
+  - The alarm knows the branch as it was when its job started. Prices
+    collected while it watches the page are not in its words; if the run
+    that collected them fails too, that run's alarm says so.
+  - When the alarm's own install fails, the last step speaks at once,
+    and each time: it does not watch the page first, and does not know
+    what has been said already.
+  - A second failure on the same day that has nothing new to say — the
+    same kind, the same prices on the page, nothing collected since — is
+    not said again, even if the first issue was closed in between. Two
+    runs of one failure both speak when what each read differs (a page
+    that could not be read, for two different reasons), each saying what
+    it saw.
+  - After a run that failed before its build, a deployment that was
+    already waiting may build in the seconds before the alarm starts to
+    watch. Its copy is as good, and is not taken for it: the alarm is
+    then raised for a page that is right.
+  - When GitHub cannot be asked whether an issue is there, the alarm
+    takes it not to be: after a try that had opened the issue and lost
+    the answer, that is a second issue, the same as the first.
+  - Nothing closes the issue, or says when the page is right again: the
+    next refresh puts the page right, and the dashboard shows when its
+    data is from.
+  - A building whose site refuses the tracker is reported by the price
+    alert, from the second night on.
+
+- **9 Dec 2026 — the daily refresh is aimed at the Chicago morning.**
+  The refresh was asked for once a day, at 14:00 UTC and from 17 Nov at
+  14:17: eight in the morning in Chicago, or nine in summer. GitHub
+  starts scheduled runs late, and this one later every month. By its own
+  record of the 120 scheduled runs since 10 Aug, the day's refresh
+  started, on Chicago's clock, at a median of 9:48 in the morning in
+  August, 12:45 in the afternoon in September, 1:41 in October, 3:33 in
+  November and 4:01 in the first eight days of December. In November it
+  started between 12:30 in the afternoon and 10:44 at night, which is 4½
+  to 14½ hours after it was asked for, and never in the morning. The run
+  asked for on 1 Dec started at 6:30 the next morning, so that day had
+  no refresh at all, and the one asked for on 2 Dec never started.
+  Moving the minute off the hour on 17 Nov did not help.
+
+  No one time of day can be aimed at while the lateness itself drifts.
+  So a run is now asked for every hour, and each begins by asking
+  whether the day's refresh is still to do
+  (`.github/scripts/refresh-due.mjs`). The first run to start at or
+  after 8 in the morning in Chicago does it; the rest find it done and
+  end in a few seconds, green. "Done" means the branch holds a snapshot
+  of every building taken since 8 that morning — whether each building
+  could be read or not, so that a site which refuses the tracker is
+  asked again the next day and not every hour. A snapshot of only some
+  buildings (a manual run for two of them) is not the day's refresh. Nor
+  is one that read none of the buildings with no site refusing the
+  tracker: that is a dead network or a broken scraper, not a morning's
+  reading. The refresh is tried again — not within 50 minutes of that
+  snapshot, on whichever side of 8 in the morning it was taken, so that
+  the try comes once the trouble may have passed, and not before the
+  wait that failed runs call for is over (its own run ended red, and is
+  one of them) — and after a second such snapshot nothing more is tried
+  until the next morning. (Where a site did refuse, nothing is tried
+  again that day: a refusal is recorded, not argued with.) A run
+  somebody asked for, by hand or with the trigger file, is always due;
+  so is a scheduled run that somebody starts again from its page
+  ("Re-run all jobs"), which GitHub runs under the same event with an
+  attempt number above 1.
+
+  If a scheduled refresh fails before it has saved anything, the next
+  try waits about an hour, the one after it two, and so on: seven tries
+  in a day at most, where a run every hour would have made twenty-four,
+  each asking six leasing sites for something it could not save. How
+  many have failed is asked of GitHub; if GitHub cannot be asked, none
+  is assumed to have. And the program that decides may never itself be
+  the reason there is no refresh: whatever goes wrong in it, it says so
+  and falls back on a plainer rule, and failing that the refresh goes
+  ahead.
+
+  "One refresh at a time" now means the whole run, not the scrape job
+  alone. What is on the branch decides whether a refresh is due, so of
+  two runs that GitHub starts together the second has to wait until the
+  first has committed, or both would scrape. (The queue had been moved
+  to the scrape job on 23 Nov so that a refresh need not wait out
+  another's deployment and its check; with all but one run a day ending
+  in seconds, that wait is rare, and about half an hour at its longest.)
+  Every run that arrives meanwhile waits its turn, and decides afresh
+  when the turn comes (`queue: max`). Left to itself GitHub lets one run
+  wait and ends the others "cancelled"; with a run asked for every hour,
+  and late ones started together, that would have been a row of
+  cancelled runs on the days that go badly.
+
+  How far it is known to work. The program is run by its tests the way
+  the workflow runs it, with stand-ins for the clock and for GitHub's
+  answer: the hour itself, summer time and both days the clocks change,
+  partial and unreadable snapshots, the wait after failures, a GitHub
+  that is down, wrong, or silent. In the rehearsal of the job the real
+  scraper takes a snapshot and the first job then finds the refresh
+  done: the file name and the list of buildings that one program writes
+  are what the other reads. The workflow's wiring is held whole, and
+  read a second time the way GitHub reads it, as YAML. Of 75 deliberate
+  breaks of the program and the wiring, 74 failed a test at once; the
+  other showed a test that held too little (a folder holding nothing but
+  files that are not snapshots), and all 75 fail now.
+
+  What GitHub's own runners showed before the merge (pull request 110, 9
+  Dec, with six workflows written for the purpose and removed again). A
+  run whose first job says "nothing to do" ends "success", with the
+  three jobs after it skipped; one whose first job says a refresh is due
+  goes on to them. That is what makes an hourly run that does nothing
+  green. The real program, on a runner at 12:18 in the afternoon in
+  Chicago, said "A refresh is due: no snapshot has been taken yet for
+  Wed, Dec 9; the newest is from Dec 8, 6:47 PM." — and that was so: the
+  run asked for at 8:17 that morning had not started. Set back to 24
+  Nov, a day on which a scheduled refresh did fail, it asked GitHub and
+  said "1 scheduled refresh has failed since 8 AM (the last started at
+  Nov 24, 5:29 PM); the next try waits until Nov 24, 6:19 PM"; set fifty
+  minutes later, it found that day's refresh done; and with a token
+  GitHub refused, it said so, assumed no failure, and went ahead. Three
+  runs put in one queue with `queue: max` ran one after another, half a
+  minute each, and none was cancelled.
+
+  Not known until it has run for some days: when GitHub will in fact
+  start the hourly runs — an hour apart, or several at once, or fewer
+  than asked for — and so how soon after 8 the refresh lands. The runs'
+  start times are the measure.
+
+  Left as it is: a refresh whose prices were saved but could not be
+  published is not published again by the hourly runs, which find the
+  day's refresh done: the page alarm says so, and the next day's refresh
+  publishes everything. And the queue of deployments still holds one
+  waiting (24 Nov, above): deployments are one or two a day, and
+  `queue: max` has been seen at work on a whole run's queue, not on one
+  job's.
+
+- **9 Dec 2026 — the tracker knows the day the lease is to start.** The
+  owner's lease is to start on 19 Jul 2027 (`focus.leaseStart` in
+  `buildings.json`). Like the lease length, that day is a way of looking
+  at what was recorded: nothing is filtered, dropped or re-priced by it.
+
+  What it shows. The dashboard has a panel for the day: which studios
+  and 2 BRs on the market can start near it — free up to 30 days before
+  it, or up to 14 days after; a rule of thumb, and called one — or, as
+  today, that none can yet, with the six listings closest to it and what
+  they cost. Today the latest move-in date on offer in those sizes is 23
+  Feb 2027, 146 days before the start. A building's table says under
+  each move-in date how many days early or late it is, can put the
+  closest first, and gives the last day of a lease of each length (12
+  months from 19 Jul 2027 run to 18 Jul 2028). The price alert marks
+  (🎯) a new listing, a price drop or a changed move-in date on an
+  apartment free near the day, puts those lines first and counts the
+  apartments so marked in its title. An apartment whose move-in day
+  comes within reach of the day — a date that moved, or one the site
+  gives for the first time — raises the alert by itself, which no other
+  date change does; the passing of time raises nothing. A reader can set
+  another day on the dashboard: it is kept in that browser and used
+  there until it has passed, and the panel says that the phone alert
+  goes on using the tracker's. Once the day has passed, nothing is held
+  against it.
+
+  When listings for that day should appear. No site prices a July
+  move-in in December: a building lists an apartment some weeks before
+  it falls free, and quotes a rent for that date only. So the panel says
+  when to expect them, from the tracker's own record of how far ahead of
+  its move-in day each apartment was when it was first seen listed. So
+  far that is 17 apartments (9 at 1225 Old Town, 5 at Old Town Park I,
+  one each at Old Town Park II, III and The Leo), from 12 to 97 days
+  ahead, half of them 63 days or more. On that record an apartment free
+  on 19 Jul itself would be listed from about 13 Apr 2027, and half of
+  such apartments by 17 May; one free up to 30 days earlier, which also
+  counts as near, from about 14 Mar. Seven more apartments were listed
+  only once they could be moved into. The panel says what the record is
+  worth for as long as that is true: it is small, and none of it is from
+  March to July.
+
+  What counts as "first seen listed": only a first sighting that the
+  runs before it can vouch for. Nothing is taken from a building's first
+  run, or from the first run by another reader; from a run that comes
+  four days or more after the last good one, the building not having
+  been read in between; from a run in which most of the listings look
+  new, which is a change in how the building is read and not a wave of
+  listings; or of an apartment that was on the site in the fortnight
+  before, in any form.
+
+  An independent review (two reviewers; each finding of weight was then
+  attacked by another, and all five stood) found the first version of
+  that record wrong. 23 of its 40 "first listings" were 1225 Old Town's
+  whole stock on the tracker's first day, which was read as floor plans
+  in the morning and as apartments in the afternoon. With them the panel
+  said "half by 28 May"; without them it is 17 May. The rules above are
+  the fix. The review also found that the two dates spoke only of an
+  apartment free on the day itself, though one free a month earlier
+  counts as near; that the panel said "the market" where it meant
+  studios and 2 BRs; that "since 3 Aug" overstated a record that is four
+  months long at one building and three weeks at the others; and that a
+  move-in date moving into reach of the day was neither marked nor
+  announced. Each is put right and held by a test, as are the smaller
+  points: a start day that has passed, an apartment free now counted
+  from the reader's own today, the 12-month price beside a rent
+  advertised at another length, and tests that depended on the owner's
+  own day being in the config. One thing the review named as unchecked
+  turned out to be a fault: a year typed key by key passes through the
+  years 2, 20 and 202, and each was taken as the start day. Only a whole
+  day, today or later, is taken now, and the field keeps its place while
+  it is typed in.
+
+  How it was checked. 39 new tests and five new ones in a browser: the
+  panel read against the compiled data;
+  the sentence about when to expect listings, rendered from a known
+  record, on the day it names and the day before; a day typed key by
+  key; a tracker that names no day; the day itself and the day after; a
+  reader who looks two days after the last reading. The tests have their
+  own start day, so they do not move when the owner changes theirs. Of
+  100 deliberate breaks to the new code, 93 failed a test at once; the
+  other seven showed tests that held too little (and, once, a comparison
+  that did nothing, which is gone), and all 100 fail now. The panel was
+  also looked at on the real data, wide and at a phone's width.
+
+  Not done, and why. A later start is not priced: a site quotes a rent
+  for the move-in date it lists, and the tracker does not guess what it
+  will ask in July. Whether next spring's listings follow an autumn
+  record cannot be known before the spring. Rows in the panel that are
+  equally close are put in order of advertised rent, not of the 12-month
+  price. The reader's own day does not reach the phone alert, which is
+  written by the scheduled job and cannot know it.
+
+- **9 Dec 2026 — a last independent look at the three changes before the
+  merge.** The page alarm, the hourly schedule and the lease-start view
+  were written one after another on one branch, so the whole was read
+  once more by two reviewers who had seen none of it — one on the
+  schedule, one on the lease-start view — each told to try to break it
+  on the real data. They named twelve faults. The four they rated
+  highest were each handed to another reviewer to refute; none was
+  refuted, though three were judged slighter than first rated.
+
+  Changed because of it.
+
+  - The phone alert said nothing when an apartment that was already
+    listed was first given a move-in date near the start day: to the
+    tracker a date that appears is not a date that changed. It raises
+    the alert now, with a line of its own ("move-in not given → Jul 12,
+    2027"). Where that can happen today is narrower than the review
+    took it to be. Its counts (43 such events at Old Town Park III, 26
+    each at I and II, 20 at Stead 220) turned out, run by run, to be
+    the tracker itself reading the sites another way: on 3 Aug, 8 Sep
+    and 15–19 Nov. Under the present scraper, in the 22 readings since
+    19 Nov, every listing at five of the six buildings has a move-in day
+    or "now"; only Stead 220 lists rows with none — its three penthouse
+    rows, one of them a studio. So the new line is for those and for
+    whatever is listed that way next spring. And a date that goes
+    missing for a run and comes back as it was is not news: "what it
+    was" is the last day the tracker had for the apartment while it
+    stayed listed, not only the run before's.
+  - The alert's title counted marked lines, so an apartment with a price
+    drop and a changed date was two "near your start date". It counts
+    apartments.
+  - A move-in date that merely arrived (free on the 23rd, and on the
+    23rd the site says "now") raised the alert by itself. Time passing
+    raises nothing now; the line still rides along when something else
+    raises the alert.
+  - A reader's own start day that had passed went on hiding the
+    tracker's, on the panel and in every building's table. The page
+    goes back to the tracker's day once the reader's has passed; and
+    where it is the tracker's day that has passed, the note no longer
+    says that the phone alert goes by it.
+  - Under a lease table, the day a lease would begin was called "the day
+    of this snapshot" when it was the reader's today, and "this
+    apartment's move-in date" when that date had already come. Each is
+    called what it is.
+  - A morning on which no building could be read counted as the day's
+    refresh. It no longer does, unless a site refused the tracker (the
+    entry on the schedule, above).
+  - What the first job had to assume on the way to its answer (GitHub
+    could not be asked; the list of buildings could not be read) was
+    said in the log only. It is a warning on the run now, and a line on
+    its summary page.
+
+  Left as it is, and why.
+
+  - A refresh that is saved but not published is not republished by the
+    hourly runs (above). The page alarm tells the owner, nothing is
+    lost, and the next refresh publishes it. Having the hourly runs
+    republish is a change to how deployments queue, better made on its
+    own than at the end of this one.
+  - When GitHub cannot be asked how many runs failed, none is assumed
+    to have, so a refresh that fails before saving anything is then
+    tried again by the next run GitHub starts; and a run that was
+    cancelled or timed out is not counted as failed. Both err on the
+    side of trying again.
+  - The first job reads the branch as it is, and the scrape job after it
+    the commit the run started from. They differ only if something lands
+    on the branch in the seconds between, and then the commit step
+    merges or stops, as it does for any two runs.
+  - The first job can itself fail to start (GitHub's checkout, the
+    download of Node). That run is red and counts as a failed try: the
+    next waits its hour.
+  - An apartment that moves out of reach of the start day raises
+    nothing. Its changed date rides along with the next alert, without
+    the mark.
+  - When the tracker itself begins to read a building's move-in dates (a
+    change to the scraper), every apartment near the day gets a "not
+    given →" line, once.
+
+  How it was checked. 14 more tests (526 in all) and two more in a
+  browser (21). Of 52 deliberate breaks of these fixes, 50 failed a test
+  at once; the other two showed tests that held too little (which run's
+  day the new line speaks of; which earlier day counts when a date goes
+  missing), and all 52 fail now. Two things were replayed on the real
+  record of 146 snapshots. The first job's new rule was run beside the
+  old one at 584 moments — a minute, an hour, four hours and twelve
+  hours after each snapshot — and gave the same answer every time, as it
+  should on a record in which every refresh read at least one building.
+  And the alert was run after each of the 145 later snapshots with a
+  start day ten days ahead of it, so that whatever was free then counted
+  as near. The rule as it stood before this review would have raised the
+  alert for nearness alone 3 times, twice for a date that had merely
+  arrived (Old Town Park III #0808 on 23 Nov, #0901 on 26 Nov). The rule
+  as it is now: 8 times. One is a date that really moved (The Leo #1307,
+  9 Oct; the old rule had it too). Two are the scraper beginning to read
+  a building's dates (The Leo on 8 Sep, two lines; every building on 15
+  Nov, twelve). Five are the previous scraper recording a day for an Old
+  Town Park apartment it had recorded none for. None is from the present
+  scraper's three weeks. Without the look back to the last day the
+  tracker had, it would have been 10.
+
+- **9 Dec 2026 — the fixes themselves, looked at once more.** Fixes are
+  new code, so the seven above went to two more reviewers who had seen
+  none of it — one on the alert and the dashboard, one on the first job
+  — with the same instruction: break it on the real data. They named
+  five faults. The one rated above "low" was handed to another reviewer
+  to refute, and stood.
+
+  Changed because of it.
+
+  - A scheduled run that its owner starts again from its page ("Re-run
+    all jobs") was judged as a run GitHub had started. On a day whose
+    refresh counts as done, or on which nothing more is tried, it would
+    have ended green having done nothing — where before the hourly
+    schedule a re-run always refreshed and published. GitHub runs such a
+    run under the same event, and only its attempt number, above 1, says
+    that a person did. The first job reads it now, and that run is
+    always due. (That GitHub hands a re-run its event and a higher
+    attempt number is from its documentation, and `deploy.yml` has named
+    its upload by that number since 25 Nov; this use of it has not been
+    seen on a runner.)
+  - The wait before the second try of a refresh that read no building
+    was there only when GitHub listed the first try as a failed
+    scheduled run of the same refresh day. Started by hand, or a few
+    minutes before 8, or with GitHub not answering, the first try was
+    followed by the second within minutes — the day's only other try,
+    spent before the trouble can have passed. The wait is counted from
+    the snapshot itself now, which is on the branch: 50 minutes.
+  - The README said such a refresh is "tried once more about an hour
+    later, and not a third time that day". A try that fails before it
+    saves anything is not a second reading, and is tried again under its
+    own rule. The README, the workflow and the program's header say what
+    the program does.
+  - After seven failed tries the run said that the next waits until past
+    noon, when at 8 a new day's refresh is due and none of the failures
+    count. A wait that would outlast the refresh day is said by what
+    ends it.
+  - The alert's count of apartments near the start day could include one
+    that no line marked, where two rows share one key in a run (a plan
+    listed twice, with no unit numbers). Nothing is made of such rows by
+    nearness now: which of the two a day belonged to cannot be said.
+  - Small things in the first job. A note is one line whatever an
+    error's own words hold (a line break cut the warning short). The
+    reason for going ahead when nothing can be worked out is on the
+    summary page too. A summary page that cannot be written no longer
+    fails the job, the answer being with the workflow by then. And a
+    test that could fail in the second before 8 in the morning in
+    Chicago no longer can.
+
+  Left as it is, and why.
+
+  - Two rows that share one key in a run are compared with one another
+    from run to run: the comparison keeps one row for each key. An
+    unchanged page with two such rows at two prices would show a price
+    drop on every run, on the dashboard and in the alert. This is older
+    than these changes, and has not happened since the tracker's first
+    day (3 Aug, under the reader it had then). Of the present adapters
+    only Stead 220's gives rows without unit numbers, one for each stack
+    ("Large Studio - Unit 01"), and it would take the site listing one
+    stack twice at two prices. Making a key stand for one listing in a
+    run touches how listings are normalised, compared, kept in the
+    history and shown, and is better made and reviewed on its own.
+
+  What held. The reviewers ran the alert as it was before the seven
+  fixes and as it was after them over all 145 later snapshots, with the
+  tracker's start day and with none: the same title and words every
+  time. With a start day 0 to 30 days ahead of each run they found the 8
+  alerts for nearness alone that the entry above counts, and no other;
+  and 2,520 made-up continuations of the real record (nothing changed;
+  every date that has come turned to "now"; a run that loses every date
+  and the next that has them back; every building failing for a run)
+  raised nothing. The first job was replayed at every hour from 10 Aug
+  to 9 Dec (2,928 moments) against the rule written out a second time by
+  the reviewer: no difference. Nine kinds of unreadable snapshot, the
+  days the clocks change in 2026 and in 2027, and 7:59:59 against
+  8:00:00 were as they should be.
+
+  How it was checked. 4 more tests (530 in all). Of 22 deliberate breaks
+  of these fixes, all 22 failed a test at once. And before against
+  after, on the real record of 146 snapshots: the alert after each of
+  the 145 later ones with eight start days (1,160 alerts), and the first
+  job at 584 moments, gave the same answers — as they should on a record
+  with no refresh that read nothing and, since its first day, no two
+  rows under one key.
+
+  A third look, and the last. The changes above were new code again, and
+  went to one more reviewer who had seen none of it, with the same
+  instruction. Four faults, each rated "low" — so none went to a second
+  reviewer to be refuted — and all four are put right.
+
+  - The run said that the second try "waits until 9:10", a time the
+    program does not keep when failed runs call for a longer wait. It
+    says what it knows: "the next try is not before 9:10".
+  - The 50 minutes ended at 8 in the morning with the refresh day: a
+    refresh that read nothing at 7:58 was followed by the new day's
+    first try at 8:17. They are kept on whichever side of 8 the snapshot
+    was taken — unless a refresh taken since read the buildings (or was
+    refused by a site), which shows that the trouble has passed. A
+    snapshot of only some buildings shows nothing of the kind. And a
+    file dated after the run's own clock by more than those 50 minutes
+    (a broken clock, a commit made by hand) holds nothing up: without
+    that, it would stop every scheduled refresh until its date.
+  - After two refreshes that read nothing, a run after midnight said
+    "the next is tried tomorrow morning" of a morning a few hours off.
+    It says what ends the wait: 8 AM, when the next day's refresh is
+    due.
+  - The fix for two rows under one key had a hole of its own. Where a
+    row's history ran back, through runs that gave it no day, to a run
+    with two rows under its key, a day given to it was reported as given
+    for the first time ("not given → Jul 10"). Which of the two rows it
+    had been cannot be said, so neither can the day it had, and nothing
+    is made of it.
+
+  What held, by that reviewer's own checks: 4,560 made-up troubled days
+  on which no day lost its refresh and no site was asked more often than
+  before; the first job at 1,022 moments of the real record, answer for
+  answer as before the second round's fixes; a run started again by hand
+  due in every state; the 50 minutes exact at both edges; and 75,911
+  made-up sequences of alerts with no crash, and no difference where no
+  key is listed twice.
+
+  How these four were checked — by tests and by replay, not by a fourth
+  reviewer: three rounds had gone from twelve faults to five to four
+  small ones. 2 more tests (532 in all), and new cases in others. Of 32
+  deliberate breaks of the second and third rounds' fixes, all 32 failed
+  a test. Before against after on the real record: the same 1,160
+  alerts, and the same answer from the first job at the same 584
+  moments, as there should be on a record with no refresh that read
+  nothing. And 1,500 made-up stretches of three days — hourly runs that
+  start late or not at all, a stretch in which nothing can be read, a
+  run by hand, a run that fails before it saves — were played against
+  the first job as it was and as it is. As it was, 175 scheduled runs
+  went ahead within 50 minutes of a refresh that had read nothing, every
+  one of them across 8 in the morning. As it is, none did; 80 fewer
+  refreshes read nothing, 21 fewer days were left without a reading, and
+  in no stretch were more days left without one than before.
+
 ---
 
 # Previous audit — 8 Sep 2026

@@ -23,10 +23,16 @@ on:
     branches: [claude/repo-reset-4my0gv, main]
     paths: [".github/refresh-trigger"]
   schedule:
-    # Every morning, Chicago time (14:17 UTC ≈ 8/9am depending on DST).
-    # Deliberately NOT on the hour: GitHub queues scheduled runs at :00 for
-    # hours (the 14:00 runs of Nov 2026 actually started 18:30–23:20 UTC).
-    - cron: "17 14 * * *"
+    # A run is asked for every hour, and the first one to START at or after
+    # 8 in the morning in Chicago does the day's refresh; the others find it
+    # done and end in a few seconds (job `due`, below). One time of day
+    # cannot be aimed at: GitHub starts scheduled runs late — in Nov 2026 by
+    # 4½ to 14½ hours, with one run a day asked for at 14:00 and later at
+    # 14:17 UTC, and the run asked for on 1 Dec by 22 hours, so that day
+    # had none — and by how much has drifted from month to month (it was
+    # half an hour in August). Seventeen past and not on the hour, because
+    # the top of the hour is when GitHub says it is busiest.
+    - cron: "17 * * * *"
 
 permissions:
   contents: write
@@ -34,16 +40,66 @@ permissions:
   id-token: write
   issues: write # price alerts
 
+# One refresh run at a time, from its first job to its last, and none cut
+# short. Whether the day's refresh is still to do is decided from what is on
+# the branch, so it has to be decided after any earlier run has committed
+# its snapshot: of two runs that GitHub starts together, the second must
+# find the first one's snapshot there, or both would scrape. (Until 9 Dec
+# 2026 only the scrape job was queued, so that one refresh need not wait out
+# another's deployment and the check after it. Now that all but one run a
+# day end in seconds that wait is rare, and at its longest, behind a check
+# that fails and the alarm that then watches the page, it is about half an
+# hour. Publishing has its own queue, in deploy.yml.)
+#
+# Every run that arrives while one is at work waits its turn (`queue: max`),
+# and decides afresh when the turn comes, from the branch as it is by then.
+# Left to itself GitHub lets only one run wait: another arriving takes the
+# waiting one's place, and the run that was waiting ends "cancelled" with
+# nothing wrong — which, with a run asked for every hour and GitHub starting
+# late ones together, would be a row of cancelled runs on the days that go
+# badly. (Seen on GitHub's own runners before this was merged, pull request
+# 110, 9 Dec 2026: three runs in one group, half a minute each, ran one
+# after another and none was cancelled.)
+concurrency:
+  group: refresh
+  queue: max
+
 jobs:
-  scrape:
+  # Is the day's refresh still to do? Every run starts here, and all but one
+  # a day end here: .github/scripts/refresh-due.mjs, which `npm test` runs
+  # the way this job does, says what counts as done and why a run is asked
+  # for every hour. It needs nothing installed.
+  due:
     runs-on: ubuntu-latest
-    # One scrape at a time. The queue is this job's alone: held by the whole
-    # run, it would also be held through the deployment and the check after
-    # it, and a second refresh would wait out a failing check before it
-    # could so much as look at the sites. (Publishing has its own queue, in
-    # deploy.yml.) And no cancelling: a scrape is never cut short.
-    concurrency:
-      group: refresh
+    permissions:
+      contents: read
+      actions: read # to ask how many of today's scheduled runs have failed
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      # The branch as it is now, not the commit GitHub started this run from:
+      # a run that waited its turn has to see the snapshot that the run
+      # before it committed. The job's token is not left in the checkout:
+      # only the step that asks GitHub about earlier runs is handed it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Is the day's refresh still to do?
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/refresh-due.mjs
+
+  # Skipped, and the two jobs after it with it, when the day's refresh is
+  # done: such a run ends green, having done nothing.
+  scrape:
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.scrape.outputs.ok }}
       total: ${{ steps.scrape.outputs.total }}
@@ -140,11 +196,16 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      issues: write # the alarm when the page could not be updated
 
   # The snapshot (with its errors) is committed and the dashboard redeployed
   # either way, so the site itself shows what failed. This job only turns the
   # RUN red when not a single building could be read — a dead network or a
   # broken scraper should not look like a quiet day.
+  # A red scheduled run is also a failed try to the runs that follow (job
+  # `due`): such a refresh is not the day's, and is tried again, 50 minutes
+  # later at the earliest — unless a site's bot protection refused the
+  # tracker, which is recorded and left at that.
   health:
     needs: scrape
     if: needs.scrape.outputs.ok == '0'

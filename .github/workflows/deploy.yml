@@ -34,9 +34,10 @@ jobs:
       # waiting ends "cancelled" with nothing wrong: whichever runs next
       # builds from the branch as it is by then, so it carries all that the
       # one it replaced would have. (GitHub can keep more waiting, with
-      # `queue: max`. That is not used here: it has only been read about, and
-      # a key GitHub refused would stop every deployment and, very likely,
-      # every refresh with them.)
+      # `queue: max`, and the refresh's own queue does, since 9 Dec 2026.
+      # Here it is left off: deployments are one or two a day, not one an
+      # hour, and the key has been seen to work on a whole run's queue only,
+      # not on one job's.)
       #
       # The build is inside the queue with the publishing, so whichever run
       # publishes last has also built last, from the newest commit. The check
@@ -141,3 +142,65 @@ jobs:
           SITE_URL: ${{ needs.publish.outputs.page_url }}
           BUILT_AT: ${{ needs.publish.outputs.built_at }}
         run: npm run -s ci:verify-live
+
+  # The page alarm. A run that cannot publish the site, or cannot see the
+  # published copy on the page, ends red, and that used to be all: on 24 Nov
+  # 2026 two runs in a row ended red here, the page stayed behind for a day,
+  # and nothing told the owner. This job runs only when one of the two jobs
+  # before it failed. It watches the page for a few minutes, in case another
+  # deployment is on its way; if the page does not catch up, and the same
+  # has not been said already today, it opens a GitHub issue saying what
+  # happened, what the page shows, and that nothing is lost
+  # (scraper/src/page-alarm.ts, which `npm test` covers). An issue reaches a
+  # phone where the owner has the GitHub app and watches the repository, as
+  # the price alerts do.
+  #
+  # `failure()` and not `always()`: a run that someone cancels is not an
+  # alarm. The job asks for the right to open issues itself, so the two jobs
+  # before it stay without it; the refresh, when it calls this workflow, has
+  # to hand that right on (refresh.yml), or GitHub refuses the whole run.
+  alarm:
+    needs: [publish, verify]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The branch as it is now: the newest snapshot on it is what the alarm
+      # reports. The job's token is not left in the checkout: only the two
+      # steps that may open an issue are handed it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The program keeps its own time: twenty seconds for a look at the
+      # page, ten for a question to GitHub, a minute for a try at opening the
+      # issue — about thirteen minutes if every one of them runs out.
+      - name: Tell the owner the page is behind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ needs.publish.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BUILT_AT: ${{ needs.publish.outputs.built_at }}
+          SITE_URL: ${{ needs.publish.outputs.page_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: npm run -s ci:page-alarm -- --out="$RUNNER_TEMP"
+      # An alarm must not be the thing that fails silently. If any step above
+      # failed — the install, the program, or its three tries at opening the
+      # issue — this says what little can be said without them.
+      - name: If the alert could not be written, say that much
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create \
+            --title "Tracker problem: the page may be behind, and the alert about it could not be written" \
+            --body "A run could not publish the page, or could not check it, and the step that writes the alert failed as well. What went wrong is on the run's page: $RUN_URL" \
+            --repo "$GITHUB_REPOSITORY"

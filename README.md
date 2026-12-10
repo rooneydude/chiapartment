@@ -30,15 +30,31 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
 
 - **No database, no servers.** Price history is a folder of committed JSON
   snapshots; the dashboard is a static site reading compiled versions of them.
-- **Refresh.** Scheduled once a day for 14:17 UTC (8–9 am Chicago) —
-  GitHub often starts scheduled runs late (in Nov 2026 by 4½–11½ hours), so
-  read it as "once a day", not "every morning". Also on
-  demand via the **Refresh prices** workflow in the Actions tab (or
-  `npm run refresh` locally, `-- --commit` to also commit). A commit that
-  changes `.github/refresh-trigger` on the published branch starts one too
-  (its words are flags: `capture`, `skyline`, `buildings=a,b`) — which is
-  also how merging a change to the scraper can take a fresh snapshot at
-  once. Each run appends one snapshot. Run-over-run deltas (new / removed / price changes) compare
+- **Refresh.** Once a day, as soon after 8 in the morning in Chicago as
+  GitHub lets a run start. GitHub starts scheduled runs hours late (in
+  Nov 2026 by 4½–14½ hours, and by how much has drifted from month to
+  month), so no one time of day can be aimed at. Instead a run is asked
+  for every hour, and each begins by asking whether the day's refresh is
+  still to do (`.github/scripts/refresh-due.mjs`): the first to start at
+  or after 8 am does it, and the others find it done and end in a few
+  seconds, green. "Done" is a snapshot of every building taken since 8
+  that morning, whether each could be read or not: a site that refuses
+  the tracker is asked again the next day, not every hour. The one
+  exception is a refresh that read none of the buildings with no site
+  refusing — a dead network, a broken scraper: its run ends red, and the
+  refresh is tried again, 50 minutes later at the earliest; after a
+  second one that read nothing, not again that day. A scheduled refresh
+  that fails before it has saved anything is tried again, each time
+  after a longer wait, seven times in a day at most. Runs take turns,
+  and none is cancelled for arriving while another is at work.
+  Also on demand via the **Refresh prices** workflow in the Actions tab (or
+  `npm run refresh` locally, `-- --commit` to also commit). A scheduled
+  run that is started again from its page ("Re-run all jobs") refreshes
+  too, whatever the day already holds. A commit that changes
+  `.github/refresh-trigger` on the published branch starts one too (its
+  words are flags: `capture`, `skyline`, `buildings=a,b`) — which is also
+  how merging a change to the scraper can take a fresh snapshot at once.
+  Each run appends one snapshot. Run-over-run deltas (new / removed / price changes) compare
   the last two **successful** scrapes per building; the weekday brief
   compares Chicago calendar days.
 - **Deploy, and a look at the result.** Every refresh ends by rebuilding
@@ -54,13 +70,24 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   deployment a second job — outside that queue — looks at the live site
   and fails, saying what it found, unless the page is the copy that was
   just built, or a later one, and holds the newest snapshot on the branch
-  (`scraper/src/verify-live.ts`). A green run therefore means the page
-  shows the newest data there is. A red **publish** job means publishing
-  was not confirmed and nothing has looked at the page, which is most
-  likely unchanged; a red **verify** job means the page is behind or could
-  not be read. Neither ever means that data was lost: every snapshot is
-  committed before anything is deployed, and the next deployment
-  publishes all of them.
+  (`scraper/src/verify-live.ts`). A green run that published therefore
+  means the page shows the newest data there is. (Most runs publish
+  nothing: an hourly run that finds the day's refresh done ends green in
+  seconds, and has not looked at the page.) A red **publish** job means
+  publishing was not confirmed and the check has not looked at the page,
+  which is most likely unchanged; a red **verify** job means the page is
+  behind or could not be read. Neither ever means that data was lost:
+  every snapshot is committed before anything is deployed, and the next
+  deployment publishes all of them. When either job fails, the run's
+  last job, the page alarm, tells the owner. It watches the page for
+  five minutes, in case another deployment is on its way; if the page
+  has not caught up by then, it opens an issue titled "Tracker problem
+  …" that says what happened, what the page shows, and that nothing is
+  lost (`scraper/src/page-alarm.ts`). It does not say the same thing
+  twice in a day (one failure often shows in two runs), but anything
+  else it has to say — other prices that could not be shown, another
+  kind of failure — it says. An issue reaches a phone where the owner
+  has the GitHub app and watches the repository, as the price alerts do.
 - **Weekday brief.** Compiled at build time as
   [`brief.json`](https://rooneydude.github.io/chiapartment/data/brief.json)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
@@ -91,6 +118,28 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   moved into today, and `vacantSince` says how long they have sat empty
   when the site tells. The table shows "Now" or the date and can filter by
   move-in window (default: any).
+- **Lease start.** `focus.leaseStart` in `buildings.json` is the day the
+  owner's lease is to start (19 Jul 2027). It is a view setting, like the
+  lease length: nothing is filtered, dropped or re-priced by it. The
+  dashboard says which listings of the sizes shopped for can start near
+  that day (free up to 30 days before it, or up to 14 after — a rule of
+  thumb) or, for most of the year, that none can yet, how close the
+  closest are and what they cost; and when listings for that day should
+  appear, going by how far ahead of a move-in day these buildings have
+  listed apartments so far, with what that record is worth (each
+  building's compiled record carries those lead times as `listingLead`;
+  `shared/src/leaseStart.ts`). A building's table shows under each
+  move-in date how many days early or late it is, can put the closest
+  first, and gives the last day of a lease of each length. The price
+  alert marks a new listing, a price drop or a changed move-in date on
+  an apartment free near that day, and counts the apartments so marked.
+  An apartment whose move-in day comes within reach of that day — a
+  date that moved, or one the site gives for the first time — raises
+  the alert by itself; the passing of time does not, nor does a date
+  that goes missing for a run and comes back as it was. A reader can
+  set another day on the dashboard; it is kept in that browser and used
+  there until it has passed, and the alert goes on using the tracker's.
+  Once the day has passed nothing is held against it.
 - **Like-for-like changes.** A price change is only a price change when the
   two prices are comparable. If the site merely switches which lease length
   it headlines, the old term's price is looked up in the new lease table;
@@ -152,7 +201,8 @@ what landed (the step stops and pushes nothing), a remote that refuses.
 And the job is
 rehearsed offline by running the workflow's own commands
 (`scraper/test/refresh-rehearsal.test.ts`): the command and variables of
-the browser check, the flags, the scrape and the alert step, and of the
+the first job's question (is the day's refresh still to do?), the
+browser check, the flags, the scrape and the alert step, and of the
 alarm for a day when nothing could be read, are read out of `refresh.yml`
 and run with `bash -e` in a throwaway copy of the project. Not run by any
 test: installing dependencies and the browser, and the skyline and unit-map
@@ -167,7 +217,15 @@ request. The two tries at publishing are GitHub's own steps under GitHub's
 own conditions, which nothing here can run: the test holds their wiring —
 every step, what it is handed, its conditions, and the permissions at the
 top of the file — and says what each part is for; the pause and the wait
-between the tries are run, with a stand-in for `sleep`. The check that
+between the tries are run, with a stand-in for `sleep`. Whether the page
+alarm runs is GitHub's to decide as well, and is held the same way; what
+it does is run, with stand-ins for the site, for GitHub's list of issues
+and for `gh` — one that works, one that fails and one that does not come
+back. Every workflow file is also read by a YAML parser, and for the two
+the tracker runs on (`deploy.yml`, `refresh.yml`) what the tests' own
+line-by-line reader makes of each job and step is compared with it
+(`scraper/test/workflows-yaml.test.ts`): a file that is not YAML is
+refused by GitHub before any job runs. The check that
 follows a deployment is rehearsed too, against a stand-in for the live
 site: one that serves what was built, one that is a snapshot behind, one
 whose copy arrives a moment late, one built from the wrong commit, and one

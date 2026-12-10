@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { addDays } from "../../shared/src/time";
 import type { Snapshot, UnitListing } from "../../shared/src/types";
 import { buildAlerts, loadSnapshots, plain } from "../src/alerts";
 
@@ -365,5 +366,293 @@ describe("loadSnapshots", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("listings near the day the lease is to start", () => {
+  // The tests' own start day, in a copy of the tracker's config: they do not
+  // move when the owner changes theirs, or takes it out.
+  const START = "2027-07-19";
+  const made: string[] = [];
+  const rootWithStart = (leaseStart: string | null): string => {
+    const root = mkdtempSync(join(tmpdir(), "chiapartment-alerts-start-"));
+    made.push(root);
+    const config = JSON.parse(readFileSync(join(ROOT, "buildings.json"), "utf8")) as { focus: Record<string, unknown> };
+    if (leaseStart === null) delete config.focus.leaseStart;
+    else config.focus.leaseStart = leaseStart;
+    writeFileSync(join(root, "buildings.json"), JSON.stringify(config));
+    return root;
+  };
+  const WITH = rootWithStart(START);
+  const WITHOUT = rootWithStart(null);
+  afterAll(() => {
+    for (const root of made) rmSync(root, { recursive: true, force: true });
+  });
+
+  const day = (offset: number): string => addDays(START, offset);
+  const at = (offset: number): string => `${day(offset)}T18:00:00Z`;
+  const dated = (unitNumber: string, beds: number, price: number, availableDate: string): UnitListing => ({
+    ...unit(unitNumber, beds, price),
+    availableDate,
+    availableNow: false,
+  });
+
+  // Four weeks before the start. 202 is free in the autumn and drops; 101 is free 9 days before the start and drops too.
+  const fourWeeksBefore = (): Snapshot[] => [
+    snap(at(-29), [dated("202", 2, 4700, day(60)), dated("101", 0, 2500, day(-9))]),
+    snap(at(-28), [
+      dated("202", 2, 4600, day(60)),
+      dated("101", 0, 2400, day(-9)),
+      dated("303", 2, 4400, day(90)), // new, far from the start
+      dated("404", 0, 2300, day(5)), // new, free 5 days after the start
+      dated("505", 2, 4500, day(0)), // new, free on the day
+    ]),
+  ];
+
+  it("marks a new listing and a price drop on an apartment free near that day, puts them first, and counts them in the title", () => {
+    const r = buildAlerts(WITH, fourWeeksBefore());
+    expect(r.nearStart).toBe(3);
+    expect(r.title).toBe("Price alert 2027-06-21: 2 drops, 3 new, 3 near your start date");
+    const lines = r.markdown!.split("\n");
+    expect(lines[0]).toBe(
+      "🎯 **3 of the listings below are free near the day your lease is to start (Jul 19, 2027)** — up to 30 days before it, or up to 14 days after.",
+    );
+    const drops = lines.slice(lines.indexOf("## 📉 Price drops") + 1, lines.indexOf("## 🆕 New listings") - 1);
+    // The one near the start first, though the site lists it second.
+    expect(drops.map((l) => /#(\d+)/.exec(l)![1])).toEqual(["101", "202"]);
+    expect(drops[0]).toMatch(/ · 🎯 9 days before your start$/);
+    expect(drops[1]).not.toContain("🎯");
+    const added = lines.slice(lines.indexOf("## 🆕 New listings") + 1).filter((l) => l.startsWith("- "));
+    // The two near the start first, in the order they came; the far one after them.
+    expect(added.map((l) => /#(\d+)/.exec(l)![1])).toEqual(["404", "505", "303"]);
+    expect(added[0]).toMatch(/ · 🎯 5 days after your start$/);
+    expect(added[1]).toMatch(/ · 🎯 on your start date$/);
+    expect(added[2]).not.toContain("🎯");
+  });
+
+  it("marks nothing when the tracker has no start day: the same runs read as they always did", () => {
+    const r = buildAlerts(WITHOUT, fourWeeksBefore());
+    expect(r.nearStart).toBe(0);
+    expect(r.title).toBe("Price alert 2027-06-21: 2 drops, 3 new");
+    expect(r.markdown).not.toContain("🎯");
+    expect(r.markdown).not.toContain("your start");
+    // What it says is, mark for mark, what the tracker with a start day says with its marks taken out.
+    const marked = buildAlerts(WITH, fourWeeksBefore()).markdown!;
+    const unmarked = marked
+      .split("\n\n")
+      .slice(1) // the first paragraph is the count of marked lines
+      .join("\n\n")
+      .replace(/ · 🎯 [^\n]*/g, "");
+    const order = (text: string): string[] => text.split("\n").filter((l) => l.startsWith("- ")).sort();
+    expect(order(r.markdown!)).toEqual(order(unmarked));
+  });
+
+  it("says nothing of it while no listing is near: the alert reads as it always did", () => {
+    // Seven months before the start: everything on the market is free long before it.
+    const prev = snap(at(-223), [dated("101", 0, 2500, day(-150))]);
+    const curr = snap(at(-222), [dated("101", 0, 2400, day(-150)), dated("202", 2, 4400, day(-143)), { ...unit("303", 0, 2000), availableNow: true, availableDate: day(-222) }]);
+    const r = buildAlerts(WITH, [prev, curr]);
+    expect(r.nearStart).toBe(0);
+    expect(r.title).toBe(`Price alert ${day(-222)}: 1 drop, 2 new`);
+    expect(r.markdown).not.toContain("🎯");
+    expect(r.markdown!.startsWith("## 📉 Price drops\n")).toBe(true);
+    expect(r.markdown).toBe(buildAlerts(WITHOUT, [prev, curr]).markdown);
+  });
+
+  it("counts an apartment that is free now as near only when now is", () => {
+    const free = (unitNumber: string, on: number): UnitListing => ({ ...unit(unitNumber, 0, 2500), availableNow: true, availableDate: day(on) });
+    // 31 days before the start it is not; 30 days before, it is.
+    const far = buildAlerts(WITH, [snap(at(-32), [free("1", -32)]), snap(at(-31), [free("1", -31), free("2", -31)])]);
+    expect(far.nearStart).toBe(0);
+    const near = buildAlerts(WITH, [snap(at(-31), [free("1", -31)]), snap(at(-30), [free("1", -30), free("2", -30)])]);
+    expect(near.nearStart).toBe(1);
+    expect(near.markdown).toContain("move-in now · 🎯 30 days before your start");
+    expect(near.markdown!.split("\n")[0]).toContain("🎯 **1 of the listings below is free near the day your lease is to start");
+  });
+
+  it("raises the alert by itself when a move-in date changes on an apartment that is now free near the day", () => {
+    // Nothing new, no price moved: 202's move-in date comes into reach of the start, 101's moves far from it.
+    const prev = snap(at(-60), [dated("101", 0, 2500, day(40)), dated("202", 2, 4700, day(-45))]);
+    const curr = snap(at(-59), [dated("101", 0, 2500, day(55)), dated("202", 2, 4700, day(-12))]);
+    const r = buildAlerts(WITH, [prev, curr]);
+    expect(r.drops).toBe(0);
+    expect(r.newUnits).toBe(0);
+    expect(r.nearStart).toBe(1);
+    expect(r.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    const lines = r.markdown!.split("\n");
+    expect(lines[0]).toContain("🎯 **1 of the listings below is free near the day your lease is to start (Jul 19, 2027)**");
+    const moved = lines.slice(lines.indexOf("## 📅 Move-in dates changed") + 1).filter((l) => l.startsWith("- "));
+    // The one near the start first and marked; the other after it, unmarked.
+    expect(moved).toEqual([
+      "- **Stead 220** #202 (2 BR): move-in Jun 4, 2027 → **Jul 7, 2027** · 🎯 12 days before your start",
+      "- **Stead 220** #101 (studio): move-in Aug 28, 2027 → **Sep 12, 2027**",
+    ]);
+    // The same two runs for a tracker with no start day: a date change alone raises nothing.
+    expect(buildAlerts(WITHOUT, [prev, curr]).markdown).toBeNull();
+  });
+
+  it("raises nothing for a move-in date that changes far from the day", () => {
+    const prev = snap(at(-60), [dated("101", 0, 2500, day(-45)), dated("202", 2, 4700, day(40))]);
+    const curr = snap(at(-59), [dated("101", 0, 2500, day(-40)), dated("202", 2, 4700, day(55))]);
+    const r = buildAlerts(WITH, [prev, curr]);
+    expect(r.markdown).toBeNull();
+    expect(r.nearStart).toBe(0);
+  });
+
+  it("counts an apartment once, however many of its lines are marked", () => {
+    // 101's price drops and its move-in date comes within reach of the start, in one run.
+    const r = buildAlerts(WITH, [snap(at(-60), [dated("101", 0, 2500, day(-45))]), snap(at(-59), [dated("101", 0, 2400, day(-9))])]);
+    expect(r.markdown!.split("\n").filter((l) => l.startsWith("- ") && l.includes("🎯"))).toEqual([
+      "- **Stead 220** #101 (studio, 600 sqft, move-in Jul 10, 2027): $2,500 → **$2,400** (▼$100) · 🎯 9 days before your start",
+      "- **Stead 220** #101 (studio): move-in Jun 4, 2027 → **Jul 10, 2027** · 🎯 9 days before your start",
+    ]);
+    expect(r.nearStart).toBe(1);
+    expect(r.title).toBe(`Price alert ${day(-59)}: 1 drop, 1 near your start date`);
+    expect(r.markdown!.split("\n")[0]).toContain("🎯 **1 of the listings below is free near the day your lease is to start (Jul 19, 2027)**");
+    // The same unit number in two buildings is two apartments.
+    const inTwo = (t: string, units: UnitListing[]): Snapshot => ({
+      ...snap(t, units),
+      buildings: [snap(t, units).buildings[0]!, snap(t, units, "ok", "the-leo").buildings[0]!],
+    });
+    const two = buildAlerts(WITH, [inTwo(at(-60), [dated("101", 0, 2500, day(-45))]), inTwo(at(-59), [dated("101", 0, 2500, day(-9))])]);
+    expect(two.nearStart).toBe(2);
+    expect(two.title).toBe(`Price alert ${day(-59)}: 2 near your start date`);
+  });
+
+  it("raises the alert when a listed apartment is first given a move-in date near the day", () => {
+    // Listed with no date (the site prints none), then dated a week before the start. No price moved, nothing is new.
+    const undated = snap(at(-60), [unit("101", 0, 2500), dated("202", 2, 4700, day(40))]);
+    const r = buildAlerts(WITH, [undated, snap(at(-59), [dated("101", 0, 2500, day(-7)), dated("202", 2, 4700, day(40))])]);
+    expect(r.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(r.nearStart).toBe(1);
+    expect(r.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in not given → **Jul 12, 2027** · 🎯 7 days before your start",
+    ]);
+    expect(r.markdown).toContain("## 📅 Move-in dates changed\n- **Stead 220** #101");
+    // Given a date far from the start, it is no news; nor is it for a tracker with no start day.
+    expect(buildAlerts(WITH, [undated, snap(at(-59), [dated("101", 0, 2500, day(-90)), dated("202", 2, 4700, day(40))])]).markdown).toBeNull();
+    expect(buildAlerts(WITHOUT, [undated, snap(at(-59), [dated("101", 0, 2500, day(-7)), dated("202", 2, 4700, day(40))])]).markdown).toBeNull();
+    // Nor for a size that is not shopped for.
+    expect(buildAlerts(WITH, [snap(at(-60), [unit("101", 1, 2500)]), snap(at(-59), [dated("101", 1, 2500, day(-7))])]).markdown).toBeNull();
+    // Said to be free now, three weeks before the start: that is within reach too.
+    const now = buildAlerts(WITH, [snap(at(-22), [unit("101", 0, 2500)]), snap(at(-21), [{ ...unit("101", 0, 2500), availableNow: true, availableDate: day(-21) }])]);
+    expect(now.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in not given → **now** · 🎯 21 days before your start",
+    ]);
+    // Given a date that has come by the day of this run: free now, and said as of this run, not of the one before.
+    const come = buildAlerts(WITH, [snap(at(-22), [unit("101", 0, 2500)]), snap(at(-21), [dated("101", 0, 2500, day(-21))])]);
+    expect(come.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in not given → **now** · 🎯 21 days before your start",
+    ]);
+  });
+
+  it("does not take for news a date that is lost for a run and comes back as it was", () => {
+    // Read with its date, then for a run without (the site left it out, or the tracker read the site another way), then with it again.
+    const first = snap(at(-61), [dated("101", 0, 2500, day(-7)), dated("202", 2, 4700, day(-3))]);
+    const lost = snap(at(-60), [unit("101", 0, 2500), unit("202", 2, 4700)]);
+    const back = snap(at(-59), [dated("101", 0, 2500, day(-7)), dated("202", 2, 4700, day(-3))]);
+    expect(buildAlerts(WITH, [first, lost, back]).markdown).toBeNull();
+    // For several runs, and a run in which the building could not be read at all between: still the day it had.
+    const failed = snap(at(-59), [], "error");
+    expect(buildAlerts(WITH, [first, lost, failed, { ...lost, timestamp: at(-58) }, { ...back, timestamp: at(-57) }]).markdown).toBeNull();
+    // It is the last day the tracker had that counts, not an older one: Jul 12, then Jul 7, then none, then Jul 7 again.
+    const older = [snap(at(-62), [dated("101", 0, 2500, day(-7))]), snap(at(-61), [dated("101", 0, 2500, day(-12))]), snap(at(-60), [unit("101", 0, 2500)])];
+    expect(buildAlerts(WITH, [...older, snap(at(-59), [dated("101", 0, 2500, day(-12))])]).markdown).toBeNull();
+    // Back with another day: news, and against the last day the tracker had, not against "not given".
+    const moved = buildAlerts(WITH, [first, lost, snap(at(-59), [dated("101", 0, 2500, day(-12)), dated("202", 2, 4700, day(-3))])]);
+    expect(moved.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(moved.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in Jul 12, 2027 → **Jul 7, 2027** · 🎯 12 days before your start",
+    ]);
+    // The day the tracker last had is said as it stood then, though it has come since (free on the 10th; read again on the 11th).
+    const since = buildAlerts(WITH, [
+      snap(at(-11), [dated("101", 0, 2500, day(-9))]),
+      snap(at(-10), [unit("101", 0, 2500)]),
+      snap(at(-8), [dated("101", 0, 2500, day(-5))]),
+    ]);
+    expect(since.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in Jul 10, 2027 → **Jul 14, 2027** · 🎯 5 days before your start",
+    ]);
+    // An apartment that left the site in between is another listing: the day it had before it left is not its day.
+    const gone = snap(at(-61), [dated("202", 2, 4700, day(-3))]);
+    const again = buildAlerts(WITH, [snap(at(-62), [dated("101", 0, 2500, day(-7)), dated("202", 2, 4700, day(-3))]), gone, lost, back]);
+    expect(again.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in not given → **Jul 12, 2027** · 🎯 7 days before your start",
+    ]);
+  });
+
+  it("makes nothing, by nearness, of two listings that share one key", () => {
+    // A plan listed twice with no unit numbers: two rows under one key, which cannot be told apart from run to run.
+    const row = (availableDate: string): UnitListing => ({ ...unit(null, 0, 2500, "Studio"), availableDate, availableNow: false });
+    // A second row of the plan appears, free on another day near the start. Which row a day belongs to cannot be
+    // said, so no apartment's day has "moved".
+    expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9))]), snap(at(-59), [row(day(-9)), row(day(-3))])]).markdown).toBeNull();
+    // One of two rows goes, and the one that is left has another day: the same.
+    expect(buildAlerts(WITH, [snap(at(-60), [row(day(-9)), row(day(-3))]), snap(at(-59), [row(day(-5))])]).markdown).toBeNull();
+    // Two rows with one day, then one row with no day, then one with that day again. The day it had cannot be known
+    // (which of the two was it?), so it is not "given for the first time" — and not moved, either, when the day differs.
+    const twinsThen = snap(at(-61), [row(day(-9)), row(day(-9))]);
+    const oneUndated = snap(at(-60), [unit(null, 0, 2500, "Studio")]);
+    expect(buildAlerts(WITH, [twinsThen, oneUndated, snap(at(-59), [row(day(-9))])]).markdown).toBeNull();
+    expect(buildAlerts(WITH, [twinsThen, oneUndated, snap(at(-59), [row(day(-5))])]).markdown).toBeNull();
+    // With no twin rows anywhere behind it, the same row given a day for the first time is news.
+    const first = buildAlerts(WITH, [snap(at(-61), [unit(null, 0, 2500, "Studio")]), oneUndated, snap(at(-59), [row(day(-9))])]);
+    expect(first.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(first.markdown).toContain("move-in not given → **Jul 10, 2027** · 🎯 9 days before your start");
+    // Twin rows further back do not matter once the row has stood alone with a day: from that run on its day is known.
+    const alone = buildAlerts(WITH, [twinsThen, snap(at(-60), [row(day(-45))]), snap(at(-59), [row(day(-9))])]);
+    expect(alone.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(alone.markdown).toContain("move-in Jun 4, 2027 → **Jul 10, 2027** · 🎯 9 days before your start");
+    // An apartment that can be told apart is not held back by such rows beside it.
+    const twins = [row(day(-9)), row(day(-9))];
+    const r = buildAlerts(WITH, [snap(at(-60), [...twins, dated("101", 0, 2500, day(-45))]), snap(at(-59), [...twins, dated("101", 0, 2500, day(-9))])]);
+    expect(r.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(r.nearStart).toBe(1);
+    expect(r.markdown!.split("\n").filter((l) => l.startsWith("- "))).toEqual([
+      "- **Stead 220** #101 (studio): move-in Jun 4, 2027 → **Jul 10, 2027** · 🎯 9 days before your start",
+    ]);
+  });
+
+  it("raises the alert for a date that moves within reach of the day, and not for one that leaves it", () => {
+    const within = buildAlerts(WITH, [snap(at(-60), [dated("202", 2, 4700, day(-12))]), snap(at(-59), [dated("202", 2, 4700, day(-5))])]);
+    expect(within.title).toBe(`Price alert ${day(-59)}: 1 near your start date`);
+    expect(within.markdown).toContain("- **Stead 220** #202 (2 BR): move-in Jul 7, 2027 → **Jul 14, 2027** · 🎯 5 days before your start");
+    // Out of reach: nothing is raised, and were the alert raised by something else the line would carry no mark.
+    const left = [snap(at(-60), [dated("202", 2, 4700, day(-12))]), snap(at(-59), [dated("202", 2, 4700, day(60))])];
+    expect(buildAlerts(WITH, left).markdown).toBeNull();
+    const leftWithNews = buildAlerts(WITH, [left[0]!, snap(at(-59), [dated("202", 2, 4700, day(60)), dated("303", 2, 4400, day(90))])]);
+    expect(leftWithNews.nearStart).toBe(0);
+    expect(leftWithNews.markdown).toContain("- **Stead 220** #202 (2 BR): move-in Jul 7, 2027 → **Sep 17, 2027**");
+    expect(leftWithNews.markdown).not.toContain("🎯");
+  });
+
+  it("raises nothing for the passing of time: a date that merely arrives, or the day what is free now comes within reach", () => {
+    const free = (unitNumber: string, on: number): UnitListing => ({ ...unit(unitNumber, 0, 2500), availableNow: true, availableDate: day(on) });
+    // 101 was to be free nine days before the start, and on that day the site says "now". Nothing changed but the day.
+    const arrived = [snap(at(-10), [dated("101", 0, 2500, day(-9))]), snap(at(-9), [free("101", -9)])];
+    expect(buildAlerts(WITH, arrived).markdown).toBeNull();
+    // Raised by something else, the alert has the line, and the mark: the apartment is near the start.
+    const withNews = buildAlerts(WITH, [arrived[0]!, snap(at(-9), [free("101", -9), dated("303", 2, 4400, day(90))])]);
+    expect(withNews.title).toBe(`Price alert ${day(-9)}: 1 new, 1 near your start date`);
+    expect(withNews.markdown).toContain("- **Stead 220** #101 (studio): move-in Jul 10, 2027 → **now** · 🎯 9 days before your start");
+    // A site that goes on printing the date after it has come says nothing new either.
+    expect(buildAlerts(WITH, [snap(at(-10), [dated("101", 0, 2500, day(-11))]), snap(at(-9), [dated("101", 0, 2500, day(-10))])]).markdown).toBeNull();
+    // Thirty days before the start, what has been free all along comes within reach. That is the calendar, not the market.
+    expect(buildAlerts(WITH, [snap(at(-31), [free("1", -31)]), snap(at(-30), [free("1", -30)])]).markdown).toBeNull();
+  });
+
+  it("marks nothing once the day has passed", () => {
+    // On the start day itself an apartment free that day is still marked; the day after, nothing is.
+    const free = (unitNumber: string, on: number): UnitListing => ({ ...unit(unitNumber, 0, 2500), availableNow: true, availableDate: day(on) });
+    const onTheDay = buildAlerts(WITH, [snap(at(-1), [free("1", -1)]), snap(at(0), [free("1", 0), free("2", 0)])]);
+    expect(onTheDay.nearStart).toBe(1);
+    expect(onTheDay.markdown).toContain("🎯 on your start date");
+    const dayAfter = buildAlerts(WITH, [snap(at(0), [free("1", 0)]), snap(at(1), [free("1", 1), free("2", 1)])]);
+    expect(dayAfter.nearStart).toBe(0);
+    expect(dayAfter.title).toBe(`Price alert ${day(1)}: 1 new`);
+    expect(dayAfter.markdown).not.toContain("🎯");
+    // A changed move-in date no longer raises anything by itself either.
+    const moved = buildAlerts(WITH, [snap(at(1), [dated("9", 0, 2500, day(8))]), snap(at(2), [dated("9", 0, 2500, day(10))])]);
+    expect(moved.markdown).toBeNull();
   });
 });

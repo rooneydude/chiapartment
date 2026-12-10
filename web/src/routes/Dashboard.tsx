@@ -8,6 +8,7 @@ import type {
   CompiledConfig,
   UnitListing,
 } from "../../../shared/src/types";
+import LeaseStartPanel from "../components/LeaseStartPanel";
 import Sparkline from "../components/Sparkline";
 import { loadConfig, loadHistory, useDataEpoch } from "../lib/data";
 import {
@@ -45,6 +46,8 @@ export default function Dashboard() {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [focus, setFocus] = useState<number[] | null>(null);
   const [compareTerm, setCompareTerm] = useState(12);
+  /** The day the owner's lease is to start, as the tracker's config has it. */
+  const [trackerStart, setTrackerStart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Snapshot files the build could not read and left out of the history. */
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -65,6 +68,7 @@ export default function Dashboard() {
         if (!current) return;
         setFocus(config.focus?.beds ?? null);
         setCompareTerm(config.focus?.compareLeaseTermMonths ?? 12);
+        setTrackerStart(config.focus?.leaseStart ?? null);
         setSkipped((config as CompiledConfig).health?.skippedSnapshots ?? []);
         setEntries((before) =>
           config.buildings.map((building, i): Entry => {
@@ -319,6 +323,7 @@ export default function Dashboard() {
           </span>
         </div>
       </div>
+      <LeaseStartPanel rows={rows} focus={focus} trackerStart={trackerStart} compareTerm={compareTerm} />
       <div className="cards">
       {entries.map((entry) => {
         if (entry.history === null) {
