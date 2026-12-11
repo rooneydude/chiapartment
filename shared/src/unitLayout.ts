@@ -1,5 +1,8 @@
 import { parseUnitNumber, stackFromPlan } from "./parse";
 import {
+  EYE_HEIGHT_M,
+  FACING_VECTORS,
+  MARKER_INSET_M,
   facadePoint,
   facingFromNormal,
   normalizeRing,
@@ -12,8 +15,8 @@ import type { BuildingGeometry, Facing, UnitMapping } from "./types";
  * Where every listed unit goes on a tower, for the 3D scene — and how sure
  * we are of it. Positions stay honest; a listing gets one of four marks:
  *
- *   plate    one floor on one face — exact (from a unit map) or approximate
- *            (from the building's stack table);
+ *   plate    one floor on one face — exact (from the building's floor map,
+ *            data/unitmaps) or approximate (from its hand-made stack table);
  *   belt     the floor is known but the side is not: a band around that floor;
  *   riser    the stack is known but the floor is not (Stead 220 lists
  *            floor-plan stacks, not apartments): a strip up one face;
@@ -27,11 +30,16 @@ import type { BuildingGeometry, Facing, UnitMapping } from "./types";
 export const BED_WIDTH_M = [5, 7, 10, 13] as const;
 /** Footprint edges shorter than this are notches, not facades. */
 export const MIN_FACADE_EDGE_M = 6;
-/**
- * A unit-map point further than this inside the drawn outline cannot be
- * attributed to a face (the outline is a simplification of the real plan).
- */
-export const EXACT_MAX_SETBACK_M = 20;
+/** A floor-map point this close to the tower's drawn outline (or inside it) is in the tower… */
+export const IN_TOWER_M = 1.5;
+/** …and this close to the base's, in the base: OpenStreetMap's outlines are drawn less exactly than the floor maps. */
+export const IN_BASE_M = 3;
+/** A face within this angle of the way an apartment's wall looks is the side it is on. */
+const SAME_SIDE_COS = Math.cos((67.5 * Math.PI) / 180);
+/** An apartment's wall further than this behind the face drawn for it is named on its label. */
+export const NOTED_SETBACK_M = 3;
+/** A floor may reach this far above the top of the base drawn for it (rounding, and OpenStreetMap's heights). */
+const BASE_TOP_SLACK_M = 0.5;
 const RISER_WIDTH_M = 3;
 const MIN_GAP_M = 1;
 const MIN_WIDTH_M = 3;
@@ -44,6 +52,18 @@ export interface LayoutListing {
   floorplanName: string;
   /** null when the site publishes no bed count. */
   beds: number | null;
+}
+
+/** An apartment's place on the building's own floor map (data/unitmaps), in plan metres. */
+export interface ExactPosition {
+  /** The middle of its longest outer wall — or of the apartment, when the map gives it none. */
+  point: Vec2;
+  /** Which way that wall faces; null when the map gives it no outer wall. */
+  facing: Facing | null;
+  /** Its floor, from the map. */
+  floor: number;
+  /** The building's own name for that floor, where it is not the number ("4M"). */
+  floorLabel?: string;
 }
 
 export interface UnitMark {
@@ -64,8 +84,12 @@ export interface UnitMark {
   /** Unit vector along the facade. */
   tangent: Vec2 | null;
   widthM: number;
-  /** exact only: how far inside the drawn face the unit-map point sits. */
+  /** exact only: how far behind the face drawn for it the apartment's wall is (negative: in front of it). */
   setbackM?: number;
+  /** exact only: on the tower, or on the base the tower stands on (an apartment in Exhibit's low east wing). */
+  part?: "tower" | "base";
+  /** The building's own name for the floor, where it is not the number ("4M"). */
+  floorLabel?: string;
   /** belt only: [index, count] among the floor-only listings sharing the floor. */
   beltSlot?: [number, number];
   /** Why the listing is not on a face — for tooltips and the legend. */
@@ -154,7 +178,168 @@ export function ringFacades(
   return [...byFacing.entries()].map(([facing, lengthM]) => ({ facing, lengthM }));
 }
 
+/**
+ * The face of `ring` that looks the way `facing` does (within 67.5°, so a
+ * north-east wall may sit on a north or an east face) and is nearest to `p`;
+ * null when no face of at least `minEdgeM` looks that way. `setbackM`: how
+ * far `p` lies behind that face's line (negative: in front of it).
+ */
+export function facadeFacing(
+  ring: Vec2[],
+  p: Vec2,
+  facing: Facing,
+  minEdgeM: number = MIN_FACADE_EDGE_M,
+): (FacadeHit & { setbackM: number }) | null {
+  const want = FACING_VECTORS[facing];
+  let best: (FacadeHit & { setbackM: number }) | null = null;
+  for (const e of edgesOf(ring)) {
+    if (e.length < minEdgeM || e.normal[0] * want[0] + e.normal[1] * want[1] < SAME_SIDE_COS) continue;
+    const hit = projectOnEdge(e, p);
+    if (best === null || hit.distance < best.distanceM) {
+      best = {
+        facing: facingFromNormal(e.normal),
+        normal: e.normal,
+        point: hit.point,
+        distanceM: hit.distance,
+        edgeLengthM: e.length,
+        setbackM: (e.a[0] - p[0]) * e.normal[0] + (e.a[1] - p[1]) * e.normal[1],
+      };
+    }
+  }
+  return best;
+}
+
+/** How far `p` is from the area `ring` encloses: 0 inside it. */
+export function distanceToRing(p: Vec2, ring: Vec2[]): number {
+  const r = normalizeRing(ring);
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const a = r[i]!;
+    const b = r[j]!;
+    if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  if (inside) return 0;
+  let best = Infinity;
+  for (const e of edgesOf(r)) best = Math.min(best, projectOnEdge(e, p).distance);
+  return best;
+}
+
 const sizeBucket = (beds: number | null): number => (beds === null ? 1 : Math.min(Math.max(beds, 0), 3));
+
+/**
+ * What a mark's label says about its position, or null when it needs no
+ * word: a mark from the building's floor map, on the face its wall looks out
+ * of. Such a mark is still qualified when the wall lies well behind that face
+ * (a floor that steps back from the simple outline the tower is drawn on).
+ */
+export function markPositionNote(mark: UnitMark): string | null {
+  switch (mark.kind) {
+    case "belt":
+      return `floor ${mark.floorLabel ?? mark.floor}, side unknown`;
+    case "riser":
+      return "floor not published, side estimated";
+    case "unplaced":
+      return "not placed on the tower";
+    case "plate":
+      if (mark.confidence !== "exact") return "side estimated";
+      return mark.setbackM !== undefined && mark.setbackM > NOTED_SETBACK_M
+        ? `set back ${Math.round(mark.setbackM)} m from this face`
+        : null;
+  }
+}
+
+/**
+ * The selected unit's place for the scene — its beacon just inside its
+ * plate, its floor, the view out of its windows — taken from the mark drawn
+ * for it, so that all of them are where the mark is.
+ */
+export function placementOfMark(mark: UnitMark): UnitPlacement {
+  const onBase = mark.part === "base" ? ({ onBase: true } as const) : {};
+  if (mark.floor === null || mark.zMin === null || mark.zMax === null) {
+    return { floor: null, confidence: "none", marker: null, floorSlab: null, viewCamera: null };
+  }
+  const floorSlab = { zMin: mark.zMin, zMax: mark.zMax };
+  if (mark.kind !== "plate" || !mark.center || !mark.normal) {
+    return { floor: mark.floor, confidence: "floor-only", marker: null, floorSlab, viewCamera: null, ...onBase };
+  }
+  const [x, y] = mark.center;
+  const [nx, ny] = mark.normal;
+  return {
+    floor: mark.floor,
+    confidence: mark.confidence,
+    marker: [x - nx * MARKER_INSET_M, y - ny * MARKER_INSET_M, (mark.zMin + mark.zMax) / 2],
+    floorSlab,
+    viewCamera: { position: [x + nx * 0.5, y + ny * 0.5, mark.zMin + EYE_HEIGHT_M], dir: [nx, ny, 0] },
+    ...onBase,
+  };
+}
+
+/**
+ * The mark of an apartment on the building's floor map: on its floor, on the
+ * face of the drawn tower (or of the base it stands on) that looks the way
+ * its outer wall does, level with that wall.
+ */
+function exactMark(
+  base: UnitMark,
+  exact: ExactPosition,
+  g: BuildingGeometry,
+  tower: Vec2[],
+  podium: TowerBaseOutline | null,
+): UnitMark {
+  const { floor } = exact;
+  const named = exact.floorLabel ?? String(floor);
+  if (!Number.isInteger(floor) || floor < 1 || floor > g.floors) {
+    return { ...base, note: `the building's floor map puts it on floor ${named}, outside this ${g.floors}-floor model` };
+  }
+  const zMin = g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
+  const zMax = zMin + g.floorHeightM;
+  const onFloor: UnitMark = {
+    ...base,
+    floor,
+    zMin,
+    zMax,
+    ...(exact.floorLabel ? { floorLabel: exact.floorLabel } : {}),
+  };
+  const inTower = distanceToRing(exact.point, tower) <= IN_TOWER_M;
+  const inBase = !inTower && podium !== null && distanceToRing(exact.point, podium.ring) <= IN_BASE_M;
+  if (inBase && zMax > podium!.heightM + BASE_TOP_SLACK_M) {
+    return {
+      ...base,
+      note: `the building's floor map puts it beside the tower on floor ${named}, above the ${podium!.heightM} m base drawn here`,
+    };
+  }
+  const part: "tower" | "base" | null = inTower ? "tower" : inBase ? "base" : null;
+  if (part === null) {
+    return { ...base, note: "the building's floor map puts it outside the outline drawn here" };
+  }
+  const hit = exact.facing ? facadeFacing(part === "tower" ? tower : podium!.ring, exact.point, exact.facing) : null;
+  if (hit) {
+    return {
+      ...onFloor,
+      kind: "plate",
+      confidence: "exact",
+      part,
+      facing: hit.facing,
+      normal: hit.normal,
+      center: hit.point,
+      tangent: [-hit.normal[1], hit.normal[0]],
+      setbackM: Math.round(hit.setbackM * 10) / 10,
+    };
+  }
+  const why = exact.facing
+    ? `no face of the ${part === "tower" ? "tower" : "base"} drawn here looks ${exact.facing}, the way its outer wall does`
+    : "the building's floor map gives it no outer wall";
+  // A band goes round the tower: an apartment in the base gets none.
+  return part === "tower"
+    ? { ...onFloor, kind: "belt", confidence: "floor-only", note: `${why}, so no side is claimed` }
+    : { ...base, note: `it is in the base beside the tower, and ${why}` };
+}
+
+/** The base a tower stands on, as drawn: its outline in plan metres and its height. */
+export interface TowerBaseOutline {
+  ring: Vec2[];
+  heightM: number;
+}
 
 export function layoutListings(args: {
   listings: readonly LayoutListing[];
@@ -162,10 +347,13 @@ export function layoutListings(args: {
   geometry: BuildingGeometry;
   /** The tower's footprint in plan metres. */
   ring: Vec2[];
-  /** Exact plan position of a unit (from a unit map), when one is known. */
-  exactFor?: (unitNumber: string) => Vec2 | undefined;
+  /** The base the tower stands on, where one is drawn (an OpenStreetMap lot wider than the tower). */
+  base?: TowerBaseOutline | null;
+  /** A unit's place on the building's floor map, when there is one. */
+  exactFor?: (unitNumber: string) => ExactPosition | undefined;
 }): UnitMark[] {
   const { listings, mapping, geometry: g, ring } = args;
+  const podium = args.base && args.base.ring.length >= 3 ? args.base : null;
   const out: UnitMark[] = [];
 
   for (const u of listings) {
@@ -183,6 +371,12 @@ export function layoutListings(args: {
       tangent: null,
       widthM: BED_WIDTH_M[sizeBucket(u.beds)]!,
     };
+    // The building's own floor map beats every reading of the unit number.
+    const exact = u.unitNumber ? args.exactFor?.(u.unitNumber) : undefined;
+    if (exact) {
+      out.push(exactMark(base, exact, g, ring, podium));
+      continue;
+    }
     if (!mapping) {
       out.push({ ...base, note: "no unit-number scheme is configured for this building" });
       continue;
@@ -222,31 +416,6 @@ export function layoutListings(args: {
     const zMin = g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
     const onFloor: UnitMark = { ...base, floor, zMin, zMax: zMin + g.floorHeightM };
 
-    const exact = u.unitNumber ? args.exactFor?.(u.unitNumber) : undefined;
-    if (exact) {
-      const hit = nearestFacade(ring, exact);
-      if (hit && hit.distanceM <= EXACT_MAX_SETBACK_M) {
-        out.push({
-          ...onFloor,
-          kind: "plate",
-          confidence: "exact",
-          facing: hit.facing,
-          normal: hit.normal,
-          center: hit.point,
-          tangent: [-hit.normal[1], hit.normal[0]],
-          setbackM: hit.distanceM,
-        });
-      } else {
-        out.push({
-          ...onFloor,
-          kind: "belt",
-          confidence: "floor-only",
-          note: `its floor-plan position is ${hit ? `${hit.distanceM.toFixed(0)} m` : "far"} inside the building outline, so no side is claimed`,
-        });
-      }
-      continue;
-    }
-
     const info = stack ? mapping.stacks[stack] : undefined;
     const fp = info ? facadePoint(ring, info.facing, info.u) : null;
     if (fp) {
@@ -283,7 +452,7 @@ export function layoutListings(args: {
     });
   }
 
-  declutter(out, edgesOf(ring));
+  declutter(out, edgesOf(ring), podium ? edgesOf(podium.ring) : []);
   return out;
 }
 
@@ -292,12 +461,14 @@ export function layoutListings(args: {
  * face) must not overlap: approximate marks are nudged apart along the
  * facade, exact ones keep their place (see arrangeAlongEdge for the one
  * exception, at a facade's end), and when a facade is simply too short the
- * marks shrink instead.
+ * marks shrink instead. Marks on the base are laid out along the base's faces.
  */
-function declutter(marks: UnitMark[], edges: Edge[]): void {
+function declutter(marks: UnitMark[], towerEdges: Edge[], baseEdges: Edge[]): void {
   const groups = new Map<string, { edge: Edge; marks: UnitMark[] }>();
   for (const m of marks) {
     if ((m.kind !== "plate" && m.kind !== "riser") || !m.normal || !m.center) continue;
+    const onBase = m.part === "base";
+    const edges = onBase ? baseEdges : towerEdges;
     // The edge the centre lies on: same outward normal, nearest — and never a
     // notch when a real facade matches.
     let edgeIndex = -1;
@@ -311,7 +482,7 @@ function declutter(marks: UnitMark[], edges: Edge[]): void {
       }
     });
     if (edgeIndex < 0) continue;
-    const groupKey = `${m.kind === "riser" ? "riser" : m.floor}:${edgeIndex}`;
+    const groupKey = `${onBase ? "base:" : ""}${m.kind === "riser" ? "riser" : m.floor}:${edgeIndex}`;
     const group = groups.get(groupKey) ?? { edge: edges[edgeIndex]!, marks: [] };
     group.marks.push(m);
     groups.set(groupKey, group);

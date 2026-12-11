@@ -3,5 +3,10 @@
     "match": "https://sightmap.com/app/api/v1/m1ywyg77wq0/sightmaps/12856",
     "file": "00-app-api-v1-m1ywyg77wq0-sightmaps-12856.json",
     "contentType": "application/json"
+  },
+  {
+    "match": "https://cdn.sightmap.com/assets/l2/7v/l27vq7zqwox/0f/04/0f049d498cf156046345ecf93699aec5.geojson",
+    "file": "01-unit-map.geojson",
+    "contentType": "application/json"
   }
 ]

@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { readUnitMap } from "../src/unitMap";
+
+const map = (units: unknown, extra: Record<string, unknown> = {}): unknown => ({
+  schemaVersion: 2,
+  buildingId: "exhibit-on-superior",
+  source: { sightmapId: "1", geojsonUrl: "https://cdn.sightmap.com/x.geojson", capturedAt: "2026-12-11T00:00:00.000Z" },
+  check: { labels: "as on the map", listedOnMap: 1, listedNotOnMap: [] },
+  units,
+  ...extra,
+});
+
+describe("readUnitMap", () => {
+  it("reads every usable position, with its facing and the building's own name for the floor", () => {
+    const read = readUnitMap(
+      map({
+        "1001": { lon: -87.62, lat: 41.895, facing: "NE", floor: 10 },
+        "04M02": { lon: -87.62, lat: 41.895, facing: "S", floor: 5, floorLabel: "4M" },
+        "0203": { lon: -87.62, lat: 41.895, floor: 2 },
+      }),
+      "exhibit-on-superior",
+    );
+    expect(read).not.toBeNull();
+    expect({ ...read!.units }).toEqual({
+      "1001": { lon: -87.62, lat: 41.895, facing: "NE", floor: 10 },
+      "04M02": { lon: -87.62, lat: 41.895, facing: "S", floor: 5, floorLabel: "4M" },
+      "0203": { lon: -87.62, lat: 41.895, floor: 2 },
+    });
+    expect(read!.source.sightmapId).toBe("1");
+  });
+
+  it("refuses a file in the old format, for another building, or with no list of apartments", () => {
+    // Version 1 placed apartments by fitting a floor-plan picture to the outline, and put some on the wrong side.
+    expect(readUnitMap(map({}, { schemaVersion: 1 }), "exhibit-on-superior")).toBeNull();
+    expect(readUnitMap(map({}), "the-sinclair")).toBeNull();
+    expect(readUnitMap(map([]), "exhibit-on-superior")).toBeNull();
+    expect(readUnitMap(map(null), "exhibit-on-superior")).toBeNull();
+    expect(readUnitMap(null, "exhibit-on-superior")).toBeNull();
+    expect(readUnitMap("not a map", "exhibit-on-superior")).toBeNull();
+  });
+
+  it("leaves out an entry that is not a usable position, and keeps the rest", () => {
+    const read = readUnitMap(
+      map({
+        ok: { lon: -87.62, lat: 41.895, floor: 3 },
+        noFloor: { lon: -87.62, lat: 41.895 },
+        halfFloor: { lon: -87.62, lat: 41.895, floor: 3.5 },
+        badLon: { lon: -187.62, lat: 41.895, floor: 3 },
+        textLat: { lon: -87.62, lat: "41.895", floor: 3 },
+        nanLat: { lon: -87.62, lat: Number.NaN, floor: 3 },
+        oddFacing: { lon: -87.62, lat: 41.895, floor: 3, facing: "north" },
+        notAnObject: 7,
+        emptyLabel: { lon: -87.62, lat: 41.895, floor: 3, floorLabel: "" },
+      }),
+      "exhibit-on-superior",
+    )!;
+    expect(Object.keys(read.units).sort()).toEqual(["emptyLabel", "ok"]);
+    expect(read.units["emptyLabel"]).toEqual({ lon: -87.62, lat: 41.895, floor: 3 });
+  });
+
+  it("looks up an apartment by any name, never an object's built-in property", () => {
+    const read = readUnitMap(
+      JSON.parse(
+        JSON.stringify(map({})).replace(
+          '"units":{}',
+          '"units":{"__proto__":{"lon":-87.62,"lat":41.895,"floor":4},"0401":{"lon":-87.62,"lat":41.895,"floor":4}}',
+        ),
+      ),
+      "exhibit-on-superior",
+    )!;
+    expect(read.units["__proto__"]).toEqual({ lon: -87.62, lat: 41.895, floor: 4 });
+    expect(read.units["0401"]).toEqual({ lon: -87.62, lat: 41.895, floor: 4 });
+    expect(read.units["constructor"]).toBeUndefined();
+    expect(read.units["toString"]).toBeUndefined();
+  });
+});

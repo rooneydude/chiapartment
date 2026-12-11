@@ -149,7 +149,8 @@ export interface SightmapPayload {
     floors: { id: string; filter_short_label: string }[];
     floor_plans: SightmapPlan[];
     units: SightmapUnit[];
-    unit_map?: { url?: string };
+    /** The floor map: `geojson_url` draws every apartment (scraper/src/unitmap.ts); `url` is an older picture format. */
+    unit_map?: { url?: string; geojson_url?: string };
     /**
      * How the property prices its apartments. "revenue_management" (1225 Old
      * Town): every apartment has its own price for each lease length, and the
@@ -566,7 +567,7 @@ function bedroomCount(v: unknown): number | null {
 }
 
 /** The unit's name: unit_number, else one of its other spellings. */
-function unitName(u: SightmapUnit): string | null {
+export function unitName(u: SightmapUnit): string | null {
   for (const v of [u.unit_number, u.label, u.display_unit_number]) {
     if (typeof v !== "string" && typeof v !== "number") continue;
     const name = String(v).replace(/^(apt|unit|#)\.?\s*/i, "").trim();

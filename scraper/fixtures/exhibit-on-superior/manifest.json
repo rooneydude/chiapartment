@@ -8,5 +8,10 @@
     "match": "https://www.rentatexhibit.com/fees",
     "file": "01-fees.html",
     "contentType": "text/html"
+  },
+  {
+    "match": "https://cdn.sightmap.com/assets/40/vl/40vl3rr7vle/b6/37/b637c10f5767fbc150d6592ba57f0bc1.geojson",
+    "file": "02-unit-map.geojson",
+    "contentType": "application/json"
   }
 ]

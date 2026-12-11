@@ -777,33 +777,47 @@ export interface SkylineCollection {
 }
 
 // ---------------------------------------------------------------------------
-// Unit-position sidecar (data/unitmaps/<id>.json) — exact unit locations
-// derived from a georeferenced floorplate source (e.g. SightMap).
-// Coordinates are WGS84 lon/lat so the file survives skyline-origin changes;
-// the web projects them with makeProjector(skyline.meta.origin) at load.
+// Unit map (data/unitmaps/<id>.json): where each apartment is, read from the
+// building's own floor map on SightMap (scraper/src/unitmap.ts), which draws
+// every apartment, listed or not. Coordinates are WGS84 lon/lat, so the file
+// does not depend on the skyline's origin: the web projects them with
+// makeProjector(skyline.meta.origin). Read back with readUnitMap (unitMap.ts).
 // ---------------------------------------------------------------------------
 
 export interface UnitPositionEntry {
+  /**
+   * The middle of the apartment's longest outer wall: the stretch of its
+   * outline that nothing else on its floor lies beyond, facing `facing` —
+   * where its windows are. With no outer wall on the map, the middle of the
+   * apartment.
+   */
   lon: number;
   lat: number;
+  /** Which way that wall faces. Absent when the map gives the apartment no outer wall. */
   facing?: Facing;
-  levelIndex?: number;
+  /**
+   * The floor it is on, counted as the tracker's tower model counts them
+   * (floor N spans groundFloorOffsetM + (N − 1) · floorHeightM upward): the
+   * map's lowest numbered floor plus the storeys above it.
+   */
+  floor: number;
+  /** The building's own name for that floor, where it is not the number (Exhibit's "4M"). */
+  floorLabel?: string;
 }
 
 export interface UnitMapSidecar {
-  schemaVersion: 1;
+  schemaVersion: 2;
   buildingId: string;
-  source: { sightmapId: string; assetUrl: string; capturedAt: string };
-  fit: {
-    metersPerPixel: number;
-    bearingDeg: number;
-    /** Where the pixel scale came from — SightMap's zoom is not always honest. */
-    scaleSource: "georeference" | "footprint-fit";
-    /** Translation snap applied to align with the OSM footprint (meters E/N). */
-    translationCorrectionM: [number, number];
-    /** Worst distance of any unit centroid outside the footprint ring. */
-    residualM: number;
+  source: { sightmapId: string; geojsonUrl: string; capturedAt: string };
+  /** How the map's labels were matched to the apartment numbers the feed lists. */
+  check: {
+    /** "as on the map", or "zero-padded to N digits" (The Sinclair's map says "213" for the feed's "0213"). */
+    labels: string;
+    /** Listed apartments found on the map, every one under the number the feed gives it. */
+    listedOnMap: number;
+    /** Listed apartments the map does not draw. */
+    listedNotOnMap: string[];
   };
-  /** unitNumber → position. Accumulates across runs (merge, never overwrite). */
+  /** Apartment number, as the building's feed writes it → where it is. Every apartment on the map. */
   units: Record<string, UnitPositionEntry>;
 }

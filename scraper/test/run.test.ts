@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -233,6 +233,32 @@ describe("fixture recorder", () => {
     rec.record("https://example.com/floorplans/", "<html></html>", "text/html");
     rec.flush();
     expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "01-floorplans.html", "README.md", "manifest.json"]);
+  });
+
+  it("keeps the entries added to the manifest by hand, for files a capture never writes", () => {
+    const dir = join(ROOT, "fixtures-hand-added");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "00-old.json"), "{}");
+    writeFileSync(join(dir, "17-unit-map.geojson"), '{"type":"FeatureCollection","features":[]}');
+    const map = { match: "https://cdn.sightmap.com/assets/x.geojson", file: "17-unit-map.geojson", contentType: "application/json" };
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify([
+        { match: "https://example.com/api/units", file: "00-old.json", contentType: "application/json" },
+        map,
+        // a hand-added entry whose file is gone, and one a capture made: neither is kept
+        { match: "https://cdn.sightmap.com/assets/gone.geojson", file: "18-gone.geojson" },
+        { match: "https://example.com/old-floorplans/", file: "05-old-floorplans.html" },
+      ]),
+    );
+    const rec = makeRecorder(dir);
+    rec.record("https://example.com/api/units", '{"a":1}', "application/json");
+    rec.flush();
+    expect(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))).toEqual([
+      { match: "https://example.com/api/units", file: "00-api-units.json", contentType: "application/json" },
+      map,
+    ]);
+    expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "17-unit-map.geojson", "manifest.json"]);
   });
 
   it("leaves an existing capture alone when nothing was recorded", () => {

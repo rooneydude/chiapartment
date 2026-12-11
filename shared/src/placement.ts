@@ -18,6 +18,8 @@ export interface UnitPlacement {
   floorSlab: { zMin: number; zMax: number } | null;
   /** Camera on the facade at eye height, looking along the outward normal. */
   viewCamera: { position: Vec3; dir: Vec3 } | null;
+  /** In the base the tower stands on, not in the tower: its floor is banded round the base. */
+  onBase?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -272,17 +274,22 @@ export function placeStackBand(
 // The placement heuristic
 // ---------------------------------------------------------------------------
 
-const MARKER_INSET_M = 2;
-const EYE_HEIGHT_M = 1.5;
+/** The selected unit's beacon sits this far inside its facade. */
+export const MARKER_INSET_M = 2;
+/** The view from a unit's windows is taken at this height above its floor. */
+export const EYE_HEIGHT_M = 1.5;
 
+/**
+ * Where a unit is, from its unit number and the building's hand-made stack
+ * table. A unit on the building's own floor map is placed from its mark
+ * instead (placementOfMark, unitLayout.ts).
+ */
 export function placeUnit(
   unitNumber: string | null,
   mapping: UnitMapping | undefined,
   geometry: BuildingGeometry,
   /** Building footprint in scene-local meters; null if unknown. */
   ring: Vec2[] | null,
-  /** Exact unit position (scene-local meters) from a floorplate sidecar. */
-  exact?: { x: number; y: number },
 ): UnitPlacement {
   const none: UnitPlacement = {
     floor: null,
@@ -299,29 +306,6 @@ export function placeUnit(
   const zMin = geometry.groundFloorOffsetM + (floor - 1) * geometry.floorHeightM;
   const zMax = zMin + geometry.floorHeightM;
   const floorSlab = { zMin, zMax };
-  const midZExact = (zMin + zMax) / 2;
-
-  // Exact placement from a floorplate map beats every heuristic.
-  if (exact && ring) {
-    const fp = facadeParam(ring, [exact.x, exact.y]);
-    const viewCamera = fp
-      ? {
-          position: [
-            fp.point[0] + fp.normal[0] * 0.5,
-            fp.point[1] + fp.normal[1] * 0.5,
-            zMin + EYE_HEIGHT_M,
-          ] as Vec3,
-          dir: [fp.normal[0], fp.normal[1], 0] as Vec3,
-        }
-      : null;
-    return {
-      floor,
-      confidence: "exact",
-      marker: [exact.x, exact.y, midZExact],
-      floorSlab,
-      viewCamera,
-    };
-  }
 
   const stackInfo = stack ? mapping.stacks[stack] : undefined;
   const facing = stackInfo?.facing ?? mapping.defaultFacing;

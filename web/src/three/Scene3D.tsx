@@ -15,6 +15,7 @@ import { makeProjector } from "../../../shared/src/geo";
 import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
 import {
   facadeParam,
+  normalizeRing,
   orientedBoxRing,
   placeStackBand,
   placeUnit,
@@ -23,6 +24,7 @@ import {
 } from "../../../shared/src/placement";
 import { sunPosition, wallClockInstant } from "../../../shared/src/sun";
 import { CHICAGO_TZ, chicagoDate } from "../../../shared/src/time";
+import { layoutListings, placementOfMark, type ExactPosition } from "../../../shared/src/unitLayout";
 import type {
   BuildingConfig,
   BuildingHistory,
@@ -50,7 +52,7 @@ import Landmarks from "./Landmarks";
 import MarksLegend from "./MarksLegend";
 import { resolveSite, type Site } from "./site";
 import UnitMarks, { CLICK_SLOP_PX } from "./UnitMarks";
-import { buildLegend, buildMarkStates, type MarkState } from "./unitMarks";
+import { buildLegend, buildMarkStates, layoutMarks, type MarkState } from "./unitMarks";
 import { useDisposable } from "./useDisposable";
 
 const CAMERA_FOV_DEG = 45;
@@ -79,6 +81,33 @@ function parseHourOfDay(raw: string | null): number | null {
 }
 
 /** Writes camera azimuth into the compass disc's transform — no React state. */
+/**
+ * `ring` pushed out by `d` metres on every side: a band drawn just outside
+ * opaque walls. Each corner moves along the bisector of its two walls, so
+ * every wall moves out by `d`, at an inside corner too (a spike at a very
+ * sharp corner is cut short).
+ */
+function bandAround(ring: Vec2[], d = 0.6): Vec2[] {
+  const r = normalizeRing(ring);
+  const n = r.length;
+  const normals = r.map((a, i): Vec2 => {
+    const b = r[(i + 1) % n]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return length > 1e-9 ? [(b[1] - a[1]) / length, -(b[0] - a[0]) / length] : [0, 0];
+  });
+  return r.map((p, i): Vec2 => {
+    const before = normals[(i + n - 1) % n]!;
+    const after = normals[i]!;
+    const mx = before[0] + after[0];
+    const my = before[1] + after[1];
+    const ml = Math.hypot(mx, my);
+    if (ml < 1e-6) return [p[0] + after[0] * d, p[1] + after[1] * d];
+    const u: Vec2 = [mx / ml, my / ml];
+    const k = Math.min(d / Math.max(u[0] * after[0] + u[1] * after[1], 1e-3), 3 * d);
+    return [p[0] + u[0] * k, p[1] + u[1] * k];
+  });
+}
+
 function AzimuthBridge({ discRef }: { discRef: MutableRefObject<HTMLDivElement | null> }) {
   const dir = useRef(new THREE.Vector3());
   useFrame(({ camera }) => {
@@ -298,24 +327,22 @@ function SceneContent({
     }
   };
 
-  // Floor bands wrap the tower just outside its walls, which are opaque.
-  const bandRing = useMemo(
-    () =>
-      ring.map(([x, y]): Vec2 => {
-        const dx = x - center[0];
-        const dy = y - center[1];
-        const len = Math.hypot(dx, dy) || 1;
-        return [x + (dx / len) * 0.6, y + (dy / len) * 0.6];
-      }),
-    [ring, center],
-  );
+  // Floor bands wrap the tower just outside its walls, which are opaque…
+  const bandRing = useMemo(() => bandAround(ring), [ring]);
+  // …and the base, for an apartment in it.
+  const baseRing = site.outline.base?.ring;
+  const baseBandRing = useMemo(() => (baseRing ? bandAround(baseRing) : null), [baseRing]);
 
   const slabGeometry = useDisposable(
     () =>
       placement?.floorSlab
-        ? extrudeRing(bandRing, placement.floorSlab.zMin, placement.floorSlab.zMax)
+        ? extrudeRing(
+            placement.onBase && baseBandRing ? baseBandRing : bandRing,
+            placement.floorSlab.zMin,
+            placement.floorSlab.zMax,
+          )
         : null,
-    [placement, bandRing],
+    [placement, bandRing, baseBandRing],
   );
 
   const filterSlabGeometry = useDisposable(() => {
@@ -458,8 +485,15 @@ export default function Scene3D({
     void loadSkyline().then(setSkyline);
   }, []);
   useEffect(() => {
+    // A slow answer for the building shown before must not land on this one.
+    let current = true;
     setUnitMap(null);
-    void loadUnitMap(building.id).then(setUnitMap);
+    void loadUnitMap(building.id).then((map) => {
+      if (current) setUnitMap(map);
+    });
+    return () => {
+      current = false;
+    };
   }, [building.id]);
 
   // undefined while the skyline loads; a null skyline (none generated) still
@@ -479,58 +513,81 @@ export default function Scene3D({
     return atmosphereAt(sun.altitudeDeg, sun.azimuthDeg);
   }, [litAt, building.lat, building.lon]);
 
-  // Exact sidecar position (projected into scene-local meters) for a unit.
+  // A unit's place on the building's floor map, in the scene's plan metres —
+  // projected the way the tower's outline is (see towerOutline).
   const exactFor = useMemo(() => {
-    if (!unitMap || !skyline) return () => undefined;
-    const projector = makeProjector(skyline.meta.origin);
-    return (unit: string | null): { x: number; y: number } | undefined => {
+    if (!unitMap || unitMap.buildingId !== building.id || skyline === undefined) return () => undefined;
+    const projector = makeProjector(skyline?.meta.origin ?? { lat: building.lat, lon: building.lon });
+    return (unit: string | null): ExactPosition | undefined => {
       const entry = unit ? unitMap.units[unit] : undefined;
       if (!entry) return undefined;
-      const [x, y] = projector.toLocal(entry.lon, entry.lat);
-      return { x, y };
+      return {
+        point: projector.toLocal(entry.lon, entry.lat),
+        facing: entry.facing ?? null,
+        floor: entry.floor,
+        ...(entry.floorLabel ? { floorLabel: entry.floorLabel } : {}),
+      };
     };
-  }, [unitMap, skyline]);
-
-  const placement = useMemo(
-    () =>
-      site && selectedUnit
-        ? placeUnit(
-            selectedUnit,
-            building.unitMapping,
-            building.geometry,
-            site.ring,
-            exactFor(selectedUnit),
-          )
-        : null,
-    [site, selectedUnit, building, exactFor],
-  );
-
-  useEffect(() => {
-    // Leaving unit-view when the selection loses its viewpoint.
-    if (cameraMode === "unit-view" && !placement?.viewCamera) setCameraMode("orbit");
-  }, [cameraMode, placement, setCameraMode]);
+  }, [unitMap, skyline, building.id, building.lat, building.lon]);
 
   // Every listing as a mark on the tower. The page swaps `building` a moment
   // before the matching history arrives: another building's units are never
-  // laid out on this tower.
+  // laid out on this tower. Laid out once; the filters only restyle them.
   const listings = history.buildingId === building.id ? history : null;
+  const marks = useMemo(() => {
+    const latest = listings?.latest;
+    if (!site || !listings || !latest) return [];
+    return layoutMarks({
+      building,
+      ring: site.ring,
+      base: site.outline.base,
+      listed: latest.units,
+      alsoListed: listings.alsoListed ?? [],
+      exactFor,
+    });
+  }, [site, building, listings, exactFor]);
   const markStates = useMemo(() => {
     const latest = listings?.latest;
     if (!site || !listings || !latest) return [];
     return buildMarkStates({
       building,
       ring: site.ring,
+      base: site.outline.base,
       listed: latest.units,
       alsoListed: listings.alsoListed ?? [],
+      exactFor,
+      marks,
       shown: units,
       asOf: latest.timestamp,
-      exactFor: (unit) => {
-        const p = exactFor(unit);
-        return p ? [p.x, p.y] : undefined;
-      },
     });
-  }, [site, building, listings, units, exactFor]);
+  }, [site, building, listings, exactFor, marks, units]);
   const legend = useMemo(() => buildLegend(markStates), [markStates]);
+
+  // The selected unit's beacon, floor band and window view. A unit on the
+  // building's floor map takes them from the mark drawn for it (laid out on
+  // its own when it is not listed today); any other unit from its number.
+  const placement = useMemo(() => {
+    if (!site || !selectedUnit) return null;
+    const exact = exactFor(selectedUnit);
+    if (!exact) return placeUnit(selectedUnit, building.unitMapping, building.geometry, site.ring);
+    const drawn = marks.find((m) => m.unitNumber === selectedUnit);
+    const mark =
+      drawn ??
+      layoutListings({
+        listings: [{ unitNumber: selectedUnit, floorplanName: "", beds: null }],
+        mapping: building.unitMapping,
+        geometry: building.geometry,
+        ring: site.ring,
+        base: site.outline.base,
+        exactFor: () => exact,
+      })[0]!;
+    return placementOfMark(mark);
+  }, [site, selectedUnit, building, exactFor, marks]);
+
+  useEffect(() => {
+    // Leaving unit-view when the selection loses its viewpoint.
+    if (cameraMode === "unit-view" && !placement?.viewCamera) setCameraMode("orbit");
+  }, [cameraMode, placement, setCameraMode]);
 
   // Which way does the selection face? Sidecar beats stack map; never guess.
   const mapping = building.unitMapping;
@@ -567,12 +624,14 @@ export default function Scene3D({
       ? `plan "${selectedPlan}" — stack band, all floors`
       : "click a unit, or click the tower to filter a floor"
     : placement?.confidence === "exact"
-      ? `unit ${selectedUnit} — exact position (floorplate)`
+      ? `unit ${selectedUnit} — placed from the building's floor map`
       : placement?.confidence === "stack"
         ? `unit ${selectedUnit} — side estimated`
         : placement?.confidence === "floor-only"
-          ? `unit ${selectedUnit} — floor shown; exact position unknown`
-          : `unit ${selectedUnit} — can't infer floor from unit number`;
+          ? `unit ${selectedUnit} — floor shown; side unknown`
+          : exactFor(selectedUnit)
+            ? `unit ${selectedUnit} — on the building's floor map, but not on the tower drawn here`
+            : `unit ${selectedUnit} — can't infer floor from unit number`;
 
   return (
     <div className="scene-wrap">

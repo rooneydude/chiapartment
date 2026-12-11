@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listingKey } from "../../../shared/src/delta";
 import { omittedAsListings } from "../../../shared/src/listing";
+import { readUnitMap } from "../../../shared/src/unitMap";
 import type {
   BuildingHistory,
   BuildingsConfig,
@@ -84,11 +85,16 @@ export async function loadSkyline(): Promise<SkylineCollection | null> {
   }
 }
 
+/**
+ * The building's floor map (data/unitmaps), or null: none is published for
+ * it, or the file is in another version of the format — the tower is then
+ * marked from its unit numbers alone.
+ */
 export async function loadUnitMap(buildingId: string): Promise<UnitMapSidecar | null> {
   try {
-    return await fetchJson<UnitMapSidecar>(`unitmaps/${buildingId}.json`);
+    return readUnitMap(await fetchJson<unknown>(`unitmaps/${buildingId}.json`), buildingId);
   } catch {
-    return null; // no floorplate sidecar for this building
+    return null;
   }
 }
 

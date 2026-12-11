@@ -1,388 +1,486 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProjector } from "../../shared/src/geo";
-import {
-  facingFromNormal,
-  normalizeRing,
-  ringCentroid,
-  type Vec2,
-} from "../../shared/src/placement";
-import {
-  isBuildingFeature,
-  type BuildingConfig,
-  type SkylineCollection,
-  type UnitMapSidecar,
-  type UnitPositionEntry,
-} from "../../shared/src/types";
+import { facingFromNormal, normalizeRing, ringCentroid, type Vec2 } from "../../shared/src/placement";
+import type { BuildingConfig, Facing, UnitMapSidecar, UnitPositionEntry } from "../../shared/src/types";
+import { fetchSightmapPayload, unitName, type SightmapPayload } from "./adapters/sightmap";
 import type { AdapterContext } from "./adapters/types";
-import { fetchSightmapPayload, type SightmapPayload } from "./adapters/sightmap";
 import { makeFixtureFetch } from "./fixtures";
 import { httpFetch } from "./http";
 import { loadConfig } from "./run";
 
 /**
- * Convert SightMap's georeferenced floorplate map into exact per-unit
- * positions (WGS84), validated against the building's OSM footprint and
- * merged into a committed sidecar (data/unitmaps/<id>.json).
+ * Where each apartment is, from the building's own floor map on SightMap.
  *
- * Coverage grows run-over-run: the pricing payload only names currently
- * AVAILABLE units, so each refresh contributes whatever is joinable.
+ * A SightMap feed names a GeoJSON file (data.unit_map.geojson_url) that draws
+ * EVERY apartment of the building, listed or not: its outline in longitude
+ * and latitude, on its floor, under a label. That gives, for each apartment:
+ *
+ *   - its floor. The map stacks its floors in equal storeys from the lowest
+ *     one it draws, so a floor's place in the stack gives its number, also
+ *     where the building names it otherwise (Exhibit's "4M" sits where a
+ *     fifth floor would) and across floors with no apartments (The
+ *     Sinclair's sixth);
+ *   - its outer walls: the stretches of its outline that nothing else on its
+ *     floor lies beyond. A wall onto the corridor has the apartments across
+ *     the corridor beyond it; one onto the street has nothing. The longest
+ *     stretch facing one way is where its windows are, and says which way
+ *     they look.
+ *
+ * The labels are the apartment numbers, though not always spelled as the
+ * feed spells them (The Sinclair's map says "213" for the feed's "0213").
+ * The feed names its listed apartments by the same ids as the map, so the
+ * spelling is learned from them, and the map is written only when one
+ * spelling fits every listed apartment found on it: labels that cannot be
+ * matched to the feed's numbers would put apartments in the wrong place.
+ *
+ * Every run writes the whole map anew (data/unitmaps/<id>.json); a run that
+ * cannot read it leaves the file as it was. Nothing here depends on how the
+ * tower is drawn: the 3D view puts each apartment on the face of the drawn
+ * tower that looks the way its wall does (shared/src/unitLayout.ts).
  */
 
+/** Outer walls are sampled this far apart. */
+const SAMPLE_M = 0.5;
+/** Less outer wall than this facing one way is a corner or a sliver, not where the windows are. */
+export const MIN_FRONTAGE_M = 1.5;
+/** Edges shorter than this are drawing noise. */
+const MIN_EDGE_M = 0.25;
+
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+const isId = (x: unknown): x is string | number =>
+  (typeof x === "string" && x.trim() !== "") || (typeof x === "number" && Number.isFinite(x));
+
 // ---------------------------------------------------------------------------
-// umap asset parsing
+// Reading the map
 // ---------------------------------------------------------------------------
 
-interface UmapGeoreference {
-  type: "Georeference";
-  latitude: number;
-  longitude: number;
-  zoom: number;
-  bearing: number;
-}
-
-interface UmapElement {
-  type: string;
-  id?: string;
-  uid?: string;
-  /** Polygon: `points` ("x,y x,y …"). Rect: x / y / width / height. */
-  shape?: { type: string; points?: string; x?: number; y?: number; width?: number; height?: number };
-  elements?: UmapElement[];
-  latitude?: number;
-  longitude?: number;
-  zoom?: number;
-  bearing?: number;
-}
-
-export interface UmapAsset {
-  width: number;
-  height: number;
-  elements: UmapElement[];
-}
-
-export interface UmapUnitShape {
+/** One apartment as SightMap's map draws it. */
+export interface MapUnit {
   unitId: string;
-  levelIndex: number;
-  centroidPx: Vec2;
+  label: string;
+  floorId: string;
+  /** Bottom and top of its storey, in the map's own units (3 a storey on the maps seen). */
+  base: number;
+  top: number;
+  /** Outline, [lon, lat]; the first point is not repeated at the end. */
+  ring: [number, number][];
 }
 
-export function extractUmap(asset: UmapAsset): {
-  georeference: UmapGeoreference;
-  units: UmapUnitShape[];
-} {
-  const geo = asset.elements.find((e): e is UmapElement & UmapGeoreference => e.type === "Georeference");
-  if (!geo || geo.latitude === undefined) throw new Error("umap asset has no Georeference");
+/**
+ * The apartments the map draws. An apartment drawn as more than one shape
+ * (none of the maps seen does that) keeps its lowest. `skipped` names what
+ * could not be read: no label, no usable outline, or no storey.
+ */
+export function readMapUnits(json: unknown): { units: MapUnit[]; skipped: string[] } {
+  if (!isRecord(json) || json["type"] !== "FeatureCollection" || !Array.isArray(json["features"])) {
+    throw new Error("the unit map is not a GeoJSON FeatureCollection");
+  }
+  const labels = new Map<string, string>();
+  const shapes: { unitId: string; floorId: unknown; base: unknown; top: unknown; geometry: unknown }[] = [];
+  for (const f of json["features"] as unknown[]) {
+    if (!isRecord(f) || !isRecord(f["properties"])) continue;
+    const p = f["properties"];
+    if (!isId(p["unit_id"])) continue;
+    const unitId = String(p["unit_id"]);
+    if (p["type"] === "UnitLabel" && isId(p["unit_label"])) labels.set(unitId, String(p["unit_label"]).trim());
+    if (p["type"] === "Unit") {
+      shapes.push({ unitId, floorId: p["floor_id"], base: p["extrusion_base"], top: p["extrusion_height"], geometry: f["geometry"] });
+    }
+  }
+  const byId = new Map<string, MapUnit>();
+  const skipped: string[] = [];
+  for (const s of shapes) {
+    const label = labels.get(s.unitId);
+    const ring = outerRing(s.geometry);
+    if (
+      label === undefined ||
+      label === "" ||
+      ring === null ||
+      !isId(s.floorId) ||
+      typeof s.base !== "number" ||
+      typeof s.top !== "number" ||
+      !Number.isFinite(s.base) ||
+      !Number.isFinite(s.top) ||
+      s.top <= s.base
+    ) {
+      skipped.push(label ? `#${label}` : `id ${s.unitId}`);
+      continue;
+    }
+    const unit: MapUnit = { unitId: s.unitId, label, floorId: String(s.floorId), base: s.base, top: s.top, ring };
+    const had = byId.get(s.unitId);
+    if (!had || unit.base < had.base) byId.set(s.unitId, unit);
+  }
+  return { units: [...byId.values()], skipped };
+}
 
-  const units: UmapUnitShape[] = [];
-  let levelIndex = -1;
-  for (const el of asset.elements) {
-    if (el.type !== "Level") continue;
-    levelIndex += 1;
-    const idx = levelIndex;
-    (function walk(node: UmapElement): void {
-      if (node.type === "Unit" && node.id && node.shape) {
-        const s = node.shape;
-        if (s.points) {
-          const ring = s.points
-            .trim()
-            .split(/\s+/)
-            .map((pair): Vec2 => {
-              const [x, y] = pair.split(",");
-              return [Number.parseFloat(x!), Number.parseFloat(y!)];
-            })
-            .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
-          if (ring.length >= 3) {
-            units.push({ unitId: node.id, levelIndex: idx, centroidPx: ringCentroid(ring) });
-          }
-        } else if (
-          // A few units are drawn as plain rectangles (7 of 250 at 1225 Old
-          // Town, unit 0509 among them) — they were being skipped entirely.
-          [s.x, s.y, s.width, s.height].every((n) => typeof n === "number" && Number.isFinite(n)) &&
-          s.width! > 0 &&
-          s.height! > 0
-        ) {
-          units.push({
-            unitId: node.id,
-            levelIndex: idx,
-            centroidPx: [s.x! + s.width! / 2, s.y! + s.height! / 2],
-          });
-        }
-      }
-      for (const child of node.elements ?? []) walk(child);
-    })(el);
+/** A Polygon's outer ring, as [lon, lat] pairs without the closing point; null if it is not one. */
+function outerRing(geometry: unknown): [number, number][] | null {
+  if (!isRecord(geometry) || geometry["type"] !== "Polygon" || !Array.isArray(geometry["coordinates"])) return null;
+  const outer = (geometry["coordinates"] as unknown[])[0];
+  if (!Array.isArray(outer)) return null;
+  const ring: [number, number][] = [];
+  for (const pt of outer as unknown[]) {
+    if (!Array.isArray(pt)) return null;
+    const [lon, lat] = pt as unknown[];
+    if (typeof lon !== "number" || typeof lat !== "number" || !Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+    if (Math.abs(lon) > 180 || Math.abs(lat) > 90) return null;
+    ring.push([lon, lat]);
+  }
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  if (first && last && ring.length > 1 && first[0] === last[0] && first[1] === last[1]) ring.pop();
+  return ring.length >= 3 ? ring : null;
+}
+
+// ---------------------------------------------------------------------------
+// Floors
+// ---------------------------------------------------------------------------
+
+export interface FloorNumbering {
+  floor: (u: MapUnit) => number;
+  /** The building's own name for the floor, where it is not the number ("4M"). */
+  floorLabel: (u: MapUnit) => string | undefined;
+}
+
+/**
+ * Each apartment's floor number: the lowest numbered floor on the map plus
+ * the storeys above it. Refused (a reason, not a guess) when the storeys are
+ * not all one height, or the floors the building numbers do not all agree
+ * with their place in the stack.
+ */
+export function floorNumbering(
+  units: readonly MapUnit[],
+  floors: readonly { id: string | number; filter_short_label?: string | null }[],
+): FloorNumbering | { problem: string } {
+  if (units.length === 0) return { problem: "the map draws no apartments" };
+  const storey = units[0]!.top - units[0]!.base;
+  if (units.some((u) => Math.abs(u.top - u.base - storey) > 1e-6)) {
+    return { problem: "the map's storeys are not all one height, so its floors cannot be counted" };
+  }
+  const level = (u: MapUnit): number => u.base / storey;
+  if (units.some((u) => Math.abs(level(u) - Math.round(level(u))) > 1e-6 || level(u) < -1e-6)) {
+    return { problem: "the map's storeys do not stack evenly, so its floors cannot be counted" };
+  }
+  const labelOf = new Map<string, string>();
+  for (const f of floors) {
+    if (isId(f.id) && typeof f.filter_short_label === "string") labelOf.set(String(f.id), f.filter_short_label.trim());
+  }
+  let offset: number | null = null;
+  const levelOfFloor = new Map<string, number>();
+  for (const u of units) {
+    const l = Math.round(level(u));
+    const seen = levelOfFloor.get(u.floorId);
+    if (seen !== undefined && seen !== l) {
+      return { problem: `the map draws floor ${labelOf.get(u.floorId) ?? u.floorId} at two heights` };
+    }
+    levelOfFloor.set(u.floorId, l);
+    const label = labelOf.get(u.floorId);
+    if (label === undefined || !/^\d{1,3}$/.test(label)) continue;
+    const k = Number(label) - l;
+    if (offset === null) offset = k;
+    else if (offset !== k) {
+      return { problem: `floor ${label} is not where the map's other numbered floors put it` };
+    }
+  }
+  if (offset === null) return { problem: "the map names no floor by number, so its floors cannot be counted" };
+  const first = offset;
+  if (units.some((u) => first + Math.round(level(u)) < 1)) {
+    return { problem: "the map's floors would count below the first" };
   }
   return {
-    georeference: {
-      type: "Georeference",
-      latitude: geo.latitude,
-      longitude: geo.longitude!,
-      zoom: geo.zoom!,
-      bearing: geo.bearing ?? 0,
+    floor: (u) => first + Math.round(level(u)),
+    floorLabel: (u) => {
+      const label = labelOf.get(u.floorId);
+      return label !== undefined && label !== "" && label !== String(first + Math.round(level(u))) ? label : undefined;
     },
-    units,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Georeference math
+// Labels
 // ---------------------------------------------------------------------------
 
-/** Web-Mercator ground resolution at a latitude/zoom, meters per CSS pixel. */
-export function metersPerPixel(lat: number, zoom: number): number {
-  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+/** How a map label becomes the apartment number the feed uses. */
+export type LabelRule = { kind: "as-is" } | { kind: "zero-pad"; width: number };
+
+export const describeLabelRule = (rule: LabelRule): string =>
+  rule.kind === "as-is" ? "as on the map" : `zero-padded to ${rule.width} digits`;
+
+export function applyLabelRule(rule: LabelRule, label: string): string {
+  return rule.kind === "zero-pad" && /^\d+$/.test(label) && label.length < rule.width ? label.padStart(rule.width, "0") : label;
 }
 
 /**
- * Transform an image-pixel point to [lon, lat], given the georeference and
- * the pixel anchor the georeference refers to.
+ * The one spelling that turns the map's label of every listed apartment into
+ * the number the feed gives it — as on the map, else zero-padded to the
+ * feed's width — or null when neither fits them all.
  */
-export function pixelToLonLat(
-  px: Vec2,
-  geo: UmapGeoreference,
-  anchorPx: Vec2,
-): [number, number] {
-  const s = metersPerPixel(geo.latitude, geo.zoom);
-  const dx = px[0] - anchorPx[0];
-  const dyUp = anchorPx[1] - px[1]; // pixel y grows downward
-  const b = (geo.bearing * Math.PI) / 180;
-  // Screen-up points at compass bearing b: up=(sin b, cos b), right=(cos b, −sin b).
-  const east = s * (dx * Math.cos(b) + dyUp * Math.sin(b));
-  const north = s * (-dx * Math.sin(b) + dyUp * Math.cos(b));
-  return makeProjector({ lat: geo.latitude, lon: geo.longitude }).fromLocal(east, north);
+export function learnLabelRule(pairs: readonly { label: string; number: string }[]): LabelRule | null {
+  if (pairs.length === 0) return null;
+  const candidates: LabelRule[] = [{ kind: "as-is" }];
+  const widths = new Set(pairs.map((p) => p.number.length));
+  if (widths.size === 1) candidates.push({ kind: "zero-pad", width: [...widths][0]! });
+  return candidates.find((rule) => pairs.every((p) => applyLabelRule(rule, p.label) === p.number)) ?? null;
 }
 
-function pointInRing(p: Vec2, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i]!;
-    const b = ring[j]!;
-    if (a[1] > p[1] !== b[1] > p[1]) {
-      const x = ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0];
-      if (p[0] < x) inside = !inside;
-    }
-  }
-  return inside;
-}
+// ---------------------------------------------------------------------------
+// Outer walls
+// ---------------------------------------------------------------------------
 
-function distanceToRing(p: Vec2, ring: Vec2[]): number {
-  if (pointInRing(p, ring)) return 0;
-  let best = Infinity;
+/** Does a ray from `o` along `d` cross any edge of `ring`? */
+function rayHits(o: Vec2, d: Vec2, ring: readonly Vec2[]): boolean {
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]!;
     const b = ring[(i + 1) % ring.length]!;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const len2 = dx * dx + dy * dy || 1;
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
-    best = Math.min(best, Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t)));
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const den = d[0] * ey - d[1] * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const ax = a[0] - o[0];
+    const ay = a[1] - o[1];
+    const t = (ax * ey - ay * ex) / den;
+    const u = (ax * d[1] - ay * d[0]) / den;
+    if (t > 1e-9 && u >= 0 && u <= 1) return true;
   }
-  return best;
+  return false;
 }
 
-export interface FitResult {
-  positionsLL: Map<string, [number, number]>; // unitId → lon/lat
-  metersPerPixel: number;
-  scaleSource: "georeference" | "footprint-fit";
-  translationCorrectionM: [number, number];
-  residualM: number;
+export interface Frontage {
+  facing: Facing;
+  /** Middle of the outer wall that faces that way (plan metres). */
+  midpoint: Vec2;
+  lengthM: number;
 }
 
 /**
- * Transform all unit centroids and fit them against the OSM footprint ring
- * (skyline-local meters).
- *
- * Rotation comes from the georeference bearing; translation snaps the cloud
- * centroid onto the footprint centroid (making the anchor question moot).
- * Scale is the shaky part — SightMap's `zoom` field is not always the image's
- * true georeferencing (observed 1.6× off) — so both the zoom-derived scale
- * and footprint-derived scales are tried and the best residual wins.
+ * The apartment's longest outer wall facing one way: its outline, sampled
+ * every half metre, where a ray straight out meets nothing else on its
+ * floor. Null when no way it faces has `MIN_FRONTAGE_M` of such wall.
+ * `unit` and `others` are rings in plan metres.
  */
-export function fitUnitsToFootprint(
-  asset: UmapAsset,
-  units: UmapUnitShape[],
-  geo: UmapGeoreference,
-  footprintLocal: Vec2[],
-  skylineOrigin: { lat: number; lon: number },
-): FitResult {
-  const projector = makeProjector(skylineOrigin);
-  const footprint = normalizeRing(footprintLocal);
-  const footCentroid = ringCentroid(footprint);
-
-  // Pixel-cloud centroid (rotation/scale pivot).
-  const cx = units.reduce((s, u) => s + u.centroidPx[0], 0) / units.length;
-  const cy = units.reduce((s, u) => s + u.centroidPx[1], 0) / units.length;
-
-  // Rotate pixel offsets into east/north at unit scale (px units).
-  const b = (geo.bearing * Math.PI) / 180;
-  const rotated = units.map((u) => {
-    const dx = u.centroidPx[0] - cx;
-    const dyUp = cy - u.centroidPx[1];
-    return {
-      unitId: u.unitId,
-      e: dx * Math.cos(b) + dyUp * Math.sin(b),
-      n: -dx * Math.sin(b) + dyUp * Math.cos(b),
-    };
-  });
-
-  // Candidate scales: the georeference's claim, plus scales derived from the
-  // footprint's own extents (per-axis and conservative min).
-  const eExt = Math.max(...rotated.map((p) => p.e)) - Math.min(...rotated.map((p) => p.e));
-  const nExt = Math.max(...rotated.map((p) => p.n)) - Math.min(...rotated.map((p) => p.n));
-  const fx = footprint.map((p) => p[0]);
-  const fy = footprint.map((p) => p[1]);
-  const fEExt = Math.max(...fx) - Math.min(...fx);
-  const fNExt = Math.max(...fy) - Math.min(...fy);
-  const zoomScale = metersPerPixel(geo.latitude, geo.zoom);
-  const candidates: { scale: number; source: FitResult["scaleSource"] }[] = [
-    { scale: zoomScale, source: "georeference" },
-  ];
-  for (const s of [
-    Math.min(fEExt / (eExt || 1), fNExt / (nExt || 1)),
-    fNExt / (nExt || 1),
-    fEExt / (eExt || 1),
-  ]) {
-    if (Number.isFinite(s) && s > 0) candidates.push({ scale: s, source: "footprint-fit" });
-  }
-
-  // Footprint centroid offset from the georeference point, for reporting.
-  const [geoX, geoY] = projector.toLocal(geo.longitude, geo.latitude);
-
-  let best: FitResult | null = null;
-  for (const { scale, source } of candidates) {
-    let residual = 0;
-    const positionsLL = new Map<string, [number, number]>();
-    for (const p of rotated) {
-      const local: Vec2 = [footCentroid[0] + p.e * scale, footCentroid[1] + p.n * scale];
-      residual = Math.max(residual, distanceToRing(local, footprint));
-      positionsLL.set(p.unitId, projector.fromLocal(local[0], local[1]));
+export function outerFrontage(unit: readonly Vec2[], others: readonly (readonly Vec2[])[]): Frontage | null {
+  const ring = normalizeRing([...unit]);
+  const byFacing = new Map<Facing, { length: number; x: number; y: number }>();
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length < MIN_EDGE_M) continue;
+    // Counter-clockwise ring: outward is to the right of a → b.
+    const n: Vec2 = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
+    const facing = facingFromNormal(n);
+    const k = Math.max(1, Math.round(length / SAMPLE_M));
+    for (let s = 0; s < k; s++) {
+      const t = (s + 0.5) / k;
+      const p: Vec2 = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      // A hair outside, so that a neighbour's shared wall counts as beyond.
+      const from: Vec2 = [p[0] + n[0] * 0.05, p[1] + n[1] * 0.05];
+      if (others.some((o) => rayHits(from, n, o))) continue;
+      const acc = byFacing.get(facing) ?? { length: 0, x: 0, y: 0 };
+      acc.length += length / k;
+      acc.x += (p[0] * length) / k;
+      acc.y += (p[1] * length) / k;
+      byFacing.set(facing, acc);
     }
-    const result: FitResult = {
-      positionsLL,
-      metersPerPixel: Math.round(scale * 1e4) / 1e4,
-      scaleSource: source,
-      translationCorrectionM: [
-        Math.round((footCentroid[0] - geoX) * 10) / 10,
-        Math.round((footCentroid[1] - geoY) * 10) / 10,
-      ],
-      residualM: Math.round(residual * 10) / 10,
-    };
-    if (!best || result.residualM < best.residualM) best = result;
   }
-  if (!best || best.residualM > 15) {
-    throw new Error(
-      `unitmap fit failed: best residual ${best?.residualM}m (> 15m) — georeference assumptions need review`,
-    );
+  let best: Frontage | null = null;
+  for (const [facing, acc] of byFacing) {
+    if (acc.length < MIN_FRONTAGE_M) continue;
+    if (best === null || acc.length > best.lengthM + 1e-9) {
+      best = { facing, midpoint: [acc.x / acc.length, acc.y / acc.length], lengthM: acc.length };
+    }
   }
   return best;
+}
+
+// ---------------------------------------------------------------------------
+// The whole map
+// ---------------------------------------------------------------------------
+
+const round7 = (v: number): number => Math.round(v * 1e7) / 1e7;
+
+export type UnitMapResult = { sidecar: UnitMapSidecar; log: string[] } | { problem: string; log: string[] };
+
+/** The unit map of one building, from its feed and its GeoJSON map — or why there is none. */
+export function buildUnitMap(args: {
+  building: Pick<BuildingConfig, "id" | "lat" | "lon">;
+  payload: SightmapPayload;
+  geojson: unknown;
+  geojsonUrl: string;
+  capturedAt: string;
+}): UnitMapResult {
+  const log: string[] = [];
+  const data = args.payload?.data;
+  if (!data || !Array.isArray(data.units) || !Array.isArray(data.floors)) {
+    return { problem: "the SightMap API answered without its units and floors", log };
+  }
+  const { units, skipped } = readMapUnits(args.geojson);
+  if (skipped.length > 0) {
+    log.push(`the map draws ${skipped.length} apartment shape(s) with no label, outline or storey: ${skipped.slice(0, 8).join(", ")}`);
+  }
+  const numbering = floorNumbering(units, data.floors);
+  if ("problem" in numbering) return { problem: numbering.problem, log };
+
+  // The listed apartments, found on the map by the ids both use.
+  const onMap = new Map(units.map((u) => [u.unitId, u]));
+  const pairs: { label: string; number: string }[] = [];
+  const listedNotOnMap: string[] = [];
+  for (const listed of data.units) {
+    const number = unitName(listed);
+    if (!number) continue;
+    const drawn = onMap.get(String(listed.id));
+    if (drawn) pairs.push({ label: drawn.label, number });
+    else listedNotOnMap.push(number);
+  }
+  if (pairs.length === 0) {
+    return { problem: "no apartment listed today is on the map, so its labels cannot be checked against the feed's apartment numbers", log };
+  }
+  const rule = learnLabelRule(pairs);
+  if (rule === null) {
+    const odd = pairs
+      .filter((p) => p.label !== p.number)
+      .slice(0, 4)
+      .map((p) => `“${p.label}” for #${p.number}`);
+    return { problem: `the map's labels do not match the feed's apartment numbers in one consistent way (${odd.join(", ")})`, log };
+  }
+
+  const keyOf = new Map<MapUnit, string>();
+  const taken = new Set<string>();
+  for (const u of units) {
+    const key = applyLabelRule(rule, u.label);
+    if (taken.has(key)) return { problem: `two apartments on the map would both be #${key}`, log };
+    taken.add(key);
+    keyOf.set(u, key);
+  }
+
+  // Plan metres around the building's address, written back as lon/lat.
+  const projector = makeProjector({ lat: args.building.lat, lon: args.building.lon });
+  const plan = new Map<MapUnit, Vec2[]>(
+    units.map((u) => [u, normalizeRing(u.ring.map(([lon, lat]): Vec2 => projector.toLocal(lon, lat)))]),
+  );
+  const onFloor = new Map<number, MapUnit[]>();
+  for (const u of units) {
+    const f = numbering.floor(u);
+    onFloor.set(f, [...(onFloor.get(f) ?? []), u]);
+  }
+  const entries: [string, UnitPositionEntry][] = [];
+  let withoutOuterWall = 0;
+  for (const [floor, here] of onFloor) {
+    for (const u of here) {
+      const ring = plan.get(u)!;
+      const frontage = outerFrontage(
+        ring,
+        here.filter((o) => o !== u).map((o) => plan.get(o)!),
+      );
+      if (!frontage) withoutOuterWall += 1;
+      const [lon, lat] = projector.fromLocal(...(frontage ? frontage.midpoint : ringCentroid(ring)));
+      const floorLabel = numbering.floorLabel(u);
+      entries.push([
+        keyOf.get(u)!,
+        {
+          lon: round7(lon),
+          lat: round7(lat),
+          ...(frontage ? { facing: frontage.facing } : {}),
+          floor,
+          ...(floorLabel ? { floorLabel } : {}),
+        },
+      ]);
+    }
+  }
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  log.push(
+    `unit map: ${entries.length} apartments on ${onFloor.size} floors; labels ${describeLabelRule(rule)} ` +
+      `(${pairs.length} listed apartment${pairs.length === 1 ? "" : "s"} checked)` +
+      (withoutOuterWall > 0 ? `; ${withoutOuterWall} with no outer wall on the map` : ""),
+  );
+  if (listedNotOnMap.length > 0) log.push(`listed but not on the map: ${listedNotOnMap.map((n) => `#${n}`).join(", ")}`);
+  return {
+    sidecar: {
+      schemaVersion: 2,
+      buildingId: args.building.id,
+      source: { sightmapId: String(data.id), geojsonUrl: args.geojsonUrl, capturedAt: args.capturedAt },
+      check: { labels: describeLabelRule(rule), listedOnMap: pairs.length, listedNotOnMap },
+      units: Object.fromEntries(entries),
+    },
+    log,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Generator
 // ---------------------------------------------------------------------------
 
+/** The GeoJSON map's address, from the feed: on SightMap's own servers, or an error. */
+export function geojsonUrlOf(payload: SightmapPayload): string {
+  const raw = (payload?.data?.unit_map as { geojson_url?: unknown } | undefined)?.geojson_url;
+  if (typeof raw !== "string" || raw === "") throw new Error("the feed names no GeoJSON unit map");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("the feed's unit map address is not a URL");
+  }
+  if (url.protocol !== "https:" || !(url.hostname === "sightmap.com" || url.hostname.endsWith(".sightmap.com"))) {
+    throw new Error(`the feed's unit map is not on SightMap's own servers (${url.hostname})`);
+  }
+  return url.toString();
+}
+
 async function generateForBuilding(
   root: string,
   building: BuildingConfig,
-  skyline: SkylineCollection,
-  fixtures: boolean,
+  opts: { fixtures: boolean; now: () => Date },
 ): Promise<void> {
   const ctx: AdapterContext = {
-    fetch: fixtures
-      ? makeFixtureFetch(join(root, "scraper", "fixtures", building.id))
-      : httpFetch,
+    fetch: opts.fixtures ? makeFixtureFetch(join(root, "scraper", "fixtures", building.id)) : httpFetch,
     log: (msg) => console.log(`  [${building.id}] ${msg}`),
   };
-
-  const payload: SightmapPayload = await fetchSightmapPayload(building, ctx);
-  const assetUrl = payload.data.unit_map?.url;
-  if (!assetUrl) throw new Error("payload has no unit_map.url");
-  const assetRes = await ctx.fetch(assetUrl);
-  if (!assetRes.ok) throw new Error(`HTTP ${assetRes.status} fetching umap asset`);
-  const asset = (await assetRes.json()) as UmapAsset;
-
-  const { georeference, units } = extractUmap(asset);
-  console.log(`  ${units.length} unit shapes across levels; ${payload.data.units.length} joinable`);
-
-  const footprint = skyline.features
-    .filter(isBuildingFeature)
-    .find((f) => f.properties.osmId === building.geometry.osmWayId)
-    ?.geometry.coordinates[0] as Vec2[] | undefined;
-  if (!footprint) {
-    throw new Error(`no OSM footprint for osmWayId ${building.geometry.osmWayId} in skyline`);
-  }
-
-  const fit = fitUnitsToFootprint(asset, units, georeference, footprint, skyline.meta.origin);
-  console.log(
-    `  fit: scale=${fit.metersPerPixel.toFixed(4)}m/px (${fit.scaleSource}) residual=${fit.residualM}m`,
-  );
-
-  // Join unitId → unit_number (only available units are named).
-  const numberById = new Map(payload.data.units.map((u) => [u.id, u.unit_number]));
-  const projector = makeProjector(skyline.meta.origin);
-  const footCentroid = ringCentroid(normalizeRing(footprint));
-
-  const entries: Record<string, UnitPositionEntry> = {};
-  for (const shape of units) {
-    const unitNumber = numberById.get(shape.unitId);
-    const ll = fit.positionsLL.get(shape.unitId);
-    if (!unitNumber || !ll) continue;
-    const [x, y] = projector.toLocal(ll[0], ll[1]);
-    entries[unitNumber] = {
-      lon: Math.round(ll[0] * 1e7) / 1e7,
-      lat: Math.round(ll[1] * 1e7) / 1e7,
-      facing: facingFromNormal([x - footCentroid[0], y - footCentroid[1]]),
-      levelIndex: shape.levelIndex,
-    };
-  }
-
-  // Merge, never overwrite: coverage accumulates across runs.
+  const payload = await fetchSightmapPayload(building, ctx);
+  const geojsonUrl = geojsonUrlOf(payload);
+  const res = await ctx.fetch(geojsonUrl);
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching the unit map`);
+  const geojson: unknown = await res.json();
+  const result = buildUnitMap({ building, payload, geojson, geojsonUrl, capturedAt: opts.now().toISOString() });
+  for (const line of result.log) ctx.log(line);
+  if ("problem" in result) throw new Error(result.problem);
   const outPath = join(root, "data", "unitmaps", `${building.id}.json`);
-  let sidecar: UnitMapSidecar = {
-    schemaVersion: 1,
-    buildingId: building.id,
-    source: { sightmapId: payload.data.id, assetUrl, capturedAt: new Date().toISOString() },
-    fit: {
-      metersPerPixel: fit.metersPerPixel,
-      bearingDeg: georeference.bearing,
-      scaleSource: fit.scaleSource,
-      translationCorrectionM: fit.translationCorrectionM,
-      residualM: fit.residualM,
-    },
-    units: {},
-  };
-  if (existsSync(outPath)) {
-    const prior = JSON.parse(readFileSync(outPath, "utf8")) as UnitMapSidecar;
-    sidecar.units = prior.units;
-  }
-  Object.assign(sidecar.units, entries);
-
   mkdirSync(join(root, "data", "unitmaps"), { recursive: true });
-  writeFileSync(outPath, `${JSON.stringify(sidecar, null, 2)}\n`);
-  console.log(
-    `  wrote ${Object.keys(entries).length} positions this run (${Object.keys(sidecar.units).length} total) → ${outPath}`,
-  );
+  writeFileSync(outPath, `${JSON.stringify(result.sidecar, null, 2)}\n`);
+  ctx.log(`wrote ${outPath}`);
 }
 
+/**
+ * Write the unit map of every SightMap building (or of those named). One that
+ * cannot be read keeps its file as it was and the others are still written;
+ * the command then ends in an error that names it.
+ */
 export async function generateUnitmaps(
   root: string,
-  opts: { fixtures: boolean; buildings: string[] | null },
+  opts: { fixtures: boolean; buildings: string[] | null; now?: () => Date },
 ): Promise<void> {
   const config = loadConfig(root);
-  const skylinePath = join(root, "data", "skyline.geojson");
-  if (!existsSync(skylinePath)) throw new Error("data/skyline.geojson missing — run skyline first");
-  const skyline = JSON.parse(readFileSync(skylinePath, "utf8")) as SkylineCollection;
-
   const targets = config.buildings.filter(
-    (b) =>
-      b.adapter === "sightmap" &&
-      (opts.buildings === null || opts.buildings.includes(b.id)),
+    (b) => b.adapter === "sightmap" && (opts.buildings === null || opts.buildings.includes(b.id)),
   );
   if (targets.length === 0) {
     console.log("No sightmap-adapter buildings matched; nothing to do.");
     return;
   }
+  const failed: string[] = [];
   for (const building of targets) {
     console.log(`Unit map for ${building.name}...`);
-    await generateForBuilding(root, building, skyline, opts.fixtures);
+    try {
+      await generateForBuilding(root, building, { fixtures: opts.fixtures, now: opts.now ?? (() => new Date()) });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      console.log(`  [${building.id}] unit map not updated: ${why}`);
+      failed.push(`${building.name} (${why})`);
+    }
+  }
+  if (failed.length > 0) {
+    throw new Error(`unit map not updated for ${failed.join("; ")}: its file is left as it was`);
   }
 }

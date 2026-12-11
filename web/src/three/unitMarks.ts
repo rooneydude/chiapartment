@@ -7,7 +7,13 @@ import type {
   BuildingConfig,
   UnitListing,
 } from "../../../shared/src/types";
-import { layoutListings, type UnitMark } from "../../../shared/src/unitLayout";
+import {
+  layoutListings,
+  markPositionNote,
+  type ExactPosition,
+  type TowerBaseOutline,
+  type UnitMark,
+} from "../../../shared/src/unitLayout";
 import { bedsLabel, moveIn, priceLabel, type MoveIn } from "../lib/format";
 
 /**
@@ -91,30 +97,51 @@ export type MarkState = MarkStateBase &
     | { source: "also"; listing: AlsoListedCompiled }
   );
 
-export interface MarkStatesInput {
+export interface MarkLayoutInput {
   building: BuildingConfig;
   /** The tower's footprint in plan metres. */
   ring: Vec2[];
+  /** The base the tower stands on, where one is drawn. */
+  base?: TowerBaseOutline | null;
   /** Every unit of the latest snapshot. */
   listed: readonly UnitListing[];
   alsoListed: readonly AlsoListedCompiled[];
+  /** A unit's place on the building's floor map (data/unitmaps), when there is one. */
+  exactFor?: (unitNumber: string) => ExactPosition | undefined;
+}
+
+export interface MarkStatesInput extends MarkLayoutInput {
   /** The rows the table shows now; undefined = no filter, everything is shown. */
   shown: readonly UnitListing[] | undefined;
   /** Timestamp of the snapshot: "now" is judged against it. */
   asOf: string;
-  exactFor?: (unitNumber: string) => Vec2 | undefined;
+  /** The marks from layoutMarks for the same input, when already laid out. */
+  marks?: readonly UnitMark[];
+}
+
+/**
+ * Where each listing goes on the tower: `listed` first, then `alsoListed`.
+ * The filters play no part in it, so the scene lays the marks out once and
+ * only restyles them when the filters change.
+ */
+export function layoutMarks(input: MarkLayoutInput): UnitMark[] {
+  return layoutListings({
+    listings: [...input.listed, ...input.alsoListed],
+    mapping: input.building.unitMapping,
+    geometry: input.building.geometry,
+    ring: input.ring,
+    ...(input.base ? { base: input.base } : {}),
+    ...(input.exactFor ? { exactFor: input.exactFor } : {}),
+  });
 }
 
 /** One state per listing, in layout order: `listed` first, then `alsoListed`. */
 export function buildMarkStates(input: MarkStatesInput): MarkState[] {
-  const { building, ring, listed, alsoListed, shown, asOf } = input;
-  const marks = layoutListings({
-    listings: [...listed, ...alsoListed],
-    mapping: building.unitMapping,
-    geometry: building.geometry,
-    ring,
-    ...(input.exactFor ? { exactFor: input.exactFor } : {}),
-  });
+  const { building, listed, alsoListed, shown, asOf } = input;
+  const marks =
+    input.marks && input.marks.length === listed.length + alsoListed.length
+      ? input.marks
+      : layoutMarks(input);
   const shownKeys = shown ? new Set(shown.map(listingKey)) : null;
   const mapping = building.unitMapping;
 
@@ -206,10 +233,12 @@ export function findMark(
  * "Dec 3", "side estimated". `leaseTerm` is the table's lease-length
  * choice: the label quotes the same rent the table row does.
  *
- * Only a position taken from a unit map ("exact") goes without a qualifier.
- * Everywhere else the SIDE comes from the building's hand-made stack table,
- * which is mostly unverified — the floor is the only certain part — and the
- * label says so.
+ * Only a position taken from a unit map ("exact") goes without a qualifier —
+ * unless the apartment's wall lies well behind the face drawn for it (a
+ * floor that steps back from the simple outline the tower is drawn on): then
+ * the label says how far. Everywhere else the SIDE comes from the building's
+ * hand-made stack table, which is mostly unverified — the floor is the only
+ * certain part — and the label says so (markPositionNote).
  */
 export function markLabelParts(s: MarkState, leaseTerm: number | null): string[] {
   const parts: string[] = [];
@@ -232,10 +261,8 @@ export function markLabelParts(s: MarkState, leaseTerm: number | null): string[]
 
   parts.push(s.moveIn.kind === "unknown" ? "no move-in date" : s.moveIn.label);
 
-  if (mark.kind === "belt") parts.push(`floor ${mark.floor}, side unknown`);
-  else if (mark.kind === "riser") parts.push("floor not published, side estimated");
-  else if (mark.kind === "plate" && mark.confidence !== "exact") parts.push("side estimated");
-  else if (mark.kind === "unplaced") parts.push("not placed on the tower");
+  const where = markPositionNote(mark);
+  if (where) parts.push(where);
 
   if (s.look === "muted") parts.push("not in the current filter");
   return parts;

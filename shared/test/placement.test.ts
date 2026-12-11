@@ -138,15 +138,8 @@ describe("placeUnit", () => {
     expect(ringSignedArea(ring)).toBe(800);
     expect(ringCentroid(ring)).toEqual([100, 50]);
   });
-
-  it("places exactly when a sidecar position is provided", () => {
-    const p = placeUnit("2305", mapping, geometry, square, { x: 17, y: 4 });
-    expect(p.confidence).toBe("exact");
-    expect(p.marker).toEqual([17, 4, 73.5]);
-    expect(p.floorSlab).toEqual({ zMin: 72, zMax: 75 });
-    // Nearest facade to (17,4) is the east edge (3 m) → camera looks east.
-    expect(p.viewCamera!.dir[0]).toBeCloseTo(1);
-  });
+  // A unit on the building's floor map is placed from the mark drawn for it:
+  // see placementOfMark in unitLayout.test.ts.
 });
 
 describe("facingFromNormal / facadeParam", () => {

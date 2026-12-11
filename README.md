@@ -158,9 +158,15 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   issues as phone notifications:** install the GitHub mobile app and Watch
   this repository (Custom → Issues, or All Activity).
 - **3D.** Building footprints come from OpenStreetMap (`npm run skyline`),
-  extruded to their tagged heights. Every listed unit is marked on its
+  extruded to their tagged heights; a tower with a configured
+  `geometry.footprint` stands on that outline, with the OpenStreetMap lot
+  around it drawn as its base. Every listed unit is marked on its
   tower, coloured by bed type; a legend counts them and says how sure each
-  position is: **exact** (1225 only — from the building's own unit map),
+  position is: **exact** (1225 Old Town, The Sinclair and Exhibit on
+  Superior — from the building's own floor map on SightMap, which gives
+  every apartment's floor and the way its windows look; the mark goes on
+  the face of the drawn tower, or of its base, that looks that way, and
+  its label says so when the apartment's wall is set well back from it),
   **side estimated** (the floor is parsed from the unit number, the side
   comes from the hand-made `unitMapping.stacks` table, which is mostly
   unverified), **side unknown** (a band round the floor) or **floor
@@ -182,6 +188,7 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
 | `npm run refresh -- --fixtures` | Offline run against `scraper/fixtures/` |
 | `npm run refresh -- --capture` | Live run that saves raw responses as fixtures |
 | `npm run skyline` | Regenerate `data/skyline.geojson` from Overpass |
+| `npm run unitmap` | Rewrite `data/unitmaps/` from each SightMap building's floor map (`-- --buildings=a,b` for some; `-- --fixtures` offline) |
 | `npm run dev` | Compile data + start the dashboard dev server |
 | `npm run build` | Production build (what Pages deploys) |
 | `npm test` / `npm run typecheck` | Vitest / tsc across workspaces |
@@ -249,9 +256,14 @@ only where the site really does not; otherwise it reads "not recorded in
 this snapshot" (an older snapshot, or a detail request that failed).
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
-until refined per building (`unitMapping.stacks`), except 1225 which also
-has a SightMap-derived `data/unitmaps/` sidecar (exact positions for every
-unit the site has listed since August).
+until refined per building (`unitMapping.stacks`). The three SightMap
+buildings do not need them: `data/unitmaps/<id>.json` places every
+apartment of the building, listed or not, from the floor map SightMap
+draws for it — its floor (counted by storey, so Exhibit's “4M” is the
+fifth) and the middle of its longest outer wall, with the way that wall
+faces. The refresh job rewrites these files each day (`npm run unitmap`);
+a map whose labels cannot be matched to the feed's apartment numbers in
+one consistent way is not written, and the file stays as it was.
 
 **Price history is sacred.** `data/snapshots/` is append-only. Never delete,
 rewrite, squash, or rebase those files away. Failed scrapes are recorded as
