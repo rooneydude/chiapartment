@@ -29,6 +29,7 @@ import {
   marketingPageUrl,
   parseLeaseTable,
   parseMarketingPage,
+  readFeedRentIsLowest,
   sightmap,
 } from "../src/adapters/sightmap";
 import { announcementBar, extractSsrData, parseSteadFloorplans, stead220 } from "../src/adapters/stead220";
@@ -792,6 +793,8 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       expect(feeds, id).toHaveLength(1);
       return JSON.parse(readFileSync(join(dir, feeds[0]!.file), "utf8")) as { data: Parameters<typeof feedSaysRentIsLowest>[0] };
     };
+    /** The sentence of The Sinclair's small print that says it, as captured on 11 Dec. */
+    const sinclairWords = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
     // Every building read from a SightMap feed: the config says it exactly where the captured feed does.
     const ids = config.buildings.filter((b) => b.adapter === "sightmap").map((b) => b.id);
     expect(ids.sort()).toEqual(["1225-old-town", "exhibit-on-superior", "the-sinclair"]);
@@ -799,30 +802,14 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       expect(feedSaysRentIsLowest(capturedFeed(id).data), id).toBe(buildingById(id).publishes?.rentIsLowest === true);
     }
     expect(buildingById("the-sinclair").publishes?.rentIsLowest).toBe(true);
-    // The words, however the small print is set: hard-wrapped, with no-break spaces, markup or Markdown…
+    expect(readFeedRentIsLowest(capturedFeed("the-sinclair").data)).toEqual({ says: true, sentence: sinclairWords });
+    // Read sentence by sentence as small-print.test.ts sets out: said of a rent, and not denied.
     const says = (calculator_disclaimer: string) => feedSaysRentIsLowest({ calculator_disclaimer });
-    for (const text of [
-      "Base Rent shown is the lowest possible rental price.",
-      "*Base Rent shown is the lowest\r\npossible rental price for the selected apartment home.",
-      "Base Rent shown is the lowest\u00a0possible rental price.",
-      "Base Rent shown is the lowest&nbsp;possible rental price.",
-      "Base Rent shown is the lowest <b>possible</b> rental price.",
-      "Base Rent shown is the **lowest possible** rental price.",
-      "Prices shown are the lowest-possible rates.",
-    ]) {
-      expect(says(text), JSON.stringify(text)).toBe(true);
-    }
-    // …and only where a sentence says it of a rent or a price, and does not deny it.
-    for (const text of [
-      "the lowest rent possible",
-      "Rents shown are not the lowest possible.",
-      "Prices shown aren't necessarily the lowest possible.",
-      "We keep fees at the lowest possible level; prices vary.",
-      "lowest possible",
-    ]) {
-      expect(says(text), JSON.stringify(text)).toBe(false);
-    }
-    // In every field of small print a feed has.
+    expect(says("*Base Rent shown is the lowest\r\npossible rental price for the selected apartment home.")).toBe(true);
+    expect(says("Base Rent shown is the lowest rent possible.")).toBe(true);
+    expect(says("Rents shown are not the lowest possible.")).toBe(false);
+    expect(says("We keep fees at the lowest possible level; prices vary.")).toBe(false);
+    // In every field of small print a feed has, its unit disclaimers however they are kept.
     const sentence = "Rent shown is the lowest possible.";
     expect(feedSaysRentIsLowest({ pricing_disclaimer: { pricing_disclaimer: { long_description: "the Lowest Possible price" } } })).toBe(true);
     expect(feedSaysRentIsLowest({ pricing_disclaimer: { pricing_disclaimer: { short_description: sentence } } })).toBe(true);
@@ -830,8 +817,14 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(feedSaysRentIsLowest({ disclaimer_short: sentence })).toBe(true);
     expect(feedSaysRentIsLowest({ unit_disclaimers: [sentence] })).toBe(true);
     expect(feedSaysRentIsLowest({ unit_disclaimers: [{ id: 1, text: sentence }] })).toBe(true);
+    expect(feedSaysRentIsLowest({ unit_disclaimers: { "1205": { text: sentence } } })).toBe(true);
     expect(feedSaysRentIsLowest({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toBe(false);
     expect(feedSaysRentIsLowest({})).toBe(false);
+    // The sentence a reading rests on, where none says it: the nearest the small print came.
+    expect(readFeedRentIsLowest({ disclaimer: "Pricing varies. Rent shown is not the lowest possible." })).toEqual({
+      says: false,
+      sentence: "Rent shown is not the lowest possible.",
+    });
 
     // Every run records what its feed says, whatever the config; its log says where the two disagree, either way round, and nothing where they agree.
     const readingOf = async (id: string, rentIsLowest: boolean | undefined) => {
@@ -844,12 +837,13 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       );
       return { observed, logged: out.logs.filter((m) => m.includes("publishes.rentIsLowest")) };
     };
-    const saysIt =
-      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.";
+    const saysIt = `The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it. Its words: “${sinclairWords}”`;
     const saysItNot =
       "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.";
-    expect(await readingOf("the-sinclair", true)).toEqual({ observed: [{ rentIsLowest: true }], logged: [] });
-    expect(await readingOf("the-sinclair", undefined)).toEqual({ observed: [{ rentIsLowest: true }], logged: [saysIt] });
+    const sinclairObserved = { rentIsLowest: true, rentIsLowestSentence: sinclairWords };
+    expect(await readingOf("the-sinclair", true)).toEqual({ observed: [sinclairObserved], logged: [] });
+    expect(await readingOf("the-sinclair", undefined)).toEqual({ observed: [sinclairObserved], logged: [saysIt] });
+    // Exhibit's small print has no sentence with the words in it, so there is none to quote.
     expect(await readingOf("exhibit-on-superior", undefined)).toEqual({ observed: [{ rentIsLowest: false }], logged: [] });
     expect(await readingOf("exhibit-on-superior", true)).toEqual({ observed: [{ rentIsLowest: false }], logged: [saysItNot] });
   });

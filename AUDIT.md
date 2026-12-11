@@ -1675,10 +1675,17 @@ in the browser:
   - A feed whose small print disagreed with `publishes.rentIsLowest` was
     reported only in the run's log. It is now kept in the snapshot
     (`mismatches`), shown as a data warning on the building, and listed
-    in the run's summary. The check now reads every disclaimer the
-    SightMap feed carries, as plain words (markup, line breaks and
-    no-break spaces taken out), one sentence at a time, and does not
-    count a sentence that says the rent is not the lowest possible.
+    in the run's summary. The check now reads the feed's calculator, map
+    and pricing disclaimers and any unit disclaimers (not its fees' own
+    notes nor its pictures' captions), as plain words (tags, Markdown
+    marks, line breaks and no-break spaces taken out), one sentence at a
+    time, and does not count a sentence where "not", "never", "no longer"
+    or a word ending "n't" stands up to three words before "lowest
+    possible". It did not take "cannot" or "neither" for a denial, nor
+    one further back ("We do not guarantee that the rent shown is…"),
+    decoded no entity but the no-break space's, and counted a sentence
+    that said it of something other than a rent where a rent was named
+    elsewhere in it (see the next round).
   - A floor range between two floors (1.5 to 1.7) said its listings were
     hidden "only because no floor is known". The count, and the band the
     3D view draws round the floors chosen, now go by the whole floors a

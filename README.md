@@ -276,14 +276,24 @@ building's card, in a row's detail, in the title of each such rent in the
 building's table and in the lease-start table, under the lease-start
 table, and on a “Cheapest” tile such a rent wins; the phone alert says so
 after each such rent, and `brief.json` marks the building
-(`rentIsLowest: true`). Each SightMap run records what its feed's small
-print says (`observed.rentIsLowest` in its snapshot). Where the latest
-reading and the config disagree, the building's page, its card and
-`brief.json` carry a data warning, and the run's summary lists it. The
-warning is worked out against `buildings.json` each time the data is
-compiled, so it goes as soon as the two agree, whichever is brought into
-line, and taking the flag out while the site still says it warns at once.
-A test holds each captured feed to the config.
+(`rentIsLowest: true`). Each SightMap run reads its feed's small print
+for it (the calculator, map and pricing disclaimers and any unit
+disclaimers; not its fees' own notes nor its pictures' captions) and
+records what it finds in its snapshot: `observed.rentIsLowest`, and in
+`observed.rentIsLowestSentence` the sentence the reading rests on. A
+sentence says it where "lowest possible" (or "least" or "minimum
+possible", or "lowest rent possible") is said of a rent, price or rate
+and is not denied; `scraper/src/adapters/smallPrint.ts` sets out the
+rules and `scraper/test/small-print.test.ts` the sentences they are held
+to. The words are matched, not understood, and other words for the claim
+("lowest available", "starting price") are not taken for it. So where
+the latest reading and the config disagree, the building's page, its card
+and `brief.json` carry a data warning that quotes the sentence, and the
+run's summary lists it. The warning is worked out against `buildings.json`
+each time the data is compiled, so it goes as soon as the two agree,
+whichever is brought into line, and taking the flag out while the site
+still says it warns at once. A test holds each captured feed to the
+config.
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
 until refined per building (`unitMapping.stacks`). The three SightMap

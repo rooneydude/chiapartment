@@ -452,6 +452,14 @@ export const BuildingSnapshotSchema = z.object({
     .object({
       /** The small print calls each rent it lists the lowest possible for the apartment. */
       rentIsLowest: z.boolean().optional(),
+      /**
+       * The sentence of the small print that reading rests on, as plain
+       * words: the one that says it, or where none does, the first with
+       * the words "lowest possible" in it (a denial, say). The words are
+       * matched, not understood, so a warning quotes it for a person to
+       * judge.
+       */
+      rentIsLowestSentence: z.string().optional(),
     })
     .optional(),
 });

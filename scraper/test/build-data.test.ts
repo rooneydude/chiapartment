@@ -590,13 +590,16 @@ describe("buildData: warnings and notes that must not vanish", () => {
       "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.";
     const saysItNot =
       "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.";
+    // The sentence each reading rests on is kept in the snapshot and quoted, so a person can judge it.
+    const words = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
+    const saysItQuoted = `${saysIt} Its words: “${words}”`;
     const flagged = { publishes: { rentIsLowest: true } };
     const mismatch = (): DataWarning[] => readHistory().warnings.filter((w) => w.code === "config-mismatch");
     setup();
-    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true } });
+    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true, rentIsLowestSentence: words } });
     buildData(ROOT);
-    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: saysIt }]);
-    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: saysIt }]);
+    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: saysItQuoted }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: saysItQuoted }]);
     // A failed run after it: the warning stands with the last reading of the site.
     write("2026-12-11T18:00:00Z", { status: "error", error: "timeout", units: [] });
     buildData(ROOT);
@@ -615,11 +618,13 @@ describe("buildData: warnings and notes that must not vanish", () => {
     writeConfig();
     buildData(ROOT);
     expect(mismatch()).toEqual([{ code: "config-mismatch", message: saysIt }]);
-    // The other way round: flagged, and the latest run read no such claim.
+    // The other way round: flagged, and the latest run read no such claim, only a denial of it.
     writeConfig(flagged);
-    write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: false } });
+    const denial = "Base Rent shown is not the lowest possible rental price.";
+    write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: false, rentIsLowestSentence: denial } });
     buildData(ROOT);
-    expect(mismatch()).toEqual([{ code: "config-mismatch", message: saysItNot }]);
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: `${saysItNot} The nearest it came: “${denial}”` }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: `${saysItNot} The nearest it came: “${denial}”` }]);
     // A run that read nothing of it (an older snapshot, a site whose reader cannot tell) says nothing either way.
     write("2026-12-14T18:00:00Z", { units: [unit("101", 2000)] });
     buildData(ROOT);

@@ -5,6 +5,7 @@ import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
 import { siteDisagreements } from "../observed";
 import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
+import { readRentIsLowest, type RentIsLowestReading } from "./smallPrint";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
 
 /**
@@ -187,7 +188,15 @@ type SmallPrint = Pick<
   "calculator_disclaimer" | "pricing_disclaimer" | "disclaimer" | "disclaimer_short" | "unit_disclaimers"
 >;
 
-/** Every text in the feed's small print. */
+/**
+ * The feed's small print that is read for what it says of the rents: its
+ * calculator and map disclaimers (calculator_disclaimer, disclaimer,
+ * disclaimer_short), its pricing disclaimer (long and short) and any unit
+ * disclaimers. Not its fees' own notes (expenses.*.disclaimer, a unit's
+ * static_expenses: "Price varies based on pet type") nor its pictures'
+ * captions (image_alteration_disclaimer): they speak of a fee or a picture,
+ * not of the rent.
+ */
 function smallPrintTexts(data: SmallPrint): string[] {
   const print = data.pricing_disclaimer?.pricing_disclaimer;
   const texts: string[] = [];
@@ -203,40 +212,22 @@ function smallPrintTexts(data: SmallPrint): string[] {
   return texts;
 }
 
-/** Small print as plain words: tags, entities and Markdown marks out, and every run of space (a line break, a no-break space) one space. */
-function plainWords(text: string): string {
-  return text
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;|&#160;|&#xa0;/gi, " ")
-    .replace(/[*_#`~>]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+/**
+ * What the feed's small print says of its rents (readRentIsLowest): whether
+ * it calls each rent it lists the lowest possible for the apartment, as The
+ * Sinclair's does, and the sentence that reading rests on. The building's config
+ * records it (publishes.rentIsLowest, whose doc says where the dashboard
+ * repeats it); each run records what its feed says
+ * (BuildingSnapshot.observed), and the building's page and the run's
+ * summary say where that and the config disagree, quoting the sentence.
+ */
+export function readFeedRentIsLowest(data: SmallPrint): RentIsLowestReading {
+  return readRentIsLowest(smallPrintTexts(data));
 }
 
-/**
- * Whether the feed's small print calls the rent it lists the lowest possible
- * for the apartment, as The Sinclair's does: "Base Rent shown is the lowest
- * possible rental price for the selected apartment home ... Monthly cost
- * varies based on Move-In Date and Lease Term." It counts where a sentence
- * of it, in any of its fields and however it is set (hard-wrapped, with
- * markup), says "lowest possible" of a rent or a price, and does not deny
- * it ("not the lowest possible"). The building's config records it
- * (publishes.rentIsLowest, whose doc says where the dashboard repeats it);
- * each run records what its feed says (BuildingSnapshot.observed), and the
- * building's page and the run's summary say where that and the config
- * disagree.
- */
+/** Whether the feed's small print calls each rent it lists the lowest possible (readFeedRentIsLowest). */
 export function feedSaysRentIsLowest(data: SmallPrint): boolean {
-  return smallPrintTexts(data).some((text) =>
-    plainWords(text)
-      .split(/(?<=[.!?;])\s+/)
-      .some(
-        (sentence) =>
-          /\blowest[\s-]+possible\b/i.test(sentence) &&
-          /\b(rents?|rental|prices?|pricing|rates?)\b/i.test(sentence) &&
-          !/(\bnot|\bnever|\bno longer|n['’]t)\s+(\S+\s+){0,3}lowest[\s-]+possible\b/i.test(sentence),
-      ),
-  );
+  return readFeedRentIsLowest(data).says;
 }
 
 /**
@@ -664,7 +655,8 @@ export const sightmap: Adapter = {
     // config. What the small print says is recorded with the run; the
     // building's page and the run's summary say where it and the config
     // disagree, worked out against the config whenever they are made.
-    const observed = { rentIsLowest: feedSaysRentIsLowest(data) };
+    const reading = readFeedRentIsLowest(data);
+    const observed = { rentIsLowest: reading.says, ...(reading.sentence ? { rentIsLowestSentence: reading.sentence } : {}) };
     ctx.reportObserved?.(observed);
     for (const text of siteDisagreements(observed, building.publishes)) ctx.log(text);
 
