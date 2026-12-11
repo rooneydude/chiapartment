@@ -787,18 +787,20 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     // Step "Scrape": every building, and the outputs and summary the rest of the workflow reads.
     const scrape = await scrapeOffline(p, "schedule", flags);
     expect(scrape.code, scrape.stderr).toBe(0);
-    expect(scrape.written).toBe("ok=6\ntotal=6\nfailed=\n");
+    const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
+    expect(tracked).toHaveLength(8);
+    expect(scrape.written).toBe(`ok=${tracked.length}\ntotal=${tracked.length}\nfailed=\n`);
     const workflow = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
     const read = [...workflow.matchAll(/steps\.scrape\.outputs\.([a-z_]+)/g)].map((m) => m[1]!);
     expect(read.sort()).toEqual(Object.keys(scrape.outputs).sort()); // the job's own outputs, and the "nothing could be read" alarm
     const summary = readFileSync(p.summary, "utf8");
-    expect(summary).toMatch(/6\/6 buildings ok/);
+    expect(summary).toContain(`${tracked.length}/${tracked.length} buildings ok`);
     expect(snapshots(p)).toHaveLength(1);
     const todayFile = snapshots(p)[0]!;
     expect(todayFile).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.json$/);
     const today = readSnapshot(p, todayFile);
     const ids = today.buildings.map((b) => b.buildingId);
-    expect(ids).toHaveLength(6);
+    expect([...ids].sort()).toEqual([...tracked].sort());
     for (const b of today.buildings) {
       expect(b.status, b.buildingId).toBe("ok");
       expect(b.alsoListed, b.buildingId).toBeDefined();

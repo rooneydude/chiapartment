@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isNearStart, startCandidates } from "../../shared/src/leaseStart";
@@ -18,6 +20,7 @@ import {
   openApp,
   overflowX,
   removeWorlds,
+  REPO,
   say,
   scenePicture,
   scenePictureAtRest,
@@ -38,7 +41,10 @@ import {
  * works from the keyboard and on a phone.
  */
 
-const IDS = ["1225-old-town", "old-town-park-1", "old-town-park-2", "old-town-park-3", "the-leo", "stead-220"];
+/** Every building the tracker follows, as its config lists them (the worlds below are compiled with that config). */
+const IDS = (JSON.parse(readFileSync(join(REPO, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map(
+  (b) => b.id,
+);
 const GAP =
   "The building’s own website refused the tracker this run (HTTP 403). Its special offers and “vacant since” dates come from that page, so they are missing from this snapshot — the building has not necessarily withdrawn them.";
 const TABLE = [
@@ -187,7 +193,7 @@ afterAll(async () => {
 describe("the dashboard", () => {
   it("counts what is listed, in three move-in buckets that add up", async () => {
     const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData);
-    expect(await page.locator(".cards a.card").count()).toBe(6);
+    expect(await page.locator(".cards a.card").count()).toBe(IDS.length);
 
     // Recomputed here from the compiled data, not read back from the page.
     const focus = compiledConfig(ordinaryData).focus?.beds ?? [];
@@ -317,10 +323,10 @@ describe("the dashboard", () => {
     expect(panel).not.toContain("That day has come");
     await page.locator(".start-details summary").click();
     const each = await page.locator(".start-details li").allInnerTexts();
-    expect(each).toHaveLength(6);
+    expect(each).toHaveLength(IDS.length);
     expect(each).toContain("Old Town Park I: 30 to 90 days ahead, half of them 60 or more (5 listings watched, Nov 18 – Nov 19, 2026) · 1 listed only when already free");
-    // The five buildings this world never read have nothing on record, and say so.
-    expect(each.filter((line) => line.endsWith(": no listing with a future move-in date watched yet"))).toHaveLength(5);
+    // The other buildings, which this world never read, have nothing on record, and say so.
+    expect(each.filter((line) => line.endsWith(": no listing with a future move-in date watched yet"))).toHaveLength(IDS.length - 1);
     expect(each).toContain("1225 Old Town: no listing with a future move-in date watched yet");
     expect(errors).toEqual([]);
     await context.close();
@@ -504,7 +510,7 @@ describe("the dashboard", () => {
 
   it("starts without the 3D and chart libraries", async () => {
     const { page, context, requested } = await openApp(noWebgl, site.origin, ordinaryData);
-    expect(await page.locator(".cards a.card").count()).toBe(6);
+    expect(await page.locator(".cards a.card").count()).toBe(IDS.length);
     const scripts = requested.filter((p) => p.endsWith(".js")).map((p) => p.split("/").pop()!);
     expect(scripts.length).toBeGreaterThan(0);
     // The heavy parts are files of their own in the built site…
@@ -522,18 +528,18 @@ describe("the dashboard", () => {
     await context.close();
   });
 
-  it("keeps five buildings on screen when the sixth cannot be loaded, and recovers on Try again", async () => {
+  it("keeps the other buildings on screen when one cannot be loaded, and recovers on Try again", async () => {
     const { page, context, override } = await openApp(noWebgl, site.origin, ordinaryData, {
       overrides: { "buildings/the-leo.json": { status: 404, body: "not found" } },
     });
-    expect(await page.locator(".cards a.card").count()).toBe(5);
+    expect(await page.locator(".cards a.card").count()).toBe(IDS.length - 1);
     expect(await say(page, ".cards .card-problem")).toMatch(/The Leo .*Could not load this building’s data\..*HTTP 404/);
     expect(await page.locator(".stat-tile").count()).toBeGreaterThanOrEqual(3);
     expect(await say(page, ".warning-banner")).toContain("The Leo could not be loaded");
     // the file is back: one click, no reload
     override("buildings/the-leo.json", null);
     await page.locator(".card-problem .retry-btn").click();
-    await expect.poll(() => page.locator(".cards a.card").count()).toBe(6);
+    await expect.poll(() => page.locator(".cards a.card").count()).toBe(IDS.length);
     expect(await page.locator(".card-problem").count()).toBe(0);
     await context.close();
   });

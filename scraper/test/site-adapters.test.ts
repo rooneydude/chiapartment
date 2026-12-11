@@ -710,6 +710,101 @@ describe("sightmap adapter (flat pricing: one price per apartment, for one lease
   });
 });
 
+describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-12-11)", () => {
+  /** When both feeds were captured: 4:42 am Chicago, 11 Dec 2026. */
+  const DEC11 = new Date("2026-12-11T10:42:38Z");
+  const scrapeCounting = async (id: string) => {
+    const asked: string[] = [];
+    const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+    const gaps: string[] = [];
+    const base = makeFixtureFetch(join(ROOT, "scraper", "fixtures", id));
+    const ctx: AdapterContext = {
+      ...ctxFor(id, out, DEC11),
+      fetch: (async (input: string | URL | Request) => {
+        asked.push(String(input));
+        return base(input);
+      }) as typeof fetch,
+      reportGap: (t) => gaps.push(t),
+    };
+    out.listings = await sightmap.scrape(buildingById(id), ctx);
+    for (const l of out.listings) UnitListingSchema.parse(l);
+    return { ...out, asked, gaps };
+  };
+
+  it("The Sinclair: every apartment, for a 12-month lease, with its move-in date and required fees", async () => {
+    const { listings, alsoListed, asked, gaps, logs } = await scrapeCounting("the-sinclair");
+    expect(asked).toEqual(["https://sightmap.com/app/api/v1/m1ywyg77wq0/sightmaps/12856"]);
+    expect(gaps).toEqual([]);
+    expect(alsoListed).toEqual([]);
+    expect(listings).toHaveLength(14);
+    expectSaneListings(listings, "2026-12-11");
+    for (const l of listings) {
+      expect(l.leaseTermMonths).toBe(12);
+      expect(l.leaseTerms).toBeUndefined();
+      // The bundled utility charge has amounts; insurance and electricity only words.
+      expect(l.monthlyFees).toEqual({ min: 120, max: 220 });
+      expect(l.monthlyFeesUnpriced).toEqual([
+        "Renter Provided Liability Insurance: Varies",
+        "Utility - Electric Service: 3rd Party",
+      ]);
+    }
+    expect(listings.map((l) => l.beds).sort()).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3]);
+    // Plan names arrive as JSON text in this feed; the plan's own name is kept.
+    expect(listings.find((l) => l.unitNumber === "0213")).toMatchObject({
+      floorplanName: "Studio-S1",
+      beds: 0,
+      sqft: 505,
+      price: 2412,
+      availableDate: "2026-12-15",
+      availableNow: false,
+    });
+    expect(listings.find((l) => l.unitNumber === "0905")).toMatchObject({
+      floorplanName: "2 Bed/2 Bath-2D-2",
+      beds: 2,
+      baths: 2,
+      sqft: 1205,
+      price: 5348,
+      availableDate: "2026-12-11",
+      availableNow: true,
+    });
+    expect(logs.some((m) => m.includes("one 12-month lease (flat pricing)"))).toBe(true);
+  });
+
+  it("Exhibit on Superior: every apartment, 2027 move-in dates included, for a 12-month lease", async () => {
+    const { listings, alsoListed, asked, gaps } = await scrapeCounting("exhibit-on-superior");
+    expect(asked).toEqual(["https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401"]);
+    expect(gaps).toEqual([]);
+    expect(alsoListed).toEqual([]);
+    expect(listings).toHaveLength(18);
+    expectSaneListings(listings, "2026-12-11");
+    expect(listings.every((l) => l.leaseTermMonths === 12 && l.leaseTerms === undefined)).toBe(true);
+    expect(listings.filter((l) => l.beds === 2)).toHaveLength(12);
+    expect(listings.filter((l) => l.availableNow === false).map((l) => [l.unitNumber, l.availableDate])).toEqual([
+      ["0205", "2027-02-21"],
+      ["0403", "2027-02-12"],
+      ["0809", "2027-03-09"],
+      ["0910", "2027-03-12"],
+      ["1304", "2027-01-28"],
+      ["1307", "2027-01-06"],
+      ["1404", "2027-01-10"],
+      ["1509", "2027-01-22"],
+      ["2703", "2027-03-01"],
+      ["2904", "2027-01-13"],
+      ["3203", "2027-01-27"],
+    ]);
+    expect(listings.find((l) => l.unitNumber === "0205")).toMatchObject({
+      beds: 2,
+      baths: 1,
+      sqft: 821,
+      price: 3450,
+    });
+    // A plan name longer than the feed's usual labels falls back to the bed count.
+    expect(listings.find((l) => l.unitNumber === "0208")?.floorplanName).toBe("2 BR");
+    // "Junior Convertible" plans, filed as studios, keep the convertible label.
+    expect(listings.filter((l) => l.planType === "Convertible").map((l) => l.unitNumber)).toEqual(["0910", "3203"]);
+  });
+});
+
 describe("sightmap adapter (rows that are not ordinary units)", () => {
   const plans = [
     { id: "p1", name: "S1", bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio" },
