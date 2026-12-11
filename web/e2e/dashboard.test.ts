@@ -500,6 +500,49 @@ describe("the dashboard", () => {
     await context.close();
   });
 
+  it("says it under the closest listings, where none is near the day, only while one of that building's is among the six shown", async () => {
+    // Nothing is near the tracker's day in July; Exhibit's studios, free in January, are closer to it than The Sinclair's two.
+    const world = (name: string, closer: number) =>
+      compileWorld(name, [
+        [
+          DAY3,
+          {
+            "the-sinclair": {
+              units: [
+                nowUnit(TODAY, "0905", 2, 5348, { ...SINCLAIR }),
+                unit("0213", 0, 2412, { ...SINCLAIR, availableDate: "2026-12-15" }),
+              ],
+            },
+            "exhibit-on-superior": {
+              units: Array.from({ length: closer }, (_, i) =>
+                unit(`0${i + 2}10`, 0, 2375 + i * 10, { leaseTermMonths: 12, availableDate: `2027-01-${10 + i}` }),
+              ),
+            },
+          },
+        ],
+      ]);
+    const lowest =
+      "At The Sinclair, the site calls each rent it lists the lowest possible for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";
+    // Five of Exhibit's are closer: The Sinclair's studio is the sixth closest, in the table, and the note names its site.
+    const five = await openApp(noWebgl, site.origin, world("sinclair-sixth", 5));
+    let rows = five.page.locator(".start-table tbody tr");
+    expect(await say(five.page, ".start-panel")).toContain("No studio or 2 BR on the market yet can start near that date.");
+    expect(await rows.count()).toBe(6);
+    expect(await rows.nth(5).innerText()).toContain("The Sinclair #0213");
+    expect(await say(five.page, ".start-panel")).toContain(lowest);
+    expect(five.errors).toEqual([]);
+    await five.context.close();
+    // Six are: the table shows those six, neither of The Sinclair's is among them, and the note does not name its site.
+    const six = await openApp(noWebgl, site.origin, world("sinclair-seventh", 6));
+    rows = six.page.locator(".start-table tbody tr");
+    expect(await say(six.page, ".start-panel")).toContain("No studio or 2 BR on the market yet can start near that date.");
+    expect(await rows.count()).toBe(6);
+    expect(await rows.filter({ hasText: "Exhibit on Superior" }).count()).toBe(6);
+    expect(await say(six.page, ".start-panel")).not.toContain("lowest possible");
+    expect(six.errors).toEqual([]);
+    await six.context.close();
+  });
+
   it("says it of each site where two buildings' sites call their rents the lowest possible", async () => {
     // Exhibit's site taken to say so too: apartments of both are near this start day.
     const data = compileWorld("two-lowest", ordinary, {
@@ -661,6 +704,22 @@ describe("the dashboard", () => {
     expect(exhibit).not.toContain("lowest possible");
     expect(errors).toEqual([]);
     await context.close();
+
+    // A day its feed gives no lease length: the card says it of each rent.
+    const noTerm = await openApp(
+      noWebgl,
+      site.origin,
+      compileWorld("sinclair-no-term", [
+        [DAY3, { "the-sinclair": { units: [nowUnit(TODAY, "0905", 2, 5348), unit("0213", 0, 2412, { availableDate: "2026-12-15" })] } }],
+      ]),
+    );
+    const line = noTerm.page.locator(`.cards a.card:has(h2:text-is("The Sinclair")) .card-movein`);
+    expect((await line.innerText()).replace(/\s+/g, " ")).toBe("1 move-in now · next Dec 15 · each rent the site’s lowest possible");
+    expect(await line.locator("span[title]").getAttribute("title")).toBe(
+      "The site calls each rent it lists the lowest possible for the apartment: the move-in date and the lease length change the monthly cost.",
+    );
+    expect(noTerm.errors).toEqual([]);
+    await noTerm.context.close();
   });
 
   it("says what kind of nothing each building has", async () => {
