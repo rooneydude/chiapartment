@@ -300,7 +300,9 @@ function UnitDetail({
             ? `The scraper that took this snapshot left this apartment out of its list, because the site offered it for no lease of 14 months or less. ${money(u.price)} is the rent the site advertised${u.leaseTermMonths != null ? `, for ${monthLease(u.leaseTermMonths)}` : ""}. Its other lease lengths and its move-in date were not recorded; the next refresh records them.`
             : recorded === "capped"
               ? `This snapshot was taken the old way: ${money(u.price)} is the cheapest rent the site offered for a lease of 14 months or less${u.leaseTermMonths != null ? ` (here ${u.leaseTermMonths} months)` : ""}, which can be more than the rent it advertised. The advertised rent and the other lease lengths were not recorded; the next refresh records them.`
-              : u.leaseTermMonths != null
+              : publishes?.rentIsLowest
+                ? `${money(u.price)} is the rent the site lists${u.leaseTermMonths != null ? `; its feed quotes it for ${monthLease(u.leaseTermMonths)}` : ""}. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices for other lease lengths and move-in dates only in its application portal.`
+                : u.leaseTermMonths != null
                 ? publishes?.leaseTable === false
                   ? `${money(u.price)} is the building's price for ${monthLease(u.leaseTermMonths)}, the lease length its pricing quotes; it publishes no prices for other lease lengths.`
                   : `The site quotes ${money(u.price)} for ${monthLease(u.leaseTermMonths)}. Its prices for other lease lengths were not recorded in this snapshot.`

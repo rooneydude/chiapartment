@@ -194,6 +194,10 @@ export default function LeaseStartPanel({
   const dated = candidates.filter((c) => c.fit.daysBefore !== null);
   const near = dated.filter((c) => isNearStart(c.fit));
   const undated = candidates.length - dated.length;
+  /** The listings the panel's table shows. */
+  const shown = near.length > 0 ? near : dated.slice(0, CLOSEST_SHOWN);
+  /** Buildings in that table whose site calls each rent it lists the lowest possible for the apartment. */
+  const lowestAt = [...new Set(shown.filter((c) => c.building.publishes?.rentIsLowest).map((c) => c.building.name))];
   /** The listing with the latest move-in day among those sizes: how far ahead their market looks today. */
   const furthest = dated.reduce<StartCandidate<BuildingConfig> | null>(
     (best, c) => (best === null || c.fit.moveInDay! > best.fit.moveInDay! ? c : best),
@@ -251,7 +255,14 @@ export default function LeaseStartPanel({
                     {u.sqft ? ` · ${u.sqft} sqft` : ""}
                   </div>
                 </td>
-                <td className="num">
+                <td
+                  className="num"
+                  title={
+                    c.building.publishes?.rentIsLowest
+                      ? "The site calls this the lowest possible rent for the apartment: another move-in date or lease length can cost more."
+                      : undefined
+                  }
+                >
                   {priceLabel(u.price, u.priceMax)}
                   {u.leaseTermMonths != null ? (
                     <div className="start-minor">
@@ -361,12 +372,16 @@ export default function LeaseStartPanel({
               <p className="start-text start-sub">
                 Closest to your date today — what the latest move-in dates on offer for a {aSize} cost now:
               </p>
-              {table(dated.slice(0, CLOSEST_SHOWN))}
+              {table(shown)}
             </>
           )}
           <p className="start-note">
             Each rent is what the site advertises today for the move-in date shown; a site prices a later start only once
-            it lists one. “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
+            it lists one.
+            {lowestAt.length > 0
+              ? ` At ${listed(lowestAt)}, the site calls each rent it lists the lowest possible for the apartment: another move-in date or lease length can cost more.`
+              : ""}{" "}
+            “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
             apartment that is free now is counted from today.
             {undated > 0 ? ` ${plural(undated, "listing")} of these sizes ${undated === 1 ? "has" : "have"} no move-in date on record and ${undated === 1 ? "is" : "are"} left out here.` : ""}
           </p>

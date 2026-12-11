@@ -266,7 +266,12 @@ Superior, added on 11 Dec 2026, against theirs that day.
 Each building's `publishes` block in `buildings.json` records these facts
 for the dashboard: an empty cell reads "the site does not publish this"
 only where the site really does not; otherwise it reads "not recorded in
-this snapshot" (an older snapshot, or a detail request that failed).
+this snapshot" (an older snapshot, or a detail request that failed). Its
+`rentIsLowest` records a site that calls each rent it lists the lowest
+possible for the apartment (The Sinclair): the dashboard says so in the
+row's detail, on the building's card and under the lease-start table, and
+a SightMap run whose feed's small print no longer agrees with the config
+says so in its log; a test holds each captured feed to the config.
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
 until refined per building (`unitMapping.stacks`). The three SightMap

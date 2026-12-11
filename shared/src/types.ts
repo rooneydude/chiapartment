@@ -176,7 +176,8 @@ export const BuildingConfigSchema = z.object({
    * What this building's leasing site publishes per apartment — audited
    * facts, kept next to dataNotes. The dashboard uses it to word an empty
    * cell: "the site does not publish this" (false) versus "not recorded in
-   * this snapshot" (true, or not stated). Never used to hide anything.
+   * this snapshot" (true, or not stated), and to say when the site itself
+   * qualifies a rent it lists (rentIsLowest). Never used to hide anything.
    */
   publishes: z
     .object({
@@ -187,6 +188,13 @@ export const BuildingConfigSchema = z.object({
       /** A move-in date, or "available now", per apartment. */
       moveInDate: z.boolean().optional(),
       sqft: z.boolean().optional(),
+      /**
+       * The site calls the rent it lists the lowest possible for the
+       * apartment: the move-in date and the lease length change the monthly
+       * cost, and it prices other lease lengths and move-in dates only in its
+       * application portal. The dashboard says so beside each such rent.
+       */
+      rentIsLowest: z.boolean().optional(),
     })
     .optional(),
   geometry: BuildingGeometrySchema,

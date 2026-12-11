@@ -470,6 +470,11 @@ export default function Dashboard() {
                 {terms.length > 0
                   ? ` · rents quoted for ${terms.length === 1 ? `${terms[0]}-mo` : `${terms[0]}–${terms[terms.length - 1]}-mo`} leases`
                   : ""}
+                {building.publishes?.rentIsLowest ? (
+                  <span title="The site calls each rent it lists the lowest possible for the apartment: the move-in date and the lease length change the monthly cost.">
+                    {terms.length > 0 ? ", each" : " · each rent"} the site’s lowest possible
+                  </span>
+                ) : null}
               </div>
             )}
             <div className="badges">

@@ -166,7 +166,30 @@ export interface SightmapPayload {
      * cost, and prices them only in its application portal.)
      */
     leasing?: { show_term_selector?: boolean | null } | null;
+    /** The cost calculator's small print. */
+    calculator_disclaimer?: string | null;
+    /** The property's pricing small print, where it has one. */
+    pricing_disclaimer?: {
+      pricing_disclaimer?: { short_description?: string | null; long_description?: string | null } | null;
+    } | null;
   };
+}
+
+/**
+ * Whether the feed's small print calls the rent it lists the lowest possible
+ * for the apartment, as The Sinclair's does: "Base Rent shown is the lowest
+ * possible rental price for the selected apartment home ... Monthly cost
+ * varies based on Move-In Date and Lease Term." The building's config records
+ * it (publishes.rentIsLowest) and the dashboard says it beside each rent; a
+ * run whose feed no longer agrees with the config says so in its log.
+ */
+export function feedSaysRentIsLowest(
+  data: Pick<SightmapPayload["data"], "calculator_disclaimer" | "pricing_disclaimer">,
+): boolean {
+  const print = data.pricing_disclaimer?.pricing_disclaimer;
+  return [data.calculator_disclaimer, print?.long_description, print?.short_description].some(
+    (text) => typeof text === "string" && /\blowest possible\b/i.test(text),
+  );
 }
 
 /**
@@ -590,6 +613,16 @@ export const sightmap: Adapter = {
     }
     const plans = new Map(data.floor_plans.map((p) => [p.id, p]));
     const today = chicagoDate(ctx.now?.() ?? new Date());
+    // The dashboard words a rent the site calls its lowest possible from the
+    // config; a feed whose small print has changed since is said here.
+    const saysLowest = feedSaysRentIsLowest(data);
+    if (saysLowest !== (building.publishes?.rentIsLowest === true)) {
+      ctx.log(
+        saysLowest
+          ? "the feed's small print calls each rent the lowest possible for the apartment, but buildings.json does not record that (publishes.rentIsLowest), so the dashboard does not say it"
+          : "buildings.json records that this site calls each rent the lowest possible (publishes.rentIsLowest), but the feed's small print no longer says so; the dashboard still does",
+      );
+    }
 
     const extras = await fetchMarketingExtras(building, ctx);
     for (const notice of extras?.notices ?? []) ctx.reportNotice?.(notice);
