@@ -4,7 +4,7 @@
   "source": {
     "sightmapId": "92401",
     "geojsonUrl": "https://cdn.sightmap.com/assets/40/vl/40vl3rr7vle/b6/37/b637c10f5767fbc150d6592ba57f0bc1.geojson",
-    "capturedAt": "2026-12-11T11:59:39.983Z"
+    "capturedAt": "2026-12-11T14:04:42.868Z"
   },
   "check": {
     "labels": "as on the map",
@@ -1459,9 +1459,9 @@
       "floor": 2
     },
     "0206": {
-      "lon": -87.633099,
-      "lat": 41.8954395,
-      "facing": "S",
+      "lon": -87.6331005,
+      "lat": 41.8955085,
+      "facing": "N",
       "floor": 2
     },
     "0207": {
@@ -1495,9 +1495,9 @@
       "floor": 3
     },
     "0302": {
-      "lon": -87.633626,
-      "lat": 41.895343,
-      "facing": "E",
+      "lon": -87.6337375,
+      "lat": 41.895342,
+      "facing": "W",
       "floor": 3
     },
     "0303": {
@@ -1519,9 +1519,9 @@
       "floor": 4
     },
     "0402": {
-      "lon": -87.633626,
-      "lat": 41.895343,
-      "facing": "E",
+      "lon": -87.6337375,
+      "lat": 41.895342,
+      "facing": "W",
       "floor": 4
     },
     "0403": {
@@ -1544,9 +1544,9 @@
       "floorLabel": "4M"
     },
     "04M02": {
-      "lon": -87.633626,
-      "lat": 41.895343,
-      "facing": "E",
+      "lon": -87.6337375,
+      "lat": 41.895342,
+      "facing": "W",
       "floor": 5,
       "floorLabel": "4M"
     },

@@ -10,6 +10,7 @@ import { loadConfig } from "../src/run";
 import {
   applyLabelRule,
   buildUnitMap,
+  convexHull,
   describeLabelRule,
   floorNumbering,
   generateUnitmaps,
@@ -17,6 +18,7 @@ import {
   learnLabelRule,
   MIN_FRONTAGE_M,
   outerFrontage,
+  planShape,
   readMapUnits,
   type MapUnit,
 } from "../src/unitmap";
@@ -271,6 +273,56 @@ describe("outerFrontage", () => {
     expect(open.lengthM).toBeCloseTo(2);
     expect(open.midpoint[1]).toBeCloseTo(19);
   });
+
+  // A podium apartment along the street (x < 0), between neighbours, with nothing drawn to its east: the map
+  // draws no corridor, core or garage. A corner apartment covers 3 m of its street wall, so the wall onto the
+  // garage (10 m) is longer than the one onto the street (7 m).
+  const liner = box(0, 0, 6, 10);
+  const linerFloor = [box(0, 10, 6, 18), box(0, -8, 6, 0), box(-8, 0, 0, 3)];
+  /** `count` floors whose apartments stand over the ground of `ring`: by default from 3 m east of the liner on. */
+  const floorsOver = (count: number, ring = box(9, -8, 30, 18)) => Array.from({ length: count }, () => [planShape(ring)]);
+  const hullOf = (rings: Vec2[][]) => convexHull(rings.flat());
+
+  it("does not take a wall the floors above stand over: a podium apartment's back wall onto the garage", () => {
+    // Read without the rest of the building, the garage wall is the longest.
+    expect(outerFrontage(liner, linerFloor)).toMatchObject({ facing: "E", lengthM: 10 });
+    const around = { above: floorsOver(3), hull: hullOf([liner, ...linerFloor, box(9, -8, 30, 18)]) };
+    const street = outerFrontage(liner, linerFloor, around)!;
+    expect(street).toMatchObject({ facing: "W", passedOver: "under" });
+    expect(street.lengthM).toBeCloseTo(7);
+    expect(street.midpoint[0]).toBeCloseTo(0);
+    expect(street.midpoint[1]).toBeCloseTo(6.5);
+    // Two floors are not enough: a canopy, a bridge, or a top floor jutting out.
+    expect(outerFrontage(liner, linerFloor, { above: floorsOver(2), hull: [] })).toMatchObject({ facing: "E" });
+    // Nor are floors that jut out less than 2 m past the wall.
+    expect(outerFrontage(liner, linerFloor, { above: floorsOver(5, box(0, -8, 7.5, 18)), hull: [] })).toMatchObject({ facing: "E" });
+    // An apartment whose only outer wall the floors above stand over is still marked on it.
+    const closedIn = [box(0, 10, 6, 18), box(0, -8, 6, 0), box(-8, -8, 0, 18)];
+    expect(outerFrontage(liner, closedIn, { above: floorsOver(3), hull: [] })).toMatchObject({ facing: "E", lengthM: 10 });
+  });
+
+  it("of two outer walls about as long, takes the one on the building's edge over one that looks across it", () => {
+    // 8 m onto the street at y = 6, 8.5 m at y = 0 onto an undrawn garage that the building's outline goes round.
+    const unit = box(0, 0, 8.5, 6);
+    const floorHere = [box(-8, 0, 0, 6), box(8.5, 0, 16, 6), box(-4, 6, 0.5, 12)];
+    const across = { above: [], hull: box(-10, -30, 20, 6) };
+    expect(outerFrontage(unit, floorHere)).toMatchObject({ facing: "S" });
+    expect(outerFrontage(unit, floorHere, across)).toMatchObject({ facing: "N", lengthM: 8, passedOver: "across" });
+    // Not when the other is clearly longer...
+    const deep = box(0, 0, 12, 6);
+    expect(outerFrontage(deep, [box(-8, 0, 0, 6), box(12, 0, 20, 6), box(-4, 6, 3, 12)], across)).toMatchObject({ facing: "S" });
+    // ...nor when both are on the edge.
+    expect(outerFrontage(unit, floorHere, { above: [], hull: box(-10, 0, 20, 6) })).toMatchObject({ facing: "S" });
+  });
+
+  it("settles an exact tie by compass order, whichever corner the outline starts at", () => {
+    const between = [box(0, 10, 6, 18), box(0, -8, 6, 0)];
+    for (let start = 0; start < 4; start++) {
+      const ring = [...liner.slice(start), ...liner.slice(0, start)];
+      expect(outerFrontage(ring, between), `outline starting at corner ${start}`).toMatchObject({ facing: "E", lengthM: 10 });
+      expect(outerFrontage([...ring].reverse(), between)).toMatchObject({ facing: "E", lengthM: 10 });
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -308,23 +360,54 @@ describe("buildUnitMap on the captured maps", () => {
     expect(floors.has(6)).toBe(false);
     expect(Math.min(...floors)).toBe(2);
     expect(Math.max(...floors)).toBe(35);
-    expect(countBy(entries, (e) => e.facing ?? "none")).toEqual({ N: 180, S: 170, W: 32, E: 8 });
+    expect(countBy(entries, (e) => e.facing ?? "none")).toEqual({ N: 184, S: 174, W: 32 });
     expect(sidecar.check).toEqual({ labels: "zero-padded to 4 digits", listedOnMap: 14, listedNotOnMap: [] });
     // The map's "213".
     expect(sidecar.units["0213"]).toMatchObject({ floor: 2, facing: "W" });
     expect(sidecar.units["213"]).toBeUndefined();
   });
 
+  it("The Sinclair: the podium apartments beside the car ramp face the street, as their stacks do above", () => {
+    const { sidecar, log } = sidecarOf("the-sinclair");
+    // Their east walls are longer, but floors 7 to 35 stand over the ramp beyond them.
+    for (const floor of ["02", "03", "04", "05"]) {
+      expect(sidecar.units[`${floor}03`], `#${floor}03`).toMatchObject({ facing: "S" });
+      expect(sidecar.units[`${floor}04`], `#${floor}04`).toMatchObject({ facing: "N" });
+    }
+    expect(sidecar.units["0703"]).toMatchObject({ facing: "S" });
+    expect(sidecar.units["0704"]).toMatchObject({ facing: "N" });
+    // The top floors jut out a little over the 05 stack's south walls; they keep them.
+    expect(sidecar.units["2705"]).toMatchObject({ facing: "S" });
+    expect(log).toContain(
+      "8 apartment(s) marked on another wall than their longest outer one, which the floors above stand over (a garage, ramp or core beyond it): #0203, #0204, #0303, #0304, #0403, #0404, #0503, #0504",
+    );
+  });
+
   it("Exhibit on Superior: all 298 apartments, its mezzanine 4M counted as the fifth floor", () => {
     const { sidecar } = sidecarOf("exhibit-on-superior");
     const entries = Object.entries(sidecar.units);
     expect(entries).toHaveLength(298);
-    expect(countBy(entries, ([, e]) => e.facing ?? "none")).toEqual({ N: 87, E: 87, S: 63, W: 61 });
+    expect(countBy(entries, ([, e]) => e.facing ?? "none")).toEqual({ N: 88, E: 84, S: 62, W: 64 });
     expect(sidecar.check).toEqual({ labels: "as on the map", listedOnMap: 18, listedNotOnMap: [] });
     const fifth = entries.filter(([, e]) => e.floor === 5).map(([unit]) => unit);
     expect(fifth).toEqual(["04M01", "04M02", "04M03", "04M04"]);
     expect(entries.filter(([, e]) => e.floorLabel !== undefined).every(([, e]) => e.floorLabel === "4M" && e.floor === 5)).toBe(true);
     expect(new Set(entries.map(([, e]) => e.floor)).size).toBe(33);
+  });
+
+  it("Exhibit on Superior: the apartments along the garage face the street, not the garage", () => {
+    const { sidecar, log } = sidecarOf("exhibit-on-superior");
+    // The west row of floors 3, 4 and 4M: their east walls tie with the street ones, onto the core and the
+    // garage that the tower's floors stand over.
+    for (const unit of ["0302", "0303", "0402", "0403", "04M02", "04M03"]) {
+      expect(sidecar.units[unit], `#${unit}`).toMatchObject({ facing: "W" });
+    }
+    // The row along W Superior St on floor 2: the back walls onto the garage are about as long.
+    for (const unit of ["0205", "0206", "0207"]) expect(sidecar.units[unit], `#${unit}`).toMatchObject({ facing: "N" });
+    expect(log).toContain(
+      "3 apartment(s) marked on another wall than their longest outer one, which the floors above stand over (a garage, ramp or core beyond it): #0302, #0402, #04M02",
+    );
+    expect(log).toContain("1 apartment(s) with two outer walls about as long marked on the one at the building's edge: #0206");
   });
 
   it("puts every apartment listed today on the map, close to the building, in a stable order", () => {

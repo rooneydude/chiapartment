@@ -4,7 +4,7 @@
   "source": {
     "sightmapId": "87594",
     "geojsonUrl": "https://cdn.sightmap.com/assets/jl/w0/jlw03719w2y/fc/e9/fce9ad8d3013195248157eba57691583.geojson",
-    "capturedAt": "2026-12-11T11:59:39.164Z"
+    "capturedAt": "2026-12-11T14:04:41.991Z"
   },
   "check": {
     "labels": "as on the map",
@@ -727,8 +727,8 @@
       "floor": 4
     },
     "0426": {
-      "lon": -87.6341953,
-      "lat": 41.9047243,
+      "lon": -87.6342205,
+      "lat": 41.904715,
       "facing": "W",
       "floor": 4
     },

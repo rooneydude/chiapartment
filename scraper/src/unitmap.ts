@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProjector } from "../../shared/src/geo";
-import { facingFromNormal, normalizeRing, ringCentroid, type Vec2 } from "../../shared/src/placement";
+import { facingBearingDeg, facingFromNormal, normalizeRing, pointInRing, ringCentroid, type Vec2 } from "../../shared/src/placement";
 import type { BuildingConfig, Facing, UnitMapSidecar, UnitPositionEntry } from "../../shared/src/types";
 import { fetchSightmapPayload, unitName, type SightmapPayload } from "./adapters/sightmap";
 import type { AdapterContext } from "./adapters/types";
@@ -27,6 +27,24 @@ import { loadConfig } from "./run";
  *     stretch facing one way is where its windows are, and says which way
  *     they look.
  *
+ * The map draws apartments only: no corridor, core, garage or ramp. So a
+ * wall onto one of those has nothing drawn beyond it either, and would pass
+ * for an outer wall. Two things tell it apart:
+ *
+ *   - the building stands over it. Beyond a podium apartment's wall onto
+ *     the garage, the tower's floors stand over the ground; beyond a wall
+ *     onto the street, nothing does. A wall with at least three floors above
+ *     standing over the ground beyond it (2 to 8 m out: past a balcony, or a
+ *     top floor that juts out a little) is used only when the apartment has
+ *     no other outer wall;
+ *   - it looks across the building. When the two longest outer walls are
+ *     about as long, the one on the building's edge is taken over one that
+ *     looks across the outline round all its floors (an Exhibit apartment on
+ *     the street, whose back wall is onto the garage).
+ *
+ * An exact tie goes to the first in compass order, not to the way the
+ * outline happens to be drawn.
+ *
  * The labels are the apartment numbers, though not always spelled as the
  * feed spells them (The Sinclair's map says "213" for the feed's "0213").
  * The feed names its listed apartments by the same ids as the map, so the
@@ -46,6 +64,15 @@ const SAMPLE_M = 0.5;
 export const MIN_FRONTAGE_M = 1.5;
 /** Edges shorter than this are drawing noise. */
 const MIN_EDGE_M = 0.25;
+/** A wall has the building standing over the ground beyond it when this many floors above do... */
+export const UNDER_FLOORS_MIN = 3;
+/** ...at one of these distances out from it (metres). */
+const UNDER_PROBE_M = [2, 3, 4, 5, 6, 7, 8] as const;
+/** Outer walls this close in length (the larger of the two) are about as long. */
+const NEAR_TIE_SHARE = 0.1;
+const NEAR_TIE_M = 0.5;
+/** Of two such walls, the one that looks this much less far across the building is on its edge. */
+const ACROSS_GAP_M = 2;
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -247,22 +274,130 @@ function rayHits(o: Vec2, d: Vec2, ring: readonly Vec2[]): boolean {
   return false;
 }
 
+/** Where a ray from `o` along `d` leaves the convex ring `hull`: 0 when `o` is not inside it. */
+function distanceAcross(o: Vec2, d: Vec2, hull: readonly Vec2[]): number {
+  if (hull.length < 3 || !pointInRing(o, [...hull])) return 0;
+  let out = 0;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i]!;
+    const b = hull[(i + 1) % hull.length]!;
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const den = d[0] * ey - d[1] * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const ax = a[0] - o[0];
+    const ay = a[1] - o[1];
+    const t = (ax * ey - ay * ex) / den;
+    const u = (ax * d[1] - ay * d[0]) / den;
+    if (t > 0 && u >= 0 && u <= 1) out = Math.max(out, t);
+  }
+  return out;
+}
+
+/** The convex outline round a set of points (counter-clockwise). */
+export function convexHull(points: readonly Vec2[]): Vec2[] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (pts: Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const q of pts) {
+      while (out.length >= 2 && cross(out[out.length - 2]!, out[out.length - 1]!, q) <= 0) out.pop();
+      out.push(q);
+    }
+    return out.slice(0, -1);
+  };
+  return [...half(p), ...half([...p].reverse())];
+}
+
+/** An apartment outline with its bounding box, for quick inside tests. */
+export interface PlanShape {
+  ring: Vec2[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function planShape(ring: readonly Vec2[]): PlanShape {
+  const xs = ring.map((p) => p[0]);
+  const ys = ring.map((p) => p[1]);
+  return { ring: [...ring], minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+const insideShape = (q: Vec2, s: PlanShape): boolean =>
+  q[0] >= s.minX && q[0] <= s.maxX && q[1] >= s.minY && q[1] <= s.maxY && pointInRing(q, s.ring);
+
+/** The rest of the building, as seen from one apartment's floor. */
+export interface Surroundings {
+  /** The apartments drawn on each floor above it, one list per floor. */
+  above: readonly (readonly PlanShape[])[];
+  /** The convex outline round every apartment on every floor. */
+  hull: readonly Vec2[];
+}
+
+/** Do at least `UNDER_FLOORS_MIN` floors above stand over the ground somewhere 2 to 8 m beyond `p` along `n`? */
+function underFloorsAbove(p: Vec2, n: Vec2, above: Surroundings["above"]): boolean {
+  if (above.length < UNDER_FLOORS_MIN) return false;
+  for (const d of UNDER_PROBE_M) {
+    const q: Vec2 = [p[0] + n[0] * d, p[1] + n[1] * d];
+    let over = 0;
+    for (const floor of above) {
+      if (floor.some((s) => insideShape(q, s)) && ++over >= UNDER_FLOORS_MIN) return true;
+    }
+  }
+  return false;
+}
+
 export interface Frontage {
   facing: Facing;
   /** Middle of the outer wall that faces that way (plan metres). */
   midpoint: Vec2;
   lengthM: number;
+  /**
+   * Why the apartment's longest outer wall was not the one taken: the
+   * building stands over the ground beyond it ("under"), or it nearly ties
+   * with one on the building's edge and looks across the building ("across").
+   */
+  passedOver?: "under" | "across";
 }
+
+/** Outer wall facing one way: its length, the sum of its samples' points, and how far they look across the building. */
+interface WallSum {
+  length: number;
+  x: number;
+  y: number;
+  across: number;
+}
+const emptySum = (): WallSum => ({ length: 0, x: 0, y: 0, across: 0 });
 
 /**
  * The apartment's longest outer wall facing one way: its outline, sampled
  * every half metre, where a ray straight out meets nothing else on its
  * floor. Null when no way it faces has `MIN_FRONTAGE_M` of such wall.
- * `unit` and `others` are rings in plan metres.
+ *
+ * Given the rest of the building, a wall that the floors above stand over
+ * (a garage, ramp or core beyond it) is taken only when the apartment has
+ * no other, and of two walls about as long the one on the building's edge
+ * is taken (see the top of this file). `unit`, `others` and the
+ * surroundings are in plan metres.
  */
-export function outerFrontage(unit: readonly Vec2[], others: readonly (readonly Vec2[])[]): Frontage | null {
+export function outerFrontage(
+  unit: readonly Vec2[],
+  others: readonly (readonly Vec2[])[],
+  surroundings?: Surroundings,
+): Frontage | null {
   const ring = normalizeRing([...unit]);
-  const byFacing = new Map<Facing, { length: number; x: number; y: number }>();
+  const all = new Map<Facing, WallSum>();
+  const open = new Map<Facing, WallSum>();
+  const add = (sums: Map<Facing, WallSum>, facing: Facing, p: Vec2, length: number, across: number) => {
+    const sum = sums.get(facing) ?? emptySum();
+    sum.length += length;
+    sum.x += p[0] * length;
+    sum.y += p[1] * length;
+    sum.across += across * length;
+    sums.set(facing, sum);
+  };
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]!;
     const b = ring[(i + 1) % ring.length]!;
@@ -278,21 +413,30 @@ export function outerFrontage(unit: readonly Vec2[], others: readonly (readonly 
       // A hair outside, so that a neighbour's shared wall counts as beyond.
       const from: Vec2 = [p[0] + n[0] * 0.05, p[1] + n[1] * 0.05];
       if (others.some((o) => rayHits(from, n, o))) continue;
-      const acc = byFacing.get(facing) ?? { length: 0, x: 0, y: 0 };
-      acc.length += length / k;
-      acc.x += (p[0] * length) / k;
-      acc.y += (p[1] * length) / k;
-      byFacing.set(facing, acc);
+      const across = surroundings ? distanceAcross(from, n, surroundings.hull) : 0;
+      add(all, facing, p, length / k, across);
+      if (!surroundings || !underFloorsAbove(p, n, surroundings.above)) add(open, facing, p, length / k, across);
     }
   }
-  let best: Frontage | null = null;
-  for (const [facing, acc] of byFacing) {
-    if (acc.length < MIN_FRONTAGE_M) continue;
-    if (best === null || acc.length > best.lengthM + 1e-9) {
-      best = { facing, midpoint: [acc.x / acc.length, acc.y / acc.length], lengthM: acc.length };
-    }
-  }
-  return best;
+  const longest = (sums: Map<Facing, WallSum>, edgeFirst: boolean): [Facing, WallSum] | null => {
+    const ranked = [...sums]
+      .filter(([, sum]) => sum.length >= MIN_FRONTAGE_M)
+      .sort(([fa, a], [fb, b]) => b.length - a.length || facingBearingDeg(fa) - facingBearingDeg(fb));
+    const lead = ranked[0];
+    if (!lead || !edgeFirst) return lead ?? null;
+    const acrossOf = ([, sum]: [Facing, WallSum]) => sum.across / sum.length;
+    const edge = ranked
+      .filter(([, sum]) => lead[1].length - sum.length <= Math.max(NEAR_TIE_M, NEAR_TIE_SHARE * lead[1].length))
+      .reduce((best, c) => (acrossOf(c) < acrossOf(best) ? c : best));
+    return acrossOf(lead) - acrossOf(edge) > ACROSS_GAP_M ? edge : lead;
+  };
+  const chosen = longest(open, true) ?? longest(all, true);
+  if (!chosen) return null;
+  const [facing, sum] = chosen;
+  const frontage: Frontage = { facing, midpoint: [sum.x / sum.length, sum.y / sum.length], lengthM: sum.length };
+  const plain = longest(all, false)![0];
+  if (facing !== plain) frontage.passedOver = longest(open, false)?.[0] === facing ? "under" : "across";
+  return frontage;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,16 +509,25 @@ export function buildUnitMap(args: {
     const f = numbering.floor(u);
     onFloor.set(f, [...(onFloor.get(f) ?? []), u]);
   }
+  const shapesOnFloor = new Map([...onFloor].map(([f, here]) => [f, here.map((u) => planShape(plan.get(u)!))]));
+  const hull = convexHull([...plan.values()].flat());
   const entries: [string, UnitPositionEntry][] = [];
   let withoutOuterWall = 0;
+  const passedOver = { under: [] as string[], across: [] as string[] };
   for (const [floor, here] of onFloor) {
+    const surroundings: Surroundings = {
+      above: [...shapesOnFloor].filter(([f]) => f > floor).map(([, shapes]) => shapes),
+      hull,
+    };
     for (const u of here) {
       const ring = plan.get(u)!;
       const frontage = outerFrontage(
         ring,
         here.filter((o) => o !== u).map((o) => plan.get(o)!),
+        surroundings,
       );
       if (!frontage) withoutOuterWall += 1;
+      if (frontage?.passedOver) passedOver[frontage.passedOver].push(keyOf.get(u)!);
       const [lon, lat] = projector.fromLocal(...(frontage ? frontage.midpoint : ringCentroid(ring)));
       const floorLabel = numbering.floorLabel(u);
       entries.push([
@@ -396,6 +549,20 @@ export function buildUnitMap(args: {
       `(${pairs.length} listed apartment${pairs.length === 1 ? "" : "s"} checked)` +
       (withoutOuterWall > 0 ? `; ${withoutOuterWall} with no outer wall on the map` : ""),
   );
+  const some = (keys: string[]) => {
+    const sorted = [...keys].sort();
+    return `${sorted.slice(0, 8).map((k) => `#${k}`).join(", ")}${sorted.length > 8 ? ", …" : ""}`;
+  };
+  if (passedOver.under.length > 0) {
+    log.push(
+      `${passedOver.under.length} apartment(s) marked on another wall than their longest outer one, which the floors above stand over (a garage, ramp or core beyond it): ${some(passedOver.under)}`,
+    );
+  }
+  if (passedOver.across.length > 0) {
+    log.push(
+      `${passedOver.across.length} apartment(s) with two outer walls about as long marked on the one at the building's edge: ${some(passedOver.across)}`,
+    );
+  }
   if (listedNotOnMap.length > 0) log.push(`listed but not on the map: ${listedNotOnMap.map((n) => `#${n}`).join(", ")}`);
   return {
     sidecar: {
