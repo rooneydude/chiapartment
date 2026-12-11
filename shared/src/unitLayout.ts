@@ -1,4 +1,4 @@
-import { parseUnitNumber, stackFromPlan } from "./parse";
+import { floorName, parseUnitNumber, stackFromPlan } from "./parse";
 import {
   EYE_HEIGHT_M,
   FACING_VECTORS,
@@ -416,7 +416,8 @@ export function layoutListings(args: {
       continue;
     }
 
-    const { floor, stack } = parseUnitNumber(u.unitNumber, mapping);
+    const parsed = parseUnitNumber(u.unitNumber, mapping);
+    const { floor, stack } = parsed;
     if (floor === null || floor < 1 || floor > g.floors) {
       // A floor plan that IS a stack (Stead 220): a riser on its mapped face.
       const planStack = !u.unitNumber ? stackFromPlan(u.floorplanName, mapping) : null;
@@ -441,14 +442,20 @@ export function layoutListings(args: {
           note:
             floor === null
               ? "the leasing site publishes no unit number or floor for this listing"
-              : `floor ${floor} is outside this ${g.floors}-floor model`,
+              : `floor ${floorName(parsed)} is outside this ${g.floors}-floor model`,
         });
       }
       continue;
     }
 
     const zMin = g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
-    const onFloor: UnitMark = { ...base, floor, zMin, zMax: zMin + g.floorHeightM };
+    const onFloor: UnitMark = {
+      ...base,
+      floor,
+      zMin,
+      zMax: zMin + g.floorHeightM,
+      ...(parsed.floorLabel ? { floorLabel: parsed.floorLabel } : {}),
+    };
 
     const info = stack ? mapping.stacks[stack] : undefined;
     const fp = info ? facadePoint(ring, info.facing, info.u) : null;

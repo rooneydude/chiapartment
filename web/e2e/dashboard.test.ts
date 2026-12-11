@@ -664,6 +664,46 @@ describe("a building's page", () => {
     await exhibit.context.close();
   });
 
+  it("names a floor as the building does (Exhibit's mezzanine, 4M) and counts it as the storey it is", async () => {
+    // Exhibit on Superior numbers its floors 2, 3, 4, then "4M" where a fifth would be, then 6 up.
+    const listed = (n: string, price: number) => unit(n, 1, price, { leaseTermMonths: 12, availableDate: "2027-01-05" });
+    const data = compileWorld("named-floor", [
+      [DAY3, { "exhibit-on-superior": { units: [listed("0601", 2950), listed("04M01", 2900), listed("0401", 2850)] } }],
+    ]);
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/exhibit-on-superior" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    const rows = page.locator("table.units tbody tr:not(.detail-row)");
+    const order = async () => (await rows.allInnerTexts()).map((t) => /04M01|0401|0601/.exec(t)?.[0]);
+    const floorCell = (n: string) => page.locator(`table.units tbody tr:has-text("${n}")`).first().locator("td").nth(1);
+    expect(await floorCell("04M01").innerText()).toBe("4M");
+    expect(await floorCell("04M01").getAttribute("title")).toBe(
+      "The building calls this floor 4M. Counted up from the ground it is floor 5, as the floor filter counts it.",
+    );
+    expect(await floorCell("0401").innerText()).toBe("4");
+    expect(await floorCell("0401").getAttribute("title")).toBeNull();
+
+    // Sorted by floor, the mezzanine comes between the fourth floor and the sixth.
+    await page.locator("table.units th .sort-btn", { hasText: /^Fl( [↑↓])?$/ }).click();
+    expect(await order()).toEqual(["0401", "04M01", "0601"]);
+
+    // Its row names the floor as the building does.
+    await page.locator('table.units tbody tr:has-text("04M01")').first().click();
+    expect(await say(page, ".unit-detail")).toContain("Floor 4M");
+
+    // The floor filter counts storeys: the fifth is the mezzanine, and the inputs say so.
+    await page.getByLabel("Lowest floor").fill("5");
+    await page.getByLabel("Highest floor").fill("5");
+    expect(await order()).toEqual(["04M01"]);
+    expect(await page.locator("label", { has: page.getByLabel("Lowest floor") }).getAttribute("title")).toBe(
+      "Floors are counted up from the ground: 4M is floor 5",
+    );
+    await page.getByLabel("Lowest floor").fill("4");
+    await page.getByLabel("Highest floor").fill("4");
+    expect(await order()).toEqual(["0401"]);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("says when a lease of each length would end, and names the day it counts from for what it is", async () => {
     /** Open an apartment's row: the key under its lease table, and the day each lease length would end. */
     const lease = async (page: Page, unitNumber: string): Promise<{ key: string; ends: string[] }> => {

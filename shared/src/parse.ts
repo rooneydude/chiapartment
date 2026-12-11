@@ -4,20 +4,51 @@ import type { UnitMapping } from "./types";
 export interface ParsedUnit {
   floor: number | null;
   stack: string | null;
+  /** The building's name for the floor, where it is not its number (Exhibit's "4M"). */
+  floorLabel?: string;
 }
 
 const NONE: ParsedUnit = { floor: null, stack: null };
+
+/** The building's own name for a floor: its number, or the name it gives it (Exhibit's "4M"). */
+export function floorName(parsed: ParsedUnit): string | null {
+  return parsed.floorLabel ?? (parsed.floor !== null ? String(parsed.floor) : null);
+}
+
+/**
+ * A unit number on a floor the building names with letters (mapping.namedFloors):
+ * "04M01" with stackDigits=2 → the floor named "4M", stack "01".
+ */
+function onNamedFloor(unitNumber: string, mapping: UnitMapping): ParsedUnit | null {
+  const named = mapping.namedFloors;
+  if (!named) return null;
+  const shape = new RegExp(`^(\\d*[A-Za-z][A-Za-z0-9]*?)(\\d{${mapping.stackDigits}})$`);
+  for (const token of unitNumber.match(/[A-Za-z0-9]+/g) ?? []) {
+    const m = shape.exec(token);
+    if (!m) continue;
+    const label = m[1]!.toUpperCase().replace(/^0+(?=\d)/, "");
+    const floor = named[label];
+    if (floor !== undefined) return { floor, stack: m[2]!, floorLabel: label };
+  }
+  return null;
+}
 
 /**
  * Derive floor + stack from a unit number string.
  * "2314" with stackDigits=2 → floor 23, stack "14".
  * Tolerant of prefixes/suffixes ("Unit 1204A" → 12 / "04").
+ * A floor the building names with letters is read from mapping.namedFloors
+ * ("04M01" → floor 5, stack "01", named "4M" for Exhibit on Superior).
  */
 export function parseUnitNumber(
   unitNumber: string | null,
   mapping: UnitMapping,
 ): ParsedUnit {
   if (!unitNumber || mapping.scheme === "none") return NONE;
+  if (mapping.scheme === "floor-prefix") {
+    const named = onNamedFloor(unitNumber, mapping);
+    if (named) return named;
+  }
 
   if (mapping.scheme === "regex") {
     if (!mapping.regex) return NONE;

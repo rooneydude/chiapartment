@@ -16,7 +16,7 @@ import {
   priceAtTerm,
   shortestTermAtAdvertisedPrice,
 } from "../../../shared/src/listing";
-import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
+import { floorName, parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
 import { chicagoDate } from "../../../shared/src/time";
 import { UnitMappingSchema } from "../../../shared/src/types";
 import {
@@ -136,7 +136,8 @@ function UnitDetail({
   /** The reader's today in Chicago: an apartment that is free now is free from it. */
   today: string | undefined;
   meta: BuildingHistory["perUnitMeta"][string] | undefined;
-  floor: number | null;
+  /** The apartment's floor as the building names it: its number, or a name ("4M"). */
+  floor: string | null;
   /** Price change since the previous scrape, when there is one. */
   change: SnapshotDelta["priceChanges"][number] | undefined;
   publishes: Publishes;
@@ -642,7 +643,10 @@ export default function AvailabilityTable({
             {sorted.map((u, i) => {
               const key = listingKey(u) || `fp-${i}`;
               const change = changeByKey.get(listingKey(u));
-              const floor = parseUnitNumber(u.unitNumber, m).floor;
+              const parsedNumber = parseUnitNumber(u.unitNumber, m);
+              // The building's own name for the floor ("4M"); the sort and the
+              // floor filter count it as the storey it is.
+              const floor = floorName(parsedNumber);
               const planStack = !u.unitNumber ? stackFromPlan(u.floorplanName, m) : null;
               const isSelected =
                 u.unitNumber !== null
@@ -738,7 +742,16 @@ export default function AvailabilityTable({
                           </span>
                         ))}
                     </td>
-                    <td className="num hide-sm">{floor ?? "—"}</td>
+                    <td
+                      className="num hide-sm"
+                      title={
+                        parsedNumber.floorLabel
+                          ? `The building calls this floor ${parsedNumber.floorLabel}. Counted up from the ground it is floor ${parsedNumber.floor}, as the floor filter counts it.`
+                          : undefined
+                      }
+                    >
+                      {floor ?? "—"}
+                    </td>
                     <td
                       title={
                         u.planType

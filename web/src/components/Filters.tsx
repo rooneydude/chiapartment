@@ -14,12 +14,15 @@ export default function Filters({
   maxFloor,
   leaseTerms,
   focusBeds,
+  namedFloors,
 }: {
   maxFloor: number;
   /** Lease lengths any listed unit publishes a price for (empty = none do). */
   leaseTerms: number[];
   /** The bed counts the building opens pre-filtered to, if any. */
   focusBeds: number[] | null;
+  /** Floors the building names rather than numbers → the storey they are (Exhibit's { "4M": 5 }). */
+  namedFloors?: Record<string, number> | undefined;
 }) {
   const bedsFilter = useStore((s) => s.bedsFilter);
   const toggleBeds = useStore((s) => s.toggleBeds);
@@ -31,6 +34,14 @@ export default function Filters({
   const floorMin = useStore((s) => s.floorMin);
   const floorMax = useStore((s) => s.floorMax);
   const setFloorRange = useStore((s) => s.setFloorRange);
+
+  // A floor the building names (Exhibit's mezzanine, "4M") is filtered as the
+  // storey it is, counted up from the ground: say so where the floors are typed.
+  const named = Object.entries(namedFloors ?? {}).sort((a, b) => a[1] - b[1]);
+  const floorHint =
+    named.length > 0
+      ? `Floors are counted up from the ground: ${named.map(([name, storey]) => `${name} is floor ${storey}`).join(", ")}`
+      : undefined;
 
   // The lease-length choice hides nothing, but it re-prices the table: "show
   // everything" puts that back to the advertised rent too.
@@ -95,7 +106,7 @@ export default function Filters({
         </label>
       )}
       <span className="sep" />
-      <label>
+      <label title={floorHint}>
         Floor{" "}
         <input
           type="number"
@@ -109,7 +120,7 @@ export default function Filters({
           }
         />
       </label>
-      <label>
+      <label title={floorHint}>
         to{" "}
         <input
           type="number"

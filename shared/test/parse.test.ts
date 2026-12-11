@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAvailableDate, parseLeaseTermMonths, parseUnitNumber, stackFromPlan } from "../src/parse";
+import { floorName, parseAvailableDate, parseLeaseTermMonths, parseUnitNumber, stackFromPlan } from "../src/parse";
 import { UnitMappingSchema } from "../src/types";
 
 const floorPrefix = UnitMappingSchema.parse({ scheme: "floor-prefix" });
@@ -29,6 +29,51 @@ describe("parseUnitNumber (floor-prefix)", () => {
   it("applies floorOffset", () => {
     const m = UnitMappingSchema.parse({ scheme: "floor-prefix", floorOffset: 2 });
     expect(parseUnitNumber("314", m)).toEqual({ floor: 5, stack: "14" });
+  });
+});
+
+describe("parseUnitNumber (floors the building names)", () => {
+  // Exhibit on Superior: floors 2, 3, 4, then "4M" where a fifth would be, then 6 up.
+  const exhibit = UnitMappingSchema.parse({ scheme: "floor-prefix", stackDigits: 2, namedFloors: { "4M": 5 } });
+
+  it("reads a named floor as the storey it is, and keeps the building's name for it", () => {
+    expect(parseUnitNumber("04M01", exhibit)).toEqual({ floor: 5, stack: "01", floorLabel: "4M" });
+    expect(parseUnitNumber("Unit 04M02", exhibit)).toEqual({ floor: 5, stack: "02", floorLabel: "4M" });
+    expect(parseUnitNumber("4m03", exhibit)).toEqual({ floor: 5, stack: "03", floorLabel: "4M" });
+  });
+
+  it("leaves the numbered floors as they were", () => {
+    expect(parseUnitNumber("0401", exhibit)).toEqual({ floor: 4, stack: "01" });
+    expect(parseUnitNumber("0601", exhibit)).toEqual({ floor: 6, stack: "01" });
+    expect(parseUnitNumber("Unit 1204A", exhibit)).toEqual({ floor: 12, stack: "04" });
+  });
+
+  it("does not guess a floor the building does not name", () => {
+    // Before named floors, "04M01" read as no floor at all (its first digits, "04", are too short).
+    expect(parseUnitNumber("04M01", floorPrefix)).toEqual({ floor: null, stack: null });
+    expect(parseUnitNumber("04N01", exhibit)).toEqual({ floor: null, stack: null });
+    expect(parseUnitNumber("PH01", exhibit)).toEqual({ floor: null, stack: null });
+    expect(parseUnitNumber("04M1", exhibit)).toEqual({ floor: null, stack: null });
+  });
+
+  it("does not add floorOffset to a named floor, which already says its storey", () => {
+    const m = UnitMappingSchema.parse({ scheme: "floor-prefix", floorOffset: 1, namedFloors: { PH: 40 } });
+    expect(parseUnitNumber("PH01", m)).toEqual({ floor: 40, stack: "01", floorLabel: "PH" });
+    expect(parseUnitNumber("3901", m)).toEqual({ floor: 40, stack: "01" });
+  });
+
+  it("names the floor for display: the building's name, else its number", () => {
+    expect(floorName(parseUnitNumber("04M01", exhibit))).toBe("4M");
+    expect(floorName(parseUnitNumber("0401", exhibit))).toBe("4");
+    expect(floorName(parseUnitNumber("PH", exhibit))).toBeNull();
+  });
+
+  it("refuses a name the unit numbers could not carry", () => {
+    for (const key of ["4m", "04M", "4-M", "", "12"]) {
+      expect(UnitMappingSchema.safeParse({ namedFloors: { [key]: 5 } }).success, key).toBe(false);
+    }
+    expect(UnitMappingSchema.safeParse({ namedFloors: { "4M": 0 } }).success).toBe(false);
+    expect(UnitMappingSchema.safeParse({ namedFloors: { "4M": 5, PH: 40, M2: 3 } }).success).toBe(true);
   });
 });
 

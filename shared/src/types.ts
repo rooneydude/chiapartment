@@ -27,6 +27,21 @@ export const UnitMappingSchema = z.object({
   stackFromPlanRegex: z.string().optional(),
   /** Added to the parsed floor (e.g. numbering starts above a podium). */
   floorOffset: z.number().int().default(0),
+  /**
+   * floor-prefix scheme: floors the building names with letters, as its unit
+   * numbers write them before the stack digits (without leading zeros) → the
+   * floor of the model they are, counted up like the others (floorOffset is
+   * not added). Exhibit on Superior's mezzanine: { "4M": 5 }, for 04M01–04M04.
+   * The building's own name is kept, for display.
+   */
+  namedFloors: z
+    .record(
+      z.string().regex(/^(?:[1-9]\d*)?[A-Z][A-Z0-9]*$/, {
+        message: "a named floor is written in capitals, as in the unit numbers, without leading zeros (e.g. 4M, PH)",
+      }),
+      z.number().int().positive(),
+    )
+    .optional(),
   stacks: z
     .record(z.object({ facing: FacingSchema, u: z.number().min(0).max(1) }))
     .default({}),

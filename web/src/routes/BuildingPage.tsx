@@ -287,6 +287,7 @@ export default function BuildingPage() {
           maxFloor={building.geometry.floors}
           leaseTerms={leaseTermsAvailable}
           focusBeds={config.focus?.beds ?? null}
+          namedFloors={building.unitMapping?.namedFloors}
         />
       )}
       <div className="bldg-grid">
