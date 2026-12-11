@@ -1381,6 +1381,113 @@ in the browser:
   refreshes read nothing, 21 fewer days were left without a reading, and
   in no stretch were more days left without one than before.
 
+- **11 Dec 2026 — two more towers: The Sinclair and Exhibit on
+  Superior.** Asked to add a building, I looked for towers like the ones
+  already tracked, near Old Town and River North, studios to two-beds,
+  that publish their apartments in a form the tracker can read without
+  going round anything. Two publish through SightMap, the feed 1225 Old
+  Town is read from: The Sinclair, 1201 N LaSalle St (Gold Coast, 35
+  storeys), and Exhibit on Superior, 165 W Superior St (River North, 34).
+  Two others were looked at and left out. 868 N Wells and The Elizabeth
+  (Fulton Market) publish prices per floor plan only, with no apartment
+  numbers, and keep their apartments in a RentCafe portal; 868's listing
+  there answered with a bot challenge.
+
+  What the reader had to learn.
+
+  - Both feeds set one price per apartment for one lease length, 12
+    months ("flat pricing"), and offer no other. The reader asked the
+    per-apartment leasing service for two or three tables per apartment
+    and got back one empty row each time, and recorded no lease length.
+    It now takes the feed's lease length for every price (an apartment's
+    own still wins) and asks for no tables when there is no choice to
+    make; the run log says why, once. The building's own website is read
+    for specials and "vacant since" dates only where the config names
+    the page (1225 Old Town, unchanged); guessing a page on the other
+    sites would fetch a 404 and report a gap that is not one.
+  - The Sinclair's feed prices its utility bundle ($120–$220) and names
+    electricity and renter's insurance without an amount. Exhibit's
+    feed lists no charges at all, but its Fees page requires a utility
+    fee ($95–$195 by floor plan) and Zentro internet ($75–$95, no
+    opt-out). Each run reads that page and adds the two for the
+    apartment's floor plan ($170–$290), so Exhibit's rents are not
+    understated next to the others. The table is used only when every
+    row adds up; a changed page, a refusal or a failed request leaves
+    the apartments at base rent, and the building's page says the
+    charges are missing. A floor plan the page has no row for is named
+    the same way.
+  - Nothing is guessed about which side of these towers an apartment is
+    on: that comes from the floor map (next entry).
+
+  The reading. A live run of the whole refresh in a scratch copy of the
+  repository, at 12:12 UTC on 11 Dec, read all eight buildings. The
+  Sinclair listed 14 apartments: 2 studios ($2,412–$2,642), 9 one-beds
+  ($3,257–$4,345), 2 two-beds ($5,348–$6,748) and a three-bed penthouse
+  ($14,245); 10 could be moved into that day and the other four by 20
+  Dec. Exhibit listed 18: 3 studios ($2,350–$2,398), 3 one-beds
+  ($2,740–$2,830) and 12 two-beds ($3,420–$4,450); 7 could be moved into
+  that day, and 11 have dates from 6 Jan to 12 Mar 2027. Every price is
+  for 12 months; every apartment carries its building's required
+  charges.
+
+- **11 Dec 2026 — the 3D view places every apartment of the three
+  SightMap towers from the building's own floor map.** Until now a tower
+  stood on OpenStreetMap's outline, and an apartment's side came from a
+  table of guesses by stack: quadrant guesses for 1225, nothing yet for
+  the two new towers. OpenStreetMap draws The Sinclair and Exhibit as
+  one outline per lot, so The Sinclair stood as a 93 × 106 m slab and
+  Exhibit stood across its two-storey east wing.
+
+  What changed.
+
+  - Each of the three towers is drawn on the rectangle its apartments
+    fill on SightMap's floor plans. The rest of its lot stays in the
+    city as a base, at the height the building has there: 1225's podium
+    up to its first apartments on the fourth floor (15.6 m), Exhibit's
+    two-storey east wing (11.2 m), The Sinclair's lot at the skyline's
+    10 m default, since OpenStreetMap gives it no height.
+  - SightMap's floor map draws every apartment of the building, listed
+    or not, as an outline on its floor. Each run turns it into
+    `data/unitmaps/<id>.json`: every apartment's floor and the middle of
+    its outer wall, with the way that wall faces. Floors are counted by
+    storey up from the lowest numbered one, so Exhibit's "4M" is the
+    fifth (its label is kept). An outer wall is the part of an
+    apartment's outline that no other apartment on its floor stands in
+    front of, looked at every half metre; the longest stretch facing one
+    way, at least 1.5 m, is the one taken. The map is refused, and that
+    building's file left as it was, when its storeys cannot be counted
+    or a numbered floor is not where the count puts it, or when its
+    labels do not match the feed's apartment numbers by one rule for the
+    whole building ("as on the map", or padded to four digits for The
+    Sinclair, whose map prints "213" for "0213"). A listed apartment
+    that is not on the map is named in the file and in the run log.
+  - The view marks each apartment on the face of the drawn tower that
+    looks the way its outer wall does, and the selected apartment's
+    beacon, floor band and window view are taken from that mark. An
+    apartment in the base is drawn on the base, with its floor banded
+    round the base. One that the drawn outline cannot hold, or whose
+    wall looks a way no face does, says so instead of being forced onto
+    a face. Where the drawn face stands well in front of the apartment's
+    wall (1225's top floors step back about 30 m from its north face),
+    the label says how far.
+  - A fixture capture keeps the fixture entries added by hand (these
+    floor maps) instead of dropping them.
+
+  Checked. The maps rebuilt from the live feeds match the ones built
+  from the captured fixtures apartment for apartment: 1225, 250
+  apartments on floors 4–16; The Sinclair, 390 on 33 floors (2–35; its
+  sixth floor has none); Exhibit, 298 on 33 storeys (2–4, 4M, 6–34).
+  Every apartment listed that day is on its building's map (13, 14 and
+  18), and each one is marked on the face its wall looks out of.
+  Exhibit's 0205 and 0208 are in the east wing and are drawn on it.
+  Screenshots of the three towers, an apartment selected in each, were
+  looked at; the page logged no errors.
+
+  What is still approximate. Each tower is one box, full height, so an
+  apartment on a floor that steps back is marked on the face in front
+  of it, with the setback in its label. Buildings without a floor map
+  keep their stack guesses, labelled "side estimated".
+
 ---
 
 # Previous audit — 8 Sep 2026

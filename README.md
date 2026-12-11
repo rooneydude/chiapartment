@@ -14,6 +14,8 @@ skyline, with an approximate view from the unit's window.
 | Old Town Park I–III | 1140/1130 N Wells St, 168 W Oak St | 32/40/41 |
 | The Leo | 741 N Wells St | 21 |
 | Stead 220 | 220 N Ada St | 29 |
+| The Sinclair | 1201 N LaSalle St | 35 |
+| Exhibit on Superior | 165 W Superior St | 34 |
 
 Configured in [`buildings.json`](buildings.json) — add a building by adding an
 entry there.
@@ -111,8 +113,11 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   advertised term, the 12-month price next to it
   (`focus.compareLeaseTermMonths`), the whole table when a row is opened,
   and can re-price the table at any lease length. Choosing a lease length
-  is a view setting — it never changes what is stored. See *Data status*
-  for what each building does and does not publish.
+  is a view setting — it never changes what is stored. The Sinclair and
+  Exhibit on Superior price each apartment for one 12-month lease and
+  publish no other length, so their prices carry that length and no
+  table. See *Data status* for what each building does and does not
+  publish.
 - **Move-in dates.** `availableDate` is the earliest move-in day as a
   Chicago calendar date; `availableNow` marks units the site says can be
   moved into today, and `vacantSince` says how long they have sat empty
@@ -241,7 +246,8 @@ that takes the call and says nothing.
 ## Data status
 
 What each leasing site publishes — and therefore what the tracker can show.
-Verified against the live sites on 15 Nov 2026.
+Verified against the live sites on 15 Nov 2026; The Sinclair and Exhibit on
+Superior, added on 11 Dec 2026, against theirs that day.
 
 | Building | Adapter | Units | Lease terms | Move-in dates | Notes |
 |---|---|---|---|---|---|
@@ -249,6 +255,8 @@ Verified against the live sites on 15 Nov 2026.
 | Old Town Park I–III | `oldtownpark` | every unit; interior + outdoor sqft | ❌ not published — only a rent **range** per unit (cheapest–dearest option). Per-term prices are in the leasing portal behind a bot challenge the tracker does not go around; every row deep-links there. | ✅ "Available" or a date per unit | "Jr. 2 Bed" / "1 Bed + Flex" / "Convertible" kept as `planType`. Penthouse / townhome rows have no published bed count → `alsoListed`. The site alternates between two pricing states for a few plans; the runner takes a second look and the pipeline never treats a range↔single flip as a price move. Rent is base rent: the page's own fee guide adds required monthly charges, recorded since 23 Nov 2026 — a $12 liability waiver as `monthlyFees`, allocated utilities and electricity named in `monthlyFeesUnpriced`. A guide row that names its towers is read on those towers' pages only, and one for a kind of suite is named, not summed; if the guide cannot be read the page says so. A unit the site has not priced yet prints “$-1”; it is listed without a price and said to have none. |
 | The Leo | `leo` | every unit, with sqft | ❌ not published (one "starting at" price, which the site says may already include concessions) | ✅ "Available Now" (+ vacant since) or a date | Read from the page's embedded inventory in one request. A "JR 1 Bedroom" is filed as the site files it (0 bedrooms) under its own name. The site special is recorded as a notice. A page with an empty inventory is an empty building, not an error. When the site's bot protection refuses the request, that is recorded (`blocked`) and left alone — no browser, no retry; the next scheduled run asks again. |
 | Stead 220 | `stead220` | **floorplans/stacks, not units** (penthouse plans are real units); no sqft | ❌ not published | ⚠️ hardly any — an active plan says "Available now" (recorded as available now), now and then a date (kept), and the penthouses "Contact for availability" (nothing recorded) | The page is a **1–5 day delayed copy** of the building's price list; each price carries the day the building last edited it (`sourceUpdatedAt`). "Contact for Pricing" and switched-off plans → `alsoListed` (with the price they last carried). Live and per-floor prices exist only behind `/api/`, which the site's `robots.txt` disallows — the tracker does not fetch it. Real per-unit inventory is in RentCafe behind a bot wall. Whatever the bar across the top of the page says is recorded as a notice (“6 WEEKS FREE on select apartments”, 23 Nov 2026), unless it is only an invitation (“Now leasing in Fulton Market”, 15 Nov), which is logged and left out. |
+| The Sinclair | `sightmap` | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease: the feed sets one lease length (its flat pricing) and offers no other, so there is no table to show | ✅ date per unit | Read from the SightMap feed behind the building's floor-plans page (bozzuto.com). Rent is base rent. Required monthly charges: the utility bundle, which the feed prices ($120–$220), as `monthlyFees`; electricity billed by a third party and renter's insurance, which it does not, named in `monthlyFeesUnpriced`. |
+| Exhibit on Superior | `sightmap` + the building's Fees page | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease, the building's standard term; shorter leases are quoted case by case by the leasing office and not published | ✅ date per unit | Rent is base rent. The feed lists no monthly charges, so each run also reads the building's Fees page: a Utility & Service Amenity fee ($95–$195 by floor plan) and Zentro internet ($75–$95, no opt-out) are required, and recorded per floor plan as `monthlyFees` ($170–$290 together). That table is used only when every row adds up; otherwise the apartments stay at base rent and the page says the charges are missing. ComEd electricity and renter's insurance are extra. The feed's floor “4M” is counted as the fifth storey. |
 
 Each building's `publishes` block in `buildings.json` records these facts
 for the dashboard: an empty cell reads "the site does not publish this"
