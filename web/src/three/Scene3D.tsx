@@ -510,8 +510,9 @@ export default function Scene3D({
     };
   }, [building.id]);
 
-  // undefined while the skyline loads; a null skyline (none generated) still
-  // gives a site: the tower alone, on its fallback box.
+  // undefined while the skyline loads; a null skyline (none published, or it
+  // failed to load: cityFailure) still gives a site: the tower alone, on its
+  // footprint where it has one, else on its fallback box.
   const site = useMemo(
     () => (skyline === undefined ? null : resolveSite(building, allBuildings, skyline)),
     [building, allBuildings, skyline],

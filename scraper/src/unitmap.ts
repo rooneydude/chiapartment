@@ -44,7 +44,8 @@ import { loadConfig } from "./run";
  *     onto the street, nothing does. A wall with at least three floors above
  *     standing over the ground beyond it (2 to 8 m out: past a balcony, or a
  *     top floor that juts out a little) is used only when the apartment has
- *     no other outer wall;
+ *     no other outer wall. Where the building stands over only part of a
+ *     wall, the rest is the wall, and its middle is the middle of that rest;
  *   - it looks across the building. When the two longest outer walls are
  *     about as long, the one on the building's edge is taken over one that
  *     looks across the outline round all its floors (an Exhibit apartment on

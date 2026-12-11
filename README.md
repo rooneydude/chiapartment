@@ -167,11 +167,13 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   `geometry.footprint` stands on that outline, with its base drawn on
   `geometry.baseOutline` at `geometry.baseHeightM` where those are set
   (The Sinclair's and Exhibit's garage podiums, up to their sixth-floor
-  pool decks at 20.5 m), else on the OpenStreetMap lot around it. A tower
-  that is not on the city map (Stead 220, newer than OpenStreetMap's
-  outline) stands as a box at its address, and the panel says so, as it
-  does when the city map fails to load. Every listed unit is marked on its
-  tower, coloured by bed type; a legend counts them and says how sure each
+  pool decks at 20.5 m), else on the OpenStreetMap lot around it. A band
+  5 m wide on the ground rings the building, tower and base together. A
+  tower that is not on the city map (Stead 220: its OpenStreetMap way,
+  210269979, is missing from the map generated on 4 Aug 2026, and a fresh
+  `npm run skyline` may bring it back) stands as a box at its address, and
+  the panel says so, as it does when the city map fails to load. Every
+  listed unit is marked on its tower, coloured by bed type; a legend counts them and says how sure each
   position is: **exact** (1225 Old Town, The Sinclair and Exhibit on
   Superior — from the building's own floor map on SightMap, which gives
   every apartment's floor and the way its windows look; the mark goes on
@@ -278,10 +280,14 @@ until refined per building (`unitMapping.stacks`). The three SightMap
 buildings do not need them: `data/unitmaps/<id>.json` places every
 apartment of the building, listed or not, from the floor map SightMap
 draws for it — its floor (counted by storey, so Exhibit's “4M” is the
-fifth) and the middle of its longest outer wall, with the way that wall
-faces. The refresh job rewrites these files each day (`npm run unitmap`);
-a map whose labels cannot be matched to the feed's apartment numbers in
-one consistent way is not written, and the file stays as it was. Where
+fifth) and the middle of the outer wall its windows are on, with the way
+that wall faces. That is its longest outer wall, not counting any stretch
+the floors above stand over (a garage, ramp or core beyond it; such a
+wall is taken only when the apartment has no other), and of two about as
+long, the one on the building's edge. The refresh job rewrites these
+files each day (`npm run unitmap`); a map whose labels cannot be matched
+to the feed's apartment numbers in one consistent way is not written, and
+the file stays as it was. Where
 the day's listings fit two spellings of the labels (The Sinclair's map
 writes “213” for apartment 0213; on a day it lists nothing below floor 10
 both “213” and “0213” fit), the file keeps the spelling it had, so that

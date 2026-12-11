@@ -1029,7 +1029,7 @@ describe("the 3D view", () => {
       return said;
     };
     try {
-      // Stead 220 is not on the city map (its OSM outline is newer than the map).
+      // Stead 220 is not on the city map: its OSM way (210269979) is missing from the map generated on 4 Aug 2026.
       expect(await standIn("/b/stead-220")).toBe("Stead 220 is not on the city map, so it is drawn as a 35 × 25 m box at its address");
       // A tower on its own footprint needs no note while the city is there…
       expect(await standIn("/b/the-sinclair")).toBe("");

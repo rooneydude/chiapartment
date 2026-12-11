@@ -61,9 +61,19 @@ export interface TowerOutline {
    * size stands at the building's address.
    */
   source: "footprint" | "osm" | "box";
-  /** The building's OSM outline (the tower's, or with a footprint the lot's); null when none matched. */
+  /**
+   * The building's OSM outline in the skyline, null when none matched: the
+   * way osmWayId names, else the one the skyline tagged as this building.
+   * Without a footprint the tower stands on it. With a footprint and
+   * osmWayId it is the lot (see base); with a footprint and no osmWayId, the
+   * tower's own outline, left out of the city so the tower is drawn once.
+   */
   feature: SkylineFeature | null;
-  /** With a footprint and an OSM outline: the lot (or the part of it configured as the base), drawn as the tower's base. */
+  /**
+   * With a footprint, osmWayId's lot in the skyline and baseHeightM: the
+   * base the tower stands on (geometry.baseOutline, else the lot), drawn in
+   * the lot's place. Otherwise null.
+   */
   base: TowerBase | null;
 }
 
@@ -123,7 +133,7 @@ export interface Site {
   /** Configured height (see configuredHeight). */
   height: number;
   outline: TowerOutline;
-  /** The building's OSM outline (its tower's or its lot's); null when it stands on the fallback box. */
+  /** The building's OSM outline (see TowerOutline.feature); null when none matched. */
   feature: SkylineFeature | null;
   /**
    * Every tracked building with an OSM outline in the skyline, or a

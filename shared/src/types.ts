@@ -86,12 +86,13 @@ export const BuildingGeometrySchema = z
      * apartments placed, on this outline instead of the OSM one. With
      * osmWayId too, the OSM outline is the whole lot the tower stands on (a
      * podium, a garage, a low wing): it is drawn as the tower's base, up to
-     * baseHeightM. Without osmWayId, it is the building's only outline.
+     * baseHeightM, unless baseOutline is set and drawn in its place. Without
+     * osmWayId, it is the building's only outline.
      */
     footprint: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
     /**
-     * With footprint and osmWayId: how tall the base (the OSM outline) is
-     * drawn. Required then — OSM's own height for a lot outline is often the
+     * With footprint and osmWayId: how tall the base (baseOutline, else the
+     * OSM outline) is drawn. Required then — OSM's own height for a lot outline is often the
      * tower's (1225 Old Town's lot is tagged 49 m), and a base drawn that
      * tall would hide the tower.
      */
@@ -881,10 +882,14 @@ export interface SkylineCollection {
 
 export interface UnitPositionEntry {
   /**
-   * The middle of the apartment's longest outer wall: the stretch of its
-   * outline that nothing else on its floor lies beyond, facing `facing` —
-   * where its windows are. With no outer wall on the map, the middle of the
-   * apartment.
+   * The middle of the outer wall the apartment's windows are on, facing
+   * `facing`. Its outer walls are the stretches of its outline that nothing
+   * else on its floor lies beyond; the one taken is its longest, not
+   * counting any stretch the floors above stand over (a garage, ramp or
+   * core beyond it; such a wall is taken only when the apartment has no
+   * other), and of two about as long, the one on the building's edge
+   * (scraper/src/unitmap.ts). With no outer wall on the map, the middle of
+   * the apartment.
    */
   lon: number;
   lat: number;

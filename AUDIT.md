@@ -1505,8 +1505,10 @@ in the browser:
     face, 12 m from their windows, and Exhibit's 0302, 0402, 04M02 and
     0206. A wall that at least three floors above stand over is now used
     only when an apartment has no other; of two outer walls about as
-    long, the one on the building's edge wins. Exactly those 12 changed
-    on the three live maps.
+    long, the one on the building's edge wins. Those 12 changed side on
+    the three live maps. One more apartment moved: 1225's 0426, still
+    facing west, now sits 2.3 m along its west wall, at the middle of the
+    part that no floor above stands over. No other apartment changed.
   - The Sinclair's and Exhibit's bases were the whole OpenStreetMap lot,
     at 10 m and 11.2 m. Both are garage podiums under a sixth-floor pool
     deck: each is now drawn on its own outline (`geometry.baseOutline`)
@@ -1524,16 +1526,19 @@ in the browser:
     quotes each price for a 12-month lease. The site says the rent shown
     is the lowest possible and that the move-in date and lease length
     change it, with other prices only in its application portal. The
-    notes, the row detail and the card now say that. Exhibit's Junior
+    notes now say that; the row detail and the card did not until the
+    next round (below). Exhibit's Junior
     Convertibles were labelled "Convertible", a larger plan with a higher
     fee; they are now "Junior Convertible". A floor filter's count says
     how many listings it hides only because no floor is known for them
     (Stead 220's).
   - The compass named the stack table's side for an apartment drawn as a
     band round its floor. It now names only the side the mark claims.
-  - A tower with a configured footprint and no OpenStreetMap outline was
-    drawn twice in its own scene, or not at all in the others'. It is now
-    drawn once, on its footprint, everywhere. `buildings.json` now refuses
+  - A tower given a footprint but no `osmWayId` was missing from the
+    other buildings' scenes when the city map had no outline for it, and
+    was drawn twice in every scene when the city map had tagged an outline
+    under it. It is now drawn once, on its footprint, everywhere. No
+    building is configured that way today. `buildings.json` now refuses
     an outline point more than 300 m from the address (a [lat, lon] pair
     written backwards), an outline that encloses almost no area, and a
     base as tall as the tower. The skyline warning and two comments that
@@ -1569,6 +1574,54 @@ in the browser:
   Still assumed. The Sinclair's podium outline is the lot's OpenStreetMap
   corners cut at the tower's faces; its floor map has no apartments
   north of its second-floor ones to confirm where the garage ends.
+
+- **11 Dec 2026 — those fixes checked again, and what that found,
+  fixed.** Four more reviewers each took one part (the floor-map tool,
+  the 3D outlines and layout, the data and its wording, the docs),
+  checked every fix above against the code and the data, and looked for
+  new faults; for each part a second agent tried to refute every
+  finding. Of the 20 fixes, 19 held; The Sinclair's wording held only in
+  its notes. Eight new findings held, all minor. All nine are fixed.
+
+  What changed.
+
+  - The ground halo was 5 m out from the convex hull of the building's
+    tower and base. At The Sinclair the hull reached 30 m from the
+    building, across its neighbours. The halo is now a band 5 m wide
+    round the building's own outline, tower and base joined, rounded at
+    its outside corners. For every tracked building it reaches no more
+    than 5 m from the building.
+  - The Sinclair's site calls each rent it lists the lowest possible for
+    the apartment, and says the move-in date and lease length change the
+    cost. The row's detail, the building's card and the lease-start table
+    now say so, from `publishes.rentIsLowest` in `buildings.json`. A
+    SightMap run whose feed's small print no longer agrees with that says
+    so in its log, and a test holds each captured feed to it: only The
+    Sinclair's says it.
+  - A floor filter whose range holds none of the building's floors (a
+    lowest floor above the top one, or above the highest chosen) said some
+    listings were hidden "only because no floor is known for them". It now
+    says that none of the building's floors is in that range.
+  - The test of a tower given only its own outline passed plan metres
+    where longitude and latitude belong, so it never checked where the
+    tower stands. It now gives a real outline, and checks the tower is
+    drawn on it, in its own scene and in another building's.
+  - Docs and comments. The point each floor-map apartment is marked at is
+    now described by the rule it is made by, in the README and the code.
+    Three statements above were corrected: how many apartments the wall
+    rule moved, The Sinclair's wording, and the footprint fault. Stead
+    220's absence from the city map is now given as what is known: its
+    OpenStreetMap way is missing from the map generated on 4 Aug 2026,
+    though an earlier generation had it. Five comments on outlines, bases
+    and a missing city map were corrected.
+
+  Checked. The halo's and the floor filter's new tests, and the browser
+  tests that look for The Sinclair's new wording, fail on the code before
+  each fix; the
+  outline test fails on a deliberately misplaced tower that the old test
+  passed. Typecheck, 643 unit tests, the build and 26 browser tests pass.
+  The halo was looked at in screenshots of The Sinclair, Exhibit and 1225,
+  before and after; the page logged no errors.
 
 ---
 

@@ -56,7 +56,7 @@ export interface LayoutListing {
 
 /** An apartment's place on the building's own floor map (data/unitmaps), in plan metres. */
 export interface ExactPosition {
-  /** The middle of its longest outer wall — or of the apartment, when the map gives it none. */
+  /** The middle of the outer wall its windows are on (see UnitPositionEntry) — or of the apartment, when the map gives it none. */
   point: Vec2;
   /** Which way that wall faces; null when the map gives it no outer wall. */
   facing: Facing | null;
