@@ -34,19 +34,49 @@ export const UnitMappingSchema = z.object({
 });
 export type UnitMapping = z.infer<typeof UnitMappingSchema>;
 
-export const BuildingGeometrySchema = z.object({
-  floors: z.number().int().positive(),
-  floorHeightM: z.number().positive().default(3.2),
-  /** Extra height of lobby/retail podium below floor 1 residences. */
-  groundFloorOffsetM: z.number().min(0).default(0),
-  /** OSM way id whose footprint (from skyline.geojson) is this building. */
-  osmWayId: z.number().int().optional(),
-  /** Fallback footprint ring as [lon, lat] pairs when no OSM match. */
-  footprint: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
-  /** Fallback box dimensions when neither osmWayId nor footprint exist. */
-  fallbackWidthM: z.number().positive().default(35),
-  fallbackDepthM: z.number().positive().default(25),
-});
+export const BuildingGeometrySchema = z
+  .object({
+    floors: z.number().int().positive(),
+    floorHeightM: z.number().positive().default(3.2),
+    /** Extra height of lobby/retail podium below floor 1 residences. */
+    groundFloorOffsetM: z.number().min(0).default(0),
+    /** OSM way id whose footprint (from skyline.geojson) is this building. */
+    osmWayId: z.number().int().optional(),
+    /**
+     * The tower's own outline, as [lon, lat] pairs. It is drawn, and the
+     * apartments placed, on this outline instead of the OSM one. With
+     * osmWayId too, the OSM outline is the whole lot the tower stands on (a
+     * podium, a garage, a low wing): it is drawn as the tower's base, up to
+     * baseHeightM. Without osmWayId, it is the building's only outline.
+     */
+    footprint: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
+    /**
+     * With footprint and osmWayId: how tall the base (the OSM outline) is
+     * drawn. Required then — OSM's own height for a lot outline is often the
+     * tower's (1225 Old Town's lot is tagged 49 m), and a base drawn that
+     * tall would hide the tower.
+     */
+    baseHeightM: z.number().positive().optional(),
+    /** Fallback box dimensions when neither osmWayId nor footprint exist. */
+    fallbackWidthM: z.number().positive().default(35),
+    fallbackDepthM: z.number().positive().default(25),
+  })
+  .superRefine((g, ctx) => {
+    if (g.footprint && g.osmWayId !== undefined && g.baseHeightM === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: "a building with both footprint and osmWayId must say how tall its base is (baseHeightM)",
+      });
+    }
+    if (g.baseHeightM !== undefined && !(g.footprint && g.osmWayId !== undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: "baseHeightM is the height of the OSM outline under a tower drawn on its own footprint: it needs both footprint and osmWayId",
+      });
+    }
+  });
 export type BuildingGeometry = z.infer<typeof BuildingGeometrySchema>;
 
 export const BuildingConfigSchema = z.object({

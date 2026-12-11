@@ -27,7 +27,9 @@
         "floors": 16,
         "floorHeightM": 3.2,
         "groundFloorOffsetM": 6,
-        "osmWayId": 210717478
+        "osmWayId": 210717478,
+        "footprint": [[-87.6342377, 41.9054165], [-87.6342174, 41.9045647], [-87.6339271, 41.9045686], [-87.6339474, 41.9054204]],
+        "baseHeightM": 15.6
       },
       "unitMapping": {
         "scheme": "floor-prefix",
@@ -510,7 +512,9 @@
         "floors": 35,
         "floorHeightM": 3.1,
         "groundFloorOffsetM": 5,
-        "osmWayId": 389457630
+        "osmWayId": 389457630,
+        "footprint": [[-87.6320972, 41.9042252], [-87.6327375, 41.9042181], [-87.632733, 41.9039884], [-87.6320927, 41.9039955]],
+        "baseHeightM": 10
       },
       "unitMapping": {
         "scheme": "floor-prefix",
@@ -541,7 +545,9 @@
         "floors": 34,
         "floorHeightM": 3.1,
         "groundFloorOffsetM": 5,
-        "osmWayId": 380661007
+        "osmWayId": 380661007,
+        "footprint": [[-87.633439, 41.895249], [-87.633445, 41.895504], [-87.6337416, 41.8955001], [-87.6337356, 41.8952451]],
+        "baseHeightM": 11.2
       },
       "unitMapping": {
         "scheme": "floor-prefix",
