@@ -286,7 +286,7 @@ describe("the dashboard", () => {
     expect((await rows().first().innerText()).replace(/\s+/g, " ")).toContain("$4,874 18-mo lease · 12-mo $5,058");
     // The Sinclair's site calls each rent it lists the lowest possible: said under the table where one of its apartments is in it.
     const lowest =
-      "At The Sinclair, the site calls each rent it lists the lowest possible for the apartment: another move-in date or lease length can cost more.";
+      "At The Sinclair, the site calls each rent it lists the lowest possible for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";
     const shownFar = far.filter((c) => c.fit.daysBefore !== null).slice(0, 6);
     expect(panel.includes(lowest)).toBe(shownFar.some((c) => c.building === "the-sinclair"));
 
@@ -307,7 +307,7 @@ describe("the dashboard", () => {
     expect(near.filter((c) => c.building === "the-sinclair")).toHaveLength(2);
     expect(panel).toContain(lowest);
     expect(await rows().filter({ hasText: "The Sinclair" }).first().locator("td.num").getAttribute("title")).toBe(
-      "The site calls this the lowest possible rent for the apartment: another move-in date or lease length can cost more.",
+      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
     );
     expect(await rows().filter({ hasText: "Exhibit on Superior" }).first().locator("td.num").getAttribute("title")).toBeNull();
     expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBe(own);
@@ -496,6 +496,31 @@ describe("the dashboard", () => {
     expect(await rows.filter({ hasText: "Exhibit on Superior #0910" }).count()).toBe(1);
     expect(await rows.filter({ hasText: "The Sinclair" }).count()).toBe(0);
     expect(await say(page, ".start-panel")).not.toContain("lowest possible");
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("says it of each site where two buildings' sites call their rents the lowest possible", async () => {
+    // Exhibit's site taken to say so too: apartments of both are near this start day.
+    const data = compileWorld("two-lowest", ordinary, {
+      leaseStart: "2026-12-10",
+      publishes: { "exhibit-on-superior": { rentIsLowest: true } },
+    });
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data);
+    const rows = page.locator(".start-table tbody tr");
+    expect(await rows.filter({ hasText: "The Sinclair" }).count()).toBeGreaterThan(0);
+    expect(await rows.filter({ hasText: "Exhibit on Superior" }).count()).toBeGreaterThan(0);
+    const order = (await rows.allInnerTexts())
+      .map((row) => ["The Sinclair", "Exhibit on Superior"].find((name) => row.includes(name)))
+      .filter((name, i, all): name is string => name !== undefined && all.indexOf(name) === i);
+    expect(await say(page, ".start-panel")).toContain(
+      `At ${order[0]} and ${order[1]}, the sites call each rent they list the lowest possible for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.`,
+    );
+    for (const name of order) {
+      expect(await rows.filter({ hasText: name }).first().locator("td.num").getAttribute("title"), name).toBe(
+        "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+      );
+    }
     expect(errors).toEqual([]);
     await context.close();
   });
@@ -691,7 +716,7 @@ describe("a building's page", () => {
     );
     // The site prints no lease length: the 12 months are its feed's, and the site calls the rent its lowest possible.
     expect(detail).toContain(
-      "$5,348 is the rent the site lists; its feed quotes it for a 12-month lease. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices for other lease lengths and move-in dates only in its application portal.",
+      "$5,348 is the rent the site lists; its feed quotes it for a 12-month lease. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices by lease length and move-in date only in its application portal.",
     );
     expect(await say(sinclair.page, ".data-notes")).toContain("The site calls the rent shown the lowest possible for the apartment");
     expect(sinclair.errors).toEqual([]);

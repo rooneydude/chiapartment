@@ -193,8 +193,10 @@ export const BuildingConfigSchema = z.object({
       /**
        * The site calls the rent it lists the lowest possible for the
        * apartment: the move-in date and the lease length change the monthly
-       * cost, and it prices other lease lengths and move-in dates only in its
-       * application portal. The dashboard says so beside each such rent.
+       * cost, and it gives prices by lease length and move-in date only in its
+       * application portal. The dashboard says so on the building's card, in
+       * an apartment's row detail, and in the lease-start table (in its note,
+       * and in the title of each such rent).
        */
       rentIsLowest: z.boolean().optional(),
     })

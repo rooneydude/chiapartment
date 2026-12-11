@@ -259,7 +259,7 @@ export default function LeaseStartPanel({
                   className="num"
                   title={
                     c.building.publishes?.rentIsLowest
-                      ? "The site calls this the lowest possible rent for the apartment: another move-in date or lease length can cost more."
+                      ? "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher."
                       : undefined
                   }
                 >
@@ -379,7 +379,7 @@ export default function LeaseStartPanel({
             Each rent is what the site advertises today for the move-in date shown; a site prices a later start only once
             it lists one.
             {lowestAt.length > 0
-              ? ` At ${listed(lowestAt)}, the site calls each rent it lists the lowest possible for the apartment: another move-in date or lease length can cost more.`
+              ? ` At ${listed(lowestAt)}, ${lowestAt.length === 1 ? "the site calls each rent it lists" : "the sites call each rent they list"} the lowest possible for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.`
               : ""}{" "}
             “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
             apartment that is free now is counted from today.

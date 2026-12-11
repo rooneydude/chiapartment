@@ -180,8 +180,8 @@ export interface SightmapPayload {
  * for the apartment, as The Sinclair's does: "Base Rent shown is the lowest
  * possible rental price for the selected apartment home ... Monthly cost
  * varies based on Move-In Date and Lease Term." The building's config records
- * it (publishes.rentIsLowest) and the dashboard says it beside each rent; a
- * run whose feed no longer agrees with the config says so in its log.
+ * it (publishes.rentIsLowest, whose doc says where the dashboard repeats it);
+ * a run whose feed no longer agrees with the config says so in its log.
  */
 export function feedSaysRentIsLowest(
   data: Pick<SightmapPayload["data"], "calculator_disclaimer" | "pricing_disclaimer">,
