@@ -154,9 +154,9 @@ export interface Site {
   /**
    * The outline of the ground the building covers (CCW, not closed): its
    * tower and the base it stands on, joined into one outline, which its halo
-   * is drawn round. Where they cannot be joined into one outline that takes
-   * in both (they do not meet, or one could not be traced), it is their
-   * convex hull: never one of them alone.
+   * is drawn round. Where no join gives one outline that takes in both (they
+   * do not meet, or one could not be traced), it is their convex hull: never
+   * one of them alone.
    */
   groundRing: Vec2[];
 }
@@ -228,17 +228,22 @@ export function resolveSite(
 }
 
 /**
- * A tower's outline and its base's, joined; their convex hull when that does
- * not give one outline that takes in the ground of both. The join moves a
- * corner by up to 25 cm and can drop a sliver narrower than about 50 cm (a
- * needle's tip, snapped shut), so it is checked only for the ground at least
- * half a metre inside each part, on a 1 m grid: ground it left out is always
- * found where a circle 2.5 m across fits in it.
+ * A tower's outline and its base's, joined. The join moves a corner by up to
+ * 25 cm onto the other part's corners and edges: it can drop a sliver
+ * narrower than about 50 cm between them, or snap an overlap that a corner
+ * reaches less than 25 cm into to a touch at that corner, leaving two
+ * outlines. So it is checked for the ground at least half a metre inside each
+ * part, on a 1 m grid (ground it left out is always found where a circle
+ * 2.5 m across fits in it). Where it fails, the parts are joined exactly, as
+ * drawn; where that fails too, their convex hull is taken.
  */
 function groundOutline(outline: TowerOutline): Vec2[] {
   const rings = [outline.ring, ...(outline.base ? [outline.base.ring] : [])];
-  const joined = unionOutlines(rings);
-  return joined.length === 1 && rings.every((r) => takesIn(joined[0]!, r)) ? joined[0]! : convexHull(rings.flat());
+  for (const snapM of [0.25, 0]) {
+    const joined = unionOutlines(rings, snapM);
+    if (joined.length === 1 && rings.every((r) => takesIn(joined[0]!, r))) return joined[0]!;
+  }
+  return convexHull(rings.flat());
 }
 
 /** Whether `ground` takes in every point at least half a metre inside `part`, sampled on a 1 m grid. */

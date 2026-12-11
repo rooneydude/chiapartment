@@ -222,15 +222,24 @@ export const BuildingConfigSchema = z.object({
         path: ["geometry", key, far],
         message: `point ${far} of ${key} lies more than ${OUTLINE_REACH_M} m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?`,
       });
-    } else if (
-      outlineAreaM2(ring) >= MIN_OUTLINE_AREA_M2 &&
-      !isSimpleRing(normalizeRing(ring.map(([lon, lat]) => metresFrom(b.lon, b.lat, lon, lat))))
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["geometry", key],
-        message: `${key} touches or crosses itself: its corners must go round the outline once, in order, none on another edge`,
-      });
+    } else if (outlineAreaM2(ring) >= MIN_OUTLINE_AREA_M2) {
+      const metres = ring.map(([lon, lat]) => metresFrom(b.lon, b.lat, lon, lat));
+      // A corner written twice in a row (the closing point twice, say) is an edge of no length, which throws the floor
+      // band and the parapet drawn round the outline off: the repeat is named.
+      const repeat = metres.findIndex((p, i) => i > 0 && Math.hypot(p[0] - metres[i - 1]![0], p[1] - metres[i - 1]![1]) < 1e-9);
+      if (repeat > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["geometry", key, repeat],
+          message: `point ${repeat} of ${key} repeats point ${repeat - 1}: write each corner once (the first may be written again at the end)`,
+        });
+      } else if (!isSimpleRing(normalizeRing(metres))) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["geometry", key],
+          message: `${key} touches or crosses itself: its corners must go round the outline once, in order, none on another edge`,
+        });
+      }
     }
   }
 });

@@ -128,18 +128,23 @@ function crossingOf(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { point: Vec2; t: numbe
 /**
  * The outlines of the ground a set of plan outlines covers together (each
  * counter-clockwise and not closed, the largest first): one outline for each
- * group of outlines that overlap or share a stretch of edge. Outlines that
- * meet only at a point come back as one outline each, as do the two sides of
- * an outline pinched to a point. Holes they close round (a courtyard) are
- * left out. An outline that touches itself, or runs back along itself, is
- * taken as the ground it closes round.
+ * group of outlines that overlap or share a stretch of edge, as they are once
+ * snapped together (below). Outlines that meet only at a point come back as
+ * one outline each, as do the two sides of an outline pinched to a point.
+ * Holes they close round (a courtyard) are left out. An outline that touches
+ * itself, or runs back along itself, is taken as the ground it closes round.
  *
  * Outlines drawn to abut, such as a tower and the podium beside it, seldom
  * meet exactly. So a corner within `snapM` of an earlier outline's corner is
  * taken to be that corner, and a corner within `snapM` of another outline's
  * edge is taken to lie on that edge. A gap or an overlap of a few centimetres
  * between two outlines then leaves no slit or sliver in their joined outline.
- * A part narrower than about twice `snapM` has no ground left in it.
+ * But where only a corner reaches into the other outline, less than `snapM`
+ * deep, the overlap is snapped to a touch at that corner: two outlines come
+ * back. One outline's own corners and edges are taken to meet only where they
+ * do (to rounding), so a narrow neck or strip of one outline keeps its
+ * ground; a part narrower than `snapM` can lose it only where another
+ * outline's corners or edges lie that near it.
  */
 export function unionOutlines(rings: readonly (readonly Vec2[])[], snapM = 0.25): Vec2[][] {
   return traceUnion(rings, snapM).outlines;
@@ -161,11 +166,21 @@ function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outli
   const tidy = (cycle: number[]): number[] => cycle.filter((k, i) => k !== cycle[(i + 1) % cycle.length]);
   const cyclesOf = (cycles: number[][]): number[][] => cycles.map(tidy).filter((c) => c.length >= 3);
 
-  // 1. A corner near an earlier corner (of any outline) is that corner.
+  // 1. A corner near an earlier outline's corner is that corner. Near a corner of its own outline, it is that corner
+  //    only where the two meet (rounding), as in step 2, so that a narrow neck in one outline is not pinched shut.
+  const usedBy: Set<number>[] = [];
+  const cornerOf = (p: Vec2, ri: number): number => {
+    const found = points.findIndex(
+      (q, k) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= (usedBy[k]!.has(ri) ? ON_EDGE_M : snapM),
+    );
+    const k = found >= 0 ? found : points.push(p) - 1;
+    (usedBy[k] ??= new Set()).add(ri);
+    return k;
+  };
   let cycles = cyclesOf(
     rings
       .filter((r) => r.length >= 3)
-      .map((r) => normalizeRing(r.map((p): Vec2 => [p[0], p[1]])).map((p) => indexOf(p, snapM))),
+      .map((r, ri) => normalizeRing(r.map((p): Vec2 => [p[0], p[1]])).map((p) => cornerOf(p, ri))),
   );
   // Each edge of `cycles` split at the corners `extra` names inside it, in order along it.
   const split = (extra: (ci: number, a: number, b: number) => { k: number; t: number }[]): number[][] =>

@@ -271,6 +271,13 @@ describe("outlines joined, and a band round an outline", () => {
     // Taken exactly, the two would meet in a single point at most, leaving a slit or two outlines.
     const exact = unionOutlines([tower, podium], 0);
     expect(exact.length !== 1 || !isSimpleRing(exact[0]!) || exact[0]!.some((p) => p[0] > 9 && p[0] < 11 && p[1] > 0.3 && p[1] < 29.7)).toBe(true);
+    // A podium whose corners lie 5 cm off the tower's, beyond the ends of its walls: they are taken to be the tower's.
+    const offCorner = unionOutlines([tower, [[10.03, -0.04], [25, -0.04], [25, 30.04], [10.03, 30.04]]]);
+    expect(offCorner).toHaveLength(1);
+    expect(offCorner[0]!.filter((p) => p[0] > 9.9 && p[0] < 10.1)).toEqual([
+      [10, 0],
+      [10, 30],
+    ]);
   });
 
   it("takes an outline that crosses itself as the ground it closes round", () => {
@@ -305,6 +312,28 @@ describe("outlines joined, and a band round an outline", () => {
     // A notch whose tip reaches the bottom edge: an outline either side of it, the two meeting at the tip.
     const pinched: Vec2[] = [[0, 0], [20, 0], [20, 20], [15, 20], [10, 0], [5, 20], [0, 20]];
     expect(unionOutlines([pinched]).map((r) => ringSignedArea(r))).toEqual([150, 150]);
+  });
+
+  it("keeps a narrow neck or strip of one outline whole: its own corners are not snapped together", () => {
+    const w = 0.2;
+    // Two 10 × 4.5 m blocks joined by a neck 1 m long and 20 cm wide, its corners facing each other across it.
+    const neck: Vec2[] = [
+      [0, 0], [10, 0], [10, 4.5], [5 + w / 2, 4.5], [5 + w / 2, 5.5], [10, 5.5],
+      [10, 10], [0, 10], [0, 5.5], [5 - w / 2, 5.5], [5 - w / 2, 4.5], [0, 4.5],
+    ];
+    // A notch whose tip stops 0.5 mm above a corner of the bottom edge.
+    const overCorner: Vec2[] = [[0, 0], [10, 0], [20, 0], [20, 15], [10, 0.0005], [0, 15]];
+    for (const [name, ring, area] of [
+      ["neck", neck, 90 + w],
+      ["over a corner", overCorner, 300 - (20 * (15 - 0.0005)) / 2],
+      ["strip", box(0, 0, 40, w), 40 * w],
+    ] as const) {
+      const joined = unionOutlines([ring]);
+      expect(joined, name).toHaveLength(1);
+      expect(ringSignedArea(joined[0]!), name).toBeCloseTo(area, 6);
+    }
+    // The strip beside another outline that keeps well away from it.
+    expect(unionOutlines([box(0, 0, 30, 30), box(50, 0, 90, w)]).map((r) => ringSignedArea(r))).toEqual([900, 40 * w]);
   });
 
   it("tells a simple ring from one that crosses or touches itself", () => {

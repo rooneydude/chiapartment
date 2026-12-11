@@ -117,6 +117,16 @@ describe("a tower drawn on its own outline, with its lot as the base it stands o
     expect(issues({ baseOutline: [baseOutline[0]!, baseOutline[2]!, baseOutline[1]!, ...baseOutline.slice(3)] })).toEqual([
       "geometry.baseOutline: baseOutline touches or crosses itself: its corners must go round the outline once, in order, none on another edge",
     ]);
+    // A corner written twice in a row, or the closing point written twice: the repeat is named.
+    expect(issues({ footprint: [c0, c1, c1, c2, c3] })).toEqual([
+      "geometry.footprint.2: point 2 of footprint repeats point 1: write each corner once (the first may be written again at the end)",
+    ]);
+    const n = baseOutline.length;
+    expect(issues({ baseOutline: [...baseOutline, baseOutline[0]!, baseOutline[0]!] })).toEqual([
+      `geometry.baseOutline.${n + 1}: point ${n + 1} of baseOutline repeats point ${n}: write each corner once (the first may be written again at the end)`,
+    ]);
+    // Written again once at the end, the first corner is no repeat.
+    expect(issues({ baseOutline: [...baseOutline, baseOutline[0]!] })).toEqual([]);
     // The Sinclair's roof is at 5 + 35 × 3.1 = 113.5 m.
     expect(issues({ baseHeightM: 500 })).toEqual([
       "geometry.baseHeightM: a base 500 m tall would stand as high as the tower's roof (113.5 m) and hide it",
