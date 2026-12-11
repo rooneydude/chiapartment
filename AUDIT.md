@@ -1490,6 +1490,86 @@ in the browser:
   of it, with the setback in its label. Buildings without a floor map
   keep their stack guesses, labelled "side estimated".
 
+- **11 Dec 2026 — an independent review of the two new towers and the
+  floor-map 3D view, and its findings fixed.** Four reviewers each tried
+  to break one part (the data and its wording, the floor-map tool, the
+  3D layout, the outlines and bases), and for each part a second agent
+  tried to refute every finding. Of 20 findings, 18 held and all 18 are
+  fixed; 2 were refuted.
+
+  What changed.
+
+  - Walls onto a garage, car ramp or core counted as outer walls, since
+    SightMap's floor map draws only apartments. Twelve podium apartments
+    were marked on the wrong side: The Sinclair's 0203–0504 on the east
+    face, 12 m from their windows, and Exhibit's 0302, 0402, 04M02 and
+    0206. A wall that at least three floors above stand over is now used
+    only when an apartment has no other; of two outer walls about as
+    long, the one on the building's edge wins. Exactly those 12 changed
+    on the three live maps.
+  - The Sinclair's and Exhibit's bases were the whole OpenStreetMap lot,
+    at 10 m and 11.2 m. Both are garage podiums under a sixth-floor pool
+    deck: each is now drawn on its own outline (`geometry.baseOutline`)
+    at 20.5 m, the sixth floor's floor in the floor model. Six of The
+    Sinclair's floor-2 marks had stood partly inside the old base, their
+    window views starting inside it. The floor filter's band wraps the
+    base on the floors that have apartments in it (Exhibit's 0205–0210),
+    the ground halo rings tower and base, and a base gets no rooftop
+    plant.
+  - Exhibit's floor "4M" (04M01–04M04, where a fifth floor would be) had
+    no floor in the table, sorted last, and vanished under any floor
+    filter. `unitMapping.namedFloors` maps it to storey 5: the table says
+    "4M", and the sort and filter count it as 5.
+  - The Sinclair's notes said it offers no choice of lease length and
+    quotes each price for a 12-month lease. The site says the rent shown
+    is the lowest possible and that the move-in date and lease length
+    change it, with other prices only in its application portal. The
+    notes, the row detail and the card now say that. Exhibit's Junior
+    Convertibles were labelled "Convertible", a larger plan with a higher
+    fee; they are now "Junior Convertible". A floor filter's count says
+    how many listings it hides only because no floor is known for them
+    (Stead 220's).
+  - The compass named the stack table's side for an apartment drawn as a
+    band round its floor. It now names only the side the mark claims.
+  - A tower with a configured footprint and no OpenStreetMap outline was
+    drawn twice in its own scene, or not at all in the others'. It is now
+    drawn once, on its footprint, everywhere. `buildings.json` now refuses
+    an outline point more than 300 m from the address (a [lat, lon] pair
+    written backwards), an outline that encloses almost no area, and a
+    base as tall as the tower. The skyline warning and two comments that
+    misdescribed what reads the outline were corrected.
+  - On a day The Sinclair lists nothing below floor 10 (a few days in a
+    hundred), every listed label matched its number, and the map's 83
+    three-digit labels ("213" for 0213) lost their padding until a lower
+    apartment was listed again. The map now keeps the spelling its last
+    file used when the listings cannot settle it, and says so in
+    `check.undecided`. A fixture capture now leaves out a hand-added floor
+    map once the re-recorded feed names a different one, and says so;
+    the tests read the map at the address the feed names.
+  - Stead 220, which is not on the city map, stood as a 35 × 25 m box at
+    its address with no word why; the panel now says so. A city map that
+    fails to load (an error, or a file that is not a city map) is said,
+    rather than treated as one that is not published.
+
+  Refuted. 1225's floors 11–16 stop 30 m short of its north face (the
+  floor-11 pool deck); the tower is one box, and those apartments' labels
+  give the setback, as this file says above. The lease-start panel's
+  "near" window is a fixed rule of thumb (30 days before, 14 after), and
+  says so; the move-in windows the two new feeds publish (13 and 90 days)
+  are not read.
+
+  Checked. Each fix has tests. Each fix's new unit tests were run against
+  the commit before it, and fail there; the browser tests of the new
+  wording, the 4M cell and the filter's count were not run that way, and
+  the stand-in note's test was failed by breaking each half on purpose.
+  Typecheck, 632 unit tests, the build and 24 browser tests pass.
+  Screenshots of Exhibit's podium, and its floor-2 band round tower and
+  base, were looked at; the page logged no errors.
+
+  Still assumed. The Sinclair's podium outline is the lot's OpenStreetMap
+  corners cut at the tower's faces; its floor map has no apartments
+  north of its second-floor ones to confirm where the garage ends.
+
 ---
 
 # Previous audit — 8 Sep 2026

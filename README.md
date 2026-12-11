@@ -164,8 +164,13 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   this repository (Custom → Issues, or All Activity).
 - **3D.** Building footprints come from OpenStreetMap (`npm run skyline`),
   extruded to their tagged heights; a tower with a configured
-  `geometry.footprint` stands on that outline, with the OpenStreetMap lot
-  around it drawn as its base. Every listed unit is marked on its
+  `geometry.footprint` stands on that outline, with its base drawn on
+  `geometry.baseOutline` at `geometry.baseHeightM` where those are set
+  (The Sinclair's and Exhibit's garage podiums, up to their sixth-floor
+  pool decks at 20.5 m), else on the OpenStreetMap lot around it. A tower
+  that is not on the city map (Stead 220, newer than OpenStreetMap's
+  outline) stands as a box at its address, and the panel says so, as it
+  does when the city map fails to load. Every listed unit is marked on its
   tower, coloured by bed type; a legend counts them and says how sure each
   position is: **exact** (1225 Old Town, The Sinclair and Exhibit on
   Superior — from the building's own floor map on SightMap, which gives
