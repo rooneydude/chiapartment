@@ -1,5 +1,5 @@
 import { makeProjector } from "./geo";
-import { convexHull, makeBoxRing, normalizeRing, ringCentroid, type Vec2 } from "./placement";
+import { convexHull, makeBoxRing, normalizeRing, ringCentroid, unionOutlines, type Vec2 } from "./placement";
 import {
   isBuildingFeature,
   type AnySkylineFeature,
@@ -142,8 +142,9 @@ export interface Site {
    */
   cityFeatures: AnySkylineFeature[];
   /**
-   * The convex outline round this tower and the base it stands on (CCW, not
-   * closed): the ground the building covers, which its halo is drawn round.
+   * The outline of the ground the building covers (CCW, not closed): its
+   * tower and the base it stands on, joined into one outline, which its halo
+   * is drawn round. Only where the two do not meet is it their convex hull.
    */
   groundRing: Vec2[];
 }
@@ -210,6 +211,13 @@ export function resolveSite(
     trackedOsmIds,
     baseOsmIds: new Set(bases.keys()),
     cityFeatures,
-    groundRing: convexHull([...outline.ring, ...(outline.base?.ring ?? [])]),
+    groundRing: groundOutline(outline),
   };
+}
+
+/** A tower's outline and its base's, joined; their convex hull when they do not meet. */
+function groundOutline(outline: TowerOutline): Vec2[] {
+  const rings = [outline.ring, ...(outline.base ? [outline.base.ring] : [])];
+  const joined = unionOutlines(rings);
+  return joined.length === 1 ? joined[0]! : convexHull(rings.flat());
 }

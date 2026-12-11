@@ -16,7 +16,7 @@ import { makeProjector } from "../../../shared/src/geo";
 import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
 import {
   facadeParam,
-  normalizeRing,
+  offsetRing,
   orientedBoxRing,
   placeStackBand,
   placeUnit,
@@ -81,7 +81,6 @@ function parseHourOfDay(raw: string | null): number | null {
   return Number.isFinite(hours) && hours >= 0 && hours <= 24 ? hours : null;
 }
 
-/** Writes camera azimuth into the compass disc's transform — no React state. */
 /**
  * `ring` pushed out by `d` metres on every side: a band drawn just outside
  * opaque walls. Each corner moves along the bisector of its two walls, so
@@ -89,26 +88,10 @@ function parseHourOfDay(raw: string | null): number | null {
  * sharp corner is cut short).
  */
 function bandAround(ring: Vec2[], d = 0.6): Vec2[] {
-  const r = normalizeRing(ring);
-  const n = r.length;
-  const normals = r.map((a, i): Vec2 => {
-    const b = r[(i + 1) % n]!;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    return length > 1e-9 ? [(b[1] - a[1]) / length, -(b[0] - a[0]) / length] : [0, 0];
-  });
-  return r.map((p, i): Vec2 => {
-    const before = normals[(i + n - 1) % n]!;
-    const after = normals[i]!;
-    const mx = before[0] + after[0];
-    const my = before[1] + after[1];
-    const ml = Math.hypot(mx, my);
-    if (ml < 1e-6) return [p[0] + after[0] * d, p[1] + after[1] * d];
-    const u: Vec2 = [mx / ml, my / ml];
-    const k = Math.min(d / Math.max(u[0] * after[0] + u[1] * after[1], 1e-3), 3 * d);
-    return [p[0] + u[0] * k, p[1] + u[1] * k];
-  });
+  return offsetRing(ring, d);
 }
 
+/** Writes camera azimuth into the compass disc's transform — no React state. */
 function AzimuthBridge({ discRef }: { discRef: MutableRefObject<HTMLDivElement | null> }) {
   const dir = useRef(new THREE.Vector3());
   useFrame(({ camera }) => {

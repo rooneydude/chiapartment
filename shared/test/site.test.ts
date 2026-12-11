@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { convexHull, normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
+import { bandRound, isSimpleRing, normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
 import { configuredHeight, resolveSite, towerOutline } from "../src/site";
 import {
   BuildingConfigSchema,
@@ -38,15 +38,19 @@ const outsideBy = (p: Vec2, ring: Vec2[]): number => {
   return best;
 };
 
-/** Area two rings share, sampled on a 0.25 m grid. */
+/** Area two rings share, sampled on a 0.25 m grid laid over the first. */
 const overlapArea = (a: Vec2[], b: Vec2[]): number => {
   const step = 0.25;
   const [xs, ys] = [a.map((p) => p[0]), a.map((p) => p[1])];
+  const [bx, by] = [b.map((p) => p[0]), b.map((p) => p[1])];
+  const [bx0, bx1, by0, by1] = [Math.min(...bx), Math.max(...bx), Math.min(...by), Math.max(...by)];
   let n = 0;
-  for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step)
+  for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
+    if (x < bx0 || x > bx1) continue;
     for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
-      if (pointInRing([x, y], a) && pointInRing([x, y], b)) n++;
+      if (y >= by0 && y <= by1 && pointInRing([x, y], a) && pointInRing([x, y], b)) n++;
     }
+  }
   return n * step * step;
 };
 
@@ -234,16 +238,51 @@ describe("the city around a tower", () => {
     expect(osmFeature(389457630).properties).toMatchObject({ height: 10, minHeight: 0 });
   });
 
-  it("rings the ground the building covers, its tower and base together, for the halo", () => {
+  it("rings the ground the building covers, its tower and base joined into one outline, for the halo", () => {
     for (const id of ["the-sinclair", "exhibit-on-superior", "1225-old-town", "the-leo"]) {
       const s = resolveSite(building(id), config.buildings, skyline);
+      const parts = [s.ring, ...(s.outline.base ? [s.outline.base.ring] : [])];
       expect(ringSignedArea(s.groundRing), id).toBeGreaterThan(0);
-      for (const p of [...s.ring, ...(s.outline.base?.ring ?? [])]) expect(outsideBy(p, s.groundRing), id).toBeLessThan(1e-6);
+      expect(isSimpleRing(s.groundRing), id).toBe(true);
+      // Every corner of the tower and base is on or inside it (a corner a few cm off the other's wall is taken onto it)…
+      for (const p of parts.flat()) expect(outsideBy(p, s.groundRing), id).toBeLessThan(0.25);
+      // …and it takes in no other ground: no more than the tower and base cover, give or take those few cm.
+      const covered = parts.reduce((sum, r) => sum + Math.abs(ringSignedArea(r)), 0) - (parts[1] ? overlapArea(parts[0]!, parts[1]) : 0);
+      expect(ringSignedArea(s.groundRing), id).toBeLessThan(covered + 2);
+      // No neighbouring building stands on it.
+      for (const f of s.cityFeatures.filter(isBuildingFeature).filter((f) => !s.baseOsmIds.has(f.properties.osmId))) {
+        const ring = f.geometry.coordinates[0]!.slice(0, -1) as Vec2[];
+        if (!ring.some((p) => Math.hypot(p[0] - s.center[0], p[1] - s.center[1]) < 200)) continue;
+        expect(overlapArea(s.groundRing, ring), `${id}: osm ${f.properties.osmId}`).toBeLessThan(1);
+      }
     }
-    // Without a base, round the tower alone.
+    // The Sinclair's garage runs 80 m north along the tower's east end: the outline turns the corner between them.
+    const sinclair = resolveSite(building("the-sinclair"), config.buildings, skyline);
+    expect(pointInRing([555.8, 586.2], sinclair.groundRing)).toBe(false);
+    // Without a base, the tower's own outline.
     const leo = resolveSite(building("the-leo"), config.buildings, skyline);
     expect(leo.outline.base).toBeNull();
-    expect(leo.groundRing).toEqual(convexHull(leo.ring));
+    expect(ringSignedArea(leo.groundRing)).toBeCloseTo(ringSignedArea(normalizeRing(leo.ring)), 6);
+    for (const p of leo.ring) expect(leo.groundRing.some((q) => q[0] === p[0] && q[1] === p[1])).toBe(true);
+  });
+
+  it("draws the halo 5 m wide round the building, never out across its neighbours", () => {
+    for (const b of config.buildings) {
+      const s = resolveSite(b, config.buildings, skyline);
+      const parts = [s.ring, ...(s.outline.base ? [s.outline.base.ring] : [])];
+      const band = bandRound(s.groundRing, 5);
+      expect(band.inner, b.id).toEqual(normalizeRing(s.groundRing));
+      expect(isSimpleRing(band.outer), b.id).toBe(true);
+      // Sampled every 0.5 m, every point of the halo is within 5 m of the tower or its base.
+      const [xs, ys] = [band.outer.map((p) => p[0]), band.outer.map((p) => p[1])];
+      let farthest = 0;
+      for (let x = Math.min(...xs) + 0.25; x < Math.max(...xs); x += 0.5)
+        for (let y = Math.min(...ys) + 0.25; y < Math.max(...ys); y += 0.5) {
+          if (!pointInRing([x, y], band.outer) || pointInRing([x, y], band.inner)) continue;
+          farthest = Math.max(farthest, Math.min(...parts.map((r) => outsideBy([x, y], r))));
+        }
+      expect(farthest, b.id).toBeLessThan(5.05);
+    }
   });
 
   it("keeps every other feature, and names every tower's and base's outline so none is labelled as a landmark", () => {

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ringCentroid, type Vec2 } from "../../../shared/src/placement";
+import { bandRound } from "../../../shared/src/placement";
 import { isBuildingFeature } from "../../../shared/src/types";
 import type { SkylineCollection, SkylineFeature } from "../../../shared/src/types";
 import type { Atmosphere } from "./atmosphere";
@@ -329,18 +329,12 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
   );
   hero.name = "hero";
 
-  // An accent halo on the ground around the building: its tower and the base it stands on.
-  const covered = site.groundRing;
-  const coveredCenter = ringCentroid(covered);
-  const haloShape = ringToShape(
-    covered.map((p): Vec2 => {
-      const dx = p[0] - coveredCenter[0];
-      const dy = p[1] - coveredCenter[1];
-      const l = Math.hypot(dx, dy) || 1;
-      return [p[0] + (dx / l) * 5, p[1] + (dy / l) * 5];
-    }),
-  );
-  haloShape.holes.push(new THREE.Path(covered.map((p) => new THREE.Vector2(p[0], p[1]))));
+  // An accent halo on the ground, 5 m wide, round the building: its tower and the base it stands on.
+  const haloBand = bandRound(site.groundRing, 5);
+  const haloShape = ringToShape(haloBand.outer);
+  for (const hole of [haloBand.inner, ...haloBand.gaps]) {
+    haloShape.holes.push(new THREE.Path(hole.map((p) => new THREE.Vector2(p[0], p[1]))));
+  }
   const halo = asLayer(
     new THREE.Mesh(
       new THREE.ShapeGeometry(haloShape),

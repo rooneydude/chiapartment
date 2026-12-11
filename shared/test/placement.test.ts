@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  bandRound,
   facadeParam,
   facadePoint,
   facingFromNormal,
+  isSimpleRing,
   makeBoxRing,
   normalizeRing,
+  offsetRing,
   orientedBoxRing,
   placeStackBand,
   placeUnit,
   pointInRing,
   ringCentroid,
   ringSignedArea,
+  unionOutlines,
   type Vec2,
 } from "../src/placement";
 import { BuildingGeometrySchema, UnitMappingSchema } from "../src/types";
@@ -187,5 +191,183 @@ describe("placeStackBand / orientedBoxRing", () => {
     const [cx, cy] = ringCentroid(ring);
     expect(cx).toBeCloseTo(10);
     expect(cy).toBeCloseTo(0);
+  });
+});
+
+describe("outlines joined, and a band round an outline", () => {
+  const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ];
+  /** How far `p` lies from the edge of `ring`. */
+  const fromEdge = (p: Vec2, ring: Vec2[]): number =>
+    Math.min(
+      ...ring.map((a, i) => {
+        const b = ring[(i + 1) % ring.length]!;
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t));
+      }),
+    );
+  /** Points of the band (inside `outer`, outside `inner` and every gap), on a grid. */
+  const bandPoints = (band: { outer: Vec2[]; inner: Vec2[]; gaps: Vec2[][] }, step: number): Vec2[] => {
+    const [xs, ys] = [band.outer.map((p) => p[0]), band.outer.map((p) => p[1])];
+    const points: Vec2[] = [];
+    for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step)
+      for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+        const p: Vec2 = [x, y];
+        if (pointInRing(p, band.outer) && !pointInRing(p, band.inner) && !band.gaps.some((g) => pointInRing(p, g))) {
+          points.push(p);
+        }
+      }
+    return points;
+  };
+
+  it("joins outlines that share an edge, and keeps the outer of two nested ones", () => {
+    const joined = unionOutlines([box(0, 0, 10, 10), box(10, 0, 20, 10)]);
+    expect(joined).toHaveLength(1);
+    expect(ringSignedArea(joined[0]!)).toBeCloseTo(200, 6);
+    expect(joined[0]!).toHaveLength(4); // the shared edge's corners lie on straight lines: dropped
+    const nested = unionOutlines([box(2, 2, 4, 4), box(0, 0, 10, 10)]);
+    expect(nested).toEqual([normalizeRing(box(0, 0, 10, 10))]);
+  });
+
+  it("gives one outline per group that does not touch, the largest first", () => {
+    const apart = unionOutlines([box(0, 0, 1, 1), box(5, 5, 8, 8)]);
+    expect(apart.map((r) => ringSignedArea(r))).toEqual([9, 1]);
+  });
+
+  it("joins overlapping outlines through the points where their edges cross", () => {
+    const [joined, ...rest] = unionOutlines([box(0, 0, 2, 2), box(1, 1, 3, 3)]);
+    expect(rest).toEqual([]);
+    expect(ringSignedArea(joined!)).toBeCloseTo(7, 9);
+    for (const crossing of [
+      [2, 1],
+      [1, 2],
+    ]) {
+      expect(joined!.some((p) => Math.hypot(p[0] - crossing[0]!, p[1] - crossing[1]!) < 1e-9)).toBe(true);
+    }
+    expect(isSimpleRing(joined!)).toBe(true);
+  });
+
+  it("closes a gap or an overlap of a few centimetres between outlines drawn to abut, leaving no slit", () => {
+    // A podium drawn beside a tower: its west edge 5 cm off the tower's east edge at one end, 4 cm into it at the other.
+    const tower = box(0, 0, 10, 30);
+    const podium: Vec2[] = [
+      [10.05, -1],
+      [25, -1],
+      [25, 31],
+      [9.96, 31],
+    ];
+    const joined = unionOutlines([tower, podium]);
+    expect(joined).toHaveLength(1);
+    expect(isSimpleRing(joined[0]!)).toBe(true);
+    // No corner of the joined outline lies within the tower's east face, where the two meet.
+    expect(joined[0]!.filter((p) => p[0] > 9 && p[0] < 11 && p[1] > 0.3 && p[1] < 29.7)).toEqual([]);
+    expect(ringSignedArea(joined[0]!)).toBeCloseTo(300 + 15 * 32, -1);
+    // Taken exactly, the two would meet in a single point at most, leaving a slit or two outlines.
+    const exact = unionOutlines([tower, podium], 0);
+    expect(exact.length !== 1 || !isSimpleRing(exact[0]!) || exact[0]!.some((p) => p[0] > 9 && p[0] < 11 && p[1] > 0.3 && p[1] < 29.7)).toBe(true);
+  });
+
+  it("takes an outline that crosses itself as the ground it closes round", () => {
+    const bowTie: Vec2[] = [
+      [0, 0],
+      [2, 2],
+      [2, 0],
+      [0, 2],
+    ];
+    expect(isSimpleRing(bowTie)).toBe(false);
+    expect(unionOutlines([bowTie]).map((r) => ringSignedArea(r))).toEqual([1, 1]);
+  });
+
+  it("tells a simple ring from one that crosses or touches itself", () => {
+    expect(isSimpleRing(box(0, 0, 1, 1))).toBe(true);
+    expect(
+      isSimpleRing([
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [2, 0],
+        [0, 4],
+      ]),
+    ).toBe(false);
+  });
+
+  // An L, with an outside corner on an arc and an inside corner (at 10, 10).
+  const ell: Vec2[] = [
+    [0, 0],
+    [30, 0],
+    [30, 10],
+    [10, 10],
+    [10, 30],
+    [0, 30],
+  ];
+
+  it("bands an outline at the same width all the way round, on arcs round its outside corners", () => {
+    const band = bandRound(ell, 4);
+    expect(band.inner).toEqual(normalizeRing(ell));
+    expect(band.gaps).toEqual([]);
+    expect(isSimpleRing(band.outer)).toBe(true);
+    // Every corner of the band's edge lies 4 m out (a corner snapped onto a strip's edge, a few cm less).
+    for (const p of band.outer) {
+      expect(fromEdge(p, ell)).toBeGreaterThan(3.9);
+      expect(fromEdge(p, ell)).toBeLessThan(4 + 1e-9);
+    }
+    // And all the band's ground is within 4 m of the outline, round the outside corner too.
+    const points = bandPoints(band, 0.5);
+    expect(Math.max(...points.map((p) => fromEdge(p, ell)))).toBeLessThan(4 + 1e-9);
+    expect(points.some((p) => p[0] > 30 && p[1] > 10)).toBe(true); // the arc round the corner at 30, 10
+    // The inside corner is filled to its mitre, 4 m out from both walls.
+    expect(pointInRing([13.9, 13.9], band.outer)).toBe(true);
+    expect(pointInRing([14.1, 14.1], band.outer)).toBe(false);
+  });
+
+  it("bands a recess where pushing each edge out on its own would fold the band over itself", () => {
+    // Old Town Park's second building (OSM, plan metres): its north-west corner steps in by 4 m, 8 m deep.
+    const stepped: Vec2[] = [
+      [373.4, 383.2],
+      [362.5, 383],
+      [362.3, 391],
+      [314.8, 389.9],
+      [314.9, 381.7],
+      [310.8, 381.6],
+      [306.4, 381.6],
+      [307.6, 325.6],
+      [342.1, 326.3],
+      [341.4, 357.9],
+      [373.9, 358.6],
+    ];
+    expect(isSimpleRing(offsetRing(stepped, 5))).toBe(false);
+    const band = bandRound(stepped, 5);
+    expect(band.inner).toEqual(normalizeRing(stepped));
+    expect(isSimpleRing(band.outer)).toBe(true);
+    expect(Math.max(...bandPoints(band, 0.5).map((p) => fromEdge(p, stepped)))).toBeLessThan(5 + 1e-9);
+  });
+
+  it("leaves out a courtyard the band closes round without covering it", () => {
+    // A U whose arms come within 6 m of each other at the opening: a 5 m band closes it.
+    const u: Vec2[] = [
+      [0, 0],
+      [60, 0],
+      [60, 60],
+      [33, 60],
+      [33, 50],
+      [50, 50],
+      [50, 10],
+      [10, 10],
+      [10, 50],
+      [27, 50],
+      [27, 60],
+      [0, 60],
+    ];
+    const band = bandRound(u, 5);
+    expect(band.inner).toEqual(normalizeRing(u));
+    expect(band.gaps).toHaveLength(1);
+    expect(pointInRing([30, 30], band.gaps[0]!)).toBe(true);
+    expect(pointInRing([30, 30], band.outer)).toBe(true);
+    expect(Math.max(...bandPoints(band, 0.5).map((p) => fromEdge(p, u)))).toBeLessThan(5 + 1e-9);
   });
 });
