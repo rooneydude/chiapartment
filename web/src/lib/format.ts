@@ -83,6 +83,15 @@ export const isStale = (iso: string): boolean => hoursSince(iso) >= STALE_AFTER_
 export const priceLabel = (price: number, priceMax?: number): string =>
   priceMax !== undefined && priceMax > price ? `${money(price)}–${money(priceMax)}` : money(price);
 
+/**
+ * The title on a rent whose site calls each rent it lists the lowest
+ * possible for the apartment (publishes.rentIsLowest), wherever such a rent
+ * is shown: in a building's table, in the lease-start table and on a
+ * Cheapest tile, for the rent that wins it or the regular one it names.
+ */
+export const LOWEST_POSSIBLE_RENT =
+  "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";
+
 export interface MoveIn {
   /** "Now", "Dec 18", "Jan 19, 2027" or "—". */
   label: string;

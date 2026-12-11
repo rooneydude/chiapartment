@@ -23,6 +23,7 @@ import {
   bedsLabel,
   daysSince,
   longDate,
+  LOWEST_POSSIBLE_RENT,
   money,
   moveIn,
   priceLabel,
@@ -780,9 +781,7 @@ export default function AvailabilityTable({
                             shown.termUnavailable
                               ? `No ${leaseTerm}-month price is published for this listing — showing the advertised price.`
                               : "",
-                            publishes?.rentIsLowest
-                              ? "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher."
-                              : "",
+                            publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : "",
                           ]
                             .filter(Boolean)
                             .join(" ") || undefined
@@ -802,9 +801,13 @@ export default function AvailabilityTable({
                         <span
                           className="lease-term"
                           title={
-                            leaseTerm === null && shortest !== null && shortest < shown.term
+                            (leaseTerm === null && shortest !== null && shortest < shown.term
                               ? `Advertised with ${monthLease(shown.term)}, but ${monthLease(shortest)} costs the same`
-                              : `Rent shown is for ${monthLease(shown.term)}`
+                              : `Rent shown is for ${monthLease(shown.term)}`) +
+                            // Where the site calls it the lowest possible, the lease length is not all the rent depends on.
+                            (publishes?.rentIsLowest
+                              ? `; the site calls it the lowest possible rent for the apartment, so ${monthLease(shown.term)} from a given move-in date can cost more.`
+                              : "")
                           }
                         >
                           {shown.term} mo

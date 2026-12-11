@@ -53,6 +53,9 @@ const TABLE = [
   { months: 18, price: 2382 },
 ];
 const UNPRICED = ["Utility Billing Bundle: Varies", "Renters Liability Insurance - Third Party: Varies"];
+/** The title on each rent of a building whose site calls the rents it lists the lowest possible for the apartment. */
+const LOWEST_TITLE =
+  "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";
 /** The Sinclair's feed: one 12-month price per apartment, a range of required charges, and two it gives no number for. */
 const SINCLAIR = {
   leaseTermMonths: 12,
@@ -307,7 +310,7 @@ describe("the dashboard", () => {
     expect(near.filter((c) => c.building === "the-sinclair")).toHaveLength(2);
     expect(panel).toContain(lowest);
     expect(await rows().filter({ hasText: "The Sinclair" }).first().locator("td.num").getAttribute("title")).toBe(
-      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+      LOWEST_TITLE,
     );
     expect(await rows().filter({ hasText: "Exhibit on Superior" }).first().locator("td.num").getAttribute("title")).toBeNull();
     expect(await page.evaluate(() => localStorage.getItem("chiapartment.leaseStart"))).toBe(own);
@@ -561,7 +564,7 @@ describe("the dashboard", () => {
     );
     for (const name of order) {
       expect(await rows.filter({ hasText: name }).first().locator("td.num").getAttribute("title"), name).toBe(
-        "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+        LOWEST_TITLE,
       );
     }
     expect(errors).toEqual([]);
@@ -681,13 +684,48 @@ describe("the dashboard", () => {
     expect(studio).toContain("$2,412");
     expect(studio).toContain("The Sinclair #0213 · the site’s lowest possible rent for it · move-in");
     expect(await tile("Studio").locator("span[title]", { hasText: "lowest possible" }).getAttribute("title")).toBe(
-      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+      LOWEST_TITLE,
     );
     const twoBed = (await tile("2 BR").innerText()).replace(/\s+/g, " ");
     expect(twoBed).toContain("Exhibit on Superior #1001");
     expect(twoBed).not.toContain("lowest possible");
     expect(errors).toEqual([]);
     await context.close();
+
+    // A junior plan wins the studio tile, which also names the cheapest regular studio: where that is The
+    // Sinclair's, the caveat goes with it; where it is a building's whose site says nothing of the kind, none does.
+    const junior = { planType: "Jr 1 Bedroom", availableDate: "2026-12-15" };
+    const regularTile = async (world: string, sinclairStudio: number) => {
+      const opened = await openApp(
+        noWebgl,
+        site.origin,
+        compileWorld(world, [
+          [
+            DAY3,
+            {
+              "the-leo": { units: [unit("602", 0, 2300, junior)] },
+              "the-sinclair": { units: [unit("0213", 0, sinclairStudio, twelve)] },
+              "exhibit-on-superior": { units: [unit("0910", 0, 2475, twelve)] },
+            },
+          ],
+        ]),
+      );
+      const studioTile = opened.page.locator(".stat-tile", { hasText: "Cheapest Studio" });
+      const text = (await studioTile.innerText()).replace(/\s+/g, " ");
+      const titles = await studioTile.locator("span[title]").evaluateAll((spans) => spans.map((s) => s.getAttribute("title")));
+      expect(opened.errors).toEqual([]);
+      await opened.context.close();
+      return { text, titles };
+    };
+    const sinclairRegular = await regularTile("sinclair-regular", 2412);
+    expect(sinclairRegular.text).toContain(
+      "Jr 1 Bedroom · The Leo #602 · move-in Dec 15 · regular Studio from $2,412 (The Sinclair #0213, the site’s lowest possible rent for it)",
+    );
+    expect(sinclairRegular.titles).toEqual([LOWEST_TITLE]);
+    const exhibitRegular = await regularTile("exhibit-regular", 2512);
+    expect(exhibitRegular.text).toContain("Jr 1 Bedroom · The Leo #602 · move-in Dec 15 · regular Studio from $2,475 (Exhibit on Superior #0910)");
+    expect(exhibitRegular.text).not.toContain("lowest possible");
+    expect(exhibitRegular.titles).toEqual([]);
   });
 
   it("says on a building's card when its site calls each rent the lowest possible for the apartment", async () => {
@@ -797,8 +835,12 @@ describe("a building's page", () => {
     // Each of its rents says, in its title, that the site calls it the lowest possible.
     const rentTitle = (page: Page, n: string) =>
       page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}") td.price-cell span`).first().getAttribute("title");
-    expect(await rentTitle(sinclair.page, "0905")).toBe(
-      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+    expect(await rentTitle(sinclair.page, "0905")).toBe(LOWEST_TITLE);
+    // …and so does its lease cell: the 12 months are not all the rent depends on.
+    const leaseTitle = (page: Page, n: string) =>
+      page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}") td.lease-col .lease-term`).first().getAttribute("title");
+    expect(await leaseTitle(sinclair.page, "0905")).toBe(
+      "Rent shown is for a 12-month lease; the site calls it the lowest possible rent for the apartment, so a 12-month lease from a given move-in date can cost more.",
     );
     await sinclair.page.locator('table.units tbody tr:has-text("0905")').first().click();
     let detail = await say(sinclair.page, ".unit-detail");
@@ -825,11 +867,70 @@ describe("a building's page", () => {
     );
     expect(detail).not.toContain("lowest possible");
     expect(await rentTitle(exhibit.page, "1001")).toBeNull();
+    expect(await leaseTitle(exhibit.page, "1001")).toBe("Rent shown is for a 12-month lease");
     expect(detail).toContain("Base rent $3,876 + required monthly fees $245 = $4,121 a month. Usage-based utilities and insurance are extra.");
     expect(await say(exhibit.page, 'table.units tbody tr:has-text("0910")')).toContain("Jan 12, 2027");
     expect(await say(exhibit.page, ".data-notes")).toContain("each run also reads its Fees page");
     expect(exhibit.errors).toEqual([]);
     await exhibit.context.close();
+  });
+
+  it("says where a listing has no price for the lease length chosen, and that a site calls its rent the lowest possible", async () => {
+    const rent = (page: Page, n: string) => page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}") td.price-cell span`).first();
+    const leaseTitle = (page: Page, n: string) =>
+      page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}") td.lease-col .lease-term`).first().getAttribute("title");
+    const chooseLease = (page: Page, months: string) => page.locator('select:has(option[value="site"])').selectOption(months);
+
+    // 1225's 0509 is priced for 13 and 18 months, not 12: it keeps its advertised rent, and says why.
+    const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/1225-old-town" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    await chooseLease(page, "12");
+    expect(await rent(page, "0509").innerText()).toBe("$3,774");
+    expect(await rent(page, "0509").getAttribute("class")).toBe("price-fallback");
+    expect(await rent(page, "0509").getAttribute("title")).toBe("No 12-month price is published for this listing — showing the advertised price.");
+    // 0812 has a 12-month price, and shows it, with nothing to explain.
+    expect(await rent(page, "0812").innerText()).toBe("$3,846");
+    expect(await rent(page, "0812").getAttribute("class")).toBeNull();
+    expect(await rent(page, "0812").getAttribute("title")).toBeNull();
+    expect(errors).toEqual([]);
+    await context.close();
+
+    // A building whose site calls its rents the lowest possible, where one apartment has a lease table (The
+    // Sinclair's feed gives none today): a rent shown in place of a missing price says both.
+    const flagged = await openApp(
+      noWebgl,
+      site.origin,
+      compileWorld("sinclair-lease-table", [
+        [
+          DAY3,
+          {
+            "the-sinclair": {
+              units: [
+                unit("0905", 2, 5348, { leaseTermMonths: 12, leaseTerms: [{ months: 12, price: 5348 }, { months: 18, price: 5200 }], availableDate: "2026-12-15" }),
+                unit("0213", 0, 2412, { leaseTermMonths: 12, availableDate: "2026-12-15" }),
+              ],
+            },
+          },
+        ],
+      ]),
+      { route: "/b/the-sinclair" },
+    );
+    await flagged.page.locator(".chip", { hasText: "All beds" }).click();
+    await chooseLease(flagged.page, "18");
+    expect(await rent(flagged.page, "0213").innerText()).toBe("$2,412");
+    expect(await rent(flagged.page, "0213").getAttribute("title")).toBe(
+      `No 18-month price is published for this listing — showing the advertised price. ${LOWEST_TITLE}`,
+    );
+    expect(await leaseTitle(flagged.page, "0213")).toBe(
+      "Rent shown is for a 12-month lease; the site calls it the lowest possible rent for the apartment, so a 12-month lease from a given move-in date can cost more.",
+    );
+    expect(await rent(flagged.page, "0905").innerText()).toBe("$5,200");
+    expect(await rent(flagged.page, "0905").getAttribute("title")).toBe(LOWEST_TITLE);
+    expect(await leaseTitle(flagged.page, "0905")).toBe(
+      "Rent shown is for an 18-month lease; the site calls it the lowest possible rent for the apartment, so an 18-month lease from a given move-in date can cost more.",
+    );
+    expect(flagged.errors).toEqual([]);
+    await flagged.context.close();
   });
 
   it("names a floor as the building does (Exhibit's mezzanine, 4M) and counts it as the storey it is", async () => {

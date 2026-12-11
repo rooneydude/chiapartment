@@ -15,7 +15,7 @@ import {
 import { priceAtTerm } from "../../../shared/src/listing";
 import { addDays, chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, BuildingHistory } from "../../../shared/src/types";
-import { bedsLabel, longDate, money, moveIn, priceLabel, shortDate } from "../lib/format";
+import { bedsLabel, longDate, LOWEST_POSSIBLE_RENT, money, moveIn, priceLabel, shortDate } from "../lib/format";
 import { useStore } from "../state/store";
 
 interface Row {
@@ -258,9 +258,7 @@ export default function LeaseStartPanel({
                 <td
                   className="num"
                   title={
-                    c.building.publishes?.rentIsLowest
-                      ? "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher."
-                      : undefined
+                    c.building.publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : undefined
                   }
                 >
                   {priceLabel(u.price, u.priceMax)}

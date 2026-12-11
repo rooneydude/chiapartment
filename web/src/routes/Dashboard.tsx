@@ -18,6 +18,7 @@ import {
   dateTime,
   isStale,
   longDate,
+  LOWEST_POSSIBLE_RENT,
   money,
   moveIn,
   priceLabel,
@@ -300,7 +301,7 @@ export default function Dashboard() {
                 {best.name}
                 {u.unitNumber ? ` #${u.unitNumber}` : ""}
                 {best.lowest ? (
-                  <span title="The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.">
+                  <span title={LOWEST_POSSIBLE_RENT}>
                     {" "}
                     · the site’s lowest possible rent for it
                   </span>
@@ -308,11 +309,15 @@ export default function Dashboard() {
                 {mi.kind === "now" ? " · move-in now" : mi.kind === "future" ? ` · move-in ${mi.label}` : ""}
                 {atCompare !== null ? ` · ${compareTerm}-mo ${money(atCompare)}` : ""}
                 {beds === 2 ? ` · ${money(Math.round(u.price / 2))}/person` : ""}
-                {regular
-                  ? ` · regular ${bedsLabel(beds)} from ${money(regular.unit.price)} (${regular.name}${
+                {regular ? (
+                  <>
+                    {` · regular ${bedsLabel(beds)} from ${money(regular.unit.price)} (${regular.name}${
                       regular.unit.unitNumber ? ` #${regular.unit.unitNumber}` : ""
-                    })`
-                  : ""}
+                    }`}
+                    {regular.lowest ? <span title={LOWEST_POSSIBLE_RENT}>, the site’s lowest possible rent for it</span> : null}
+                    )
+                  </>
+                ) : null}
               </span>
             </Link>
           );

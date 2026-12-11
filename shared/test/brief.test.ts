@@ -188,6 +188,21 @@ describe("weekday brief: what the building page says, the digest says too", () =
     });
     expect(briefBuilding({ id: "s", name: "S", history: ok("2026-12-11T18:00:00Z"), rentIsLowest: true }, [0, 2]).rentIsLowest).toBe(true);
     expect(briefBuilding({ id: "s", name: "S", history: failed, rentIsLowest: true }, [0, 2]).rentIsLowest).toBe(true);
+    // Read, with nothing yet to compare its rents against (no focus delta), or never read at all.
+    const firstRead = history({
+      latest: { timestamp: "2026-12-11T18:00:00Z", units: [unit("0213", 0, 2412)] },
+      lastAttempt: { timestamp: "2026-12-11T18:00:00Z", status: "ok" },
+    });
+    expect(briefBuilding({ id: "s", name: "S", history: firstRead, rentIsLowest: true }, [0, 2])).toMatchObject({
+      status: "ok",
+      focusAvailable: 1,
+      rentIsLowest: true,
+    });
+    expect(briefBuilding({ id: "s", name: "S", history: history({}), rentIsLowest: true }, [0, 2])).toMatchObject({
+      status: "missing",
+      rentIsLowest: true,
+    });
+    expect(briefBuilding({ id: "e", name: "E", history: firstRead }, [0, 2])).not.toHaveProperty("rentIsLowest");
     expect(briefBuilding({ id: "e", name: "E", history: ok("2026-12-11T18:00:00Z") }, [0, 2])).not.toHaveProperty("rentIsLowest");
     expect(briefBuilding({ id: "e", name: "E", history: ok("2026-12-11T18:00:00Z"), rentIsLowest: false }, [0, 2])).not.toHaveProperty(
       "rentIsLowest",
