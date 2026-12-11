@@ -139,7 +139,31 @@ export interface SightmapPayload {
     floor_plans: SightmapPlan[];
     units: SightmapUnit[];
     unit_map?: { url?: string };
+    /**
+     * How the property prices its apartments. "revenue_management" (1225 Old
+     * Town): every apartment has its own price for each lease length, and the
+     * per-unit leasing API returns that table. "flat_pricing": ONE price per
+     * apartment, for the one lease length in flat_pricing_lease_term_months.
+     */
+    pricing_strategy?: string | null;
+    /** With flat pricing: the lease length (months) every price is quoted for. */
+    flat_pricing_lease_term_months?: number | null;
+    /** show_term_selector false: the site offers no choice of lease length. */
+    leasing?: { show_term_selector?: boolean | null } | null;
   };
+}
+
+/**
+ * The lease length a flat-pricing feed quotes every apartment's price for —
+ * null unless the feed says it prices that way and names a plausible length.
+ * The site does not print this length next to each price (its feed has
+ * show_lease_term_with_flat_pricing off), but the feed's own setting is what
+ * the price applies to, so it is recorded rather than left as "unknown".
+ */
+export function flatLeaseTerm(data: Pick<SightmapPayload["data"], "pricing_strategy" | "flat_pricing_lease_term_months">): number | null {
+  if (data.pricing_strategy !== "flat_pricing") return null;
+  const months = data.flat_pricing_lease_term_months;
+  return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= 36 ? months : null;
 }
 
 /** Plan names are sometimes serialized JSON junk — clean or fall back. */
@@ -431,11 +455,37 @@ export function parseMarketingPage(html: string): MarketingExtras {
   return { notices, vacantSince, recognised };
 }
 
+/**
+ * The building's own floor-plan page, read for its specials and "vacant
+ * since" dates — only where adapterOptions.marketingPageUrl names one. The
+ * reader understands one kind of page (a Jonah Digital floor-plan page, as on
+ * 1225 Old Town's site); other SightMap buildings' websites are built
+ * differently, and guessing a ".../floorplans/" page there would fetch a 404
+ * and put "the building's own website could not be read" on a building whose
+ * website was never meant to be read. A value that is not an https URL is a
+ * configuration error, said as one.
+ */
+export function marketingPageUrl(building: BuildingConfig): string | null {
+  const value = building.adapterOptions?.["marketingPageUrl"];
+  if (value === undefined) return null;
+  let url: URL | null = null;
+  try {
+    url = typeof value === "string" ? new URL(value) : null;
+  } catch {
+    url = null;
+  }
+  if (!url || url.protocol !== "https:") {
+    throw new Error(`${building.id}: adapterOptions.marketingPageUrl must be an https URL`);
+  }
+  return url.href;
+}
+
 async function fetchMarketingExtras(
   building: BuildingConfig,
   ctx: AdapterContext,
 ): Promise<MarketingExtras | null> {
-  const pageUrl = new URL("floorplans/", building.url).href;
+  const pageUrl = marketingPageUrl(building);
+  if (pageUrl === null) return null;
   try {
     const res = await ctx.fetch(pageUrl);
     if (!res.ok) {
@@ -519,6 +569,18 @@ export const sightmap: Adapter = {
     const extras = await fetchMarketingExtras(building, ctx);
     for (const notice of extras?.notices ?? []) ctx.reportNotice?.(notice);
 
+    // A flat-pricing feed that offers no choice of lease length answers every
+    // unit's lease-table request with one row whose lease length is empty —
+    // the headline price again — so the table is not asked for at all. A
+    // flat-pricing feed that does offer a choice is asked, like any other.
+    const flatTerm = flatLeaseTerm(data);
+    const noTermChoice = flatTerm !== null && data.leasing?.show_term_selector === false;
+    if (noTermChoice) {
+      ctx.log(
+        `the feed prices each apartment for one ${flatTerm}-month lease (flat pricing) and offers no other lease length — no per-unit lease tables to ask for`,
+      );
+    }
+
     const listings: UnitListing[] = [];
     let withTerms = 0;
     let unnamed = 0;
@@ -574,10 +636,11 @@ export const sightmap: Adapter = {
 
       // The lease-term table is quoted for the unit's own earliest move-in
       // day — the feed's date for it; asking without a date returns nothing
-      // for units not yet vacant.
-      const term = parseLeaseTermMonths(u.display_lease_term);
+      // for units not yet vacant. The unit's own lease length wins over the
+      // feed-wide flat-pricing one.
+      const term = parseLeaseTermMonths(u.display_lease_term) ?? flatTerm;
       let table: LeaseTable | null = null;
-      if (!leaseApiRefused) {
+      if (!noTermChoice && !leaseApiRefused) {
         await ctx.pause?.(250);
         try {
           table = await fetchLeaseTable({ ...u, unit_number: unitNumber }, availableOn ?? availableDate, ctx);

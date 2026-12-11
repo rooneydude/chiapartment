@@ -85,7 +85,8 @@
         "defaultFacing": "E"
       },
       "adapterOptions": {
-        "sightmapApiUrl": "https://sightmap.com/app/api/v1/60p7xoklv7n/sightmaps/87594"
+        "sightmapApiUrl": "https://sightmap.com/app/api/v1/60p7xoklv7n/sightmaps/87594",
+        "marketingPageUrl": "https://1225oldtown.com/floorplans/"
       },
       "neighborhood": "Old Town",
       "dataNotes": [

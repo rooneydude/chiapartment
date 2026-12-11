@@ -10,7 +10,14 @@ import {
 } from "../../shared/src/types";
 import { leaseTermsFrom, leo, isWafPage, parseLeoCards, parseLeoInventory, parseLeoPage } from "../src/adapters/leo";
 import { FEE_GUIDE_GAP, oldtownpark, parseOldTownParkPage } from "../src/adapters/oldtownpark";
-import { leasingUrlForDate, parseLeaseTable, parseMarketingPage, sightmap } from "../src/adapters/sightmap";
+import {
+  flatLeaseTerm,
+  leasingUrlForDate,
+  marketingPageUrl,
+  parseLeaseTable,
+  parseMarketingPage,
+  sightmap,
+} from "../src/adapters/sightmap";
 import { announcementBar, extractSsrData, parseSteadFloorplans, stead220 } from "../src/adapters/stead220";
 import { SiteBlockedError, type AdapterContext } from "../src/adapters/types";
 import { makeFixtureFetch } from "../src/fixtures";
@@ -551,6 +558,155 @@ describe("sightmap adapter (lease-term API behaviour)", () => {
       { months: 14, price: 2395 },
     ]);
     expect(parseLeaseTable(null).terms).toEqual([]);
+  });
+});
+
+describe("sightmap adapter (flat pricing: one price per apartment, for one lease length)", () => {
+  // The shape The Sinclair's and Exhibit on Superior's feeds had on 11 Dec
+  // 2026: pricing_strategy "flat_pricing" with a 12-month term, no choice of
+  // lease length, no lease length on the units — and a per-unit leasing API
+  // that answers every unit with one option whose lease_term is null.
+  const API = "https://sightmap.com/app/api/v1/flat/sightmaps/1";
+  const flatBuilding = (adapterOptions: Record<string, unknown> = { sightmapApiUrl: API }) => ({
+    ...buildingById("1225-old-town"),
+    id: "flat-test",
+    url: "https://flat.example/",
+    adapterOptions,
+  });
+  const feed = (over: object = {}, units?: object[]) => ({
+    data: {
+      floors: [],
+      floor_plans: [{ id: "p2", name: "B1", bedroom_count: 2, bathroom_count: 2, bedroom_label: "2 Bed" }],
+      pricing_strategy: "flat_pricing",
+      flat_pricing_lease_term_months: 12,
+      show_lease_term_with_flat_pricing: false,
+      leasing: { provider_type: "template_url", show_date_selector: true, show_term_selector: false },
+      units: units ?? [
+        {
+          id: "u1",
+          unit_number: "0205",
+          floor_id: "f2",
+          floor_plan_id: "p2",
+          price: 3450,
+          area: 821,
+          available_on: "2027-02-21",
+          display_available_on: "Available Feb 21st",
+          display_lease_term: null,
+          total_additional_expenses: [0, 0],
+          leasing_price_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u1?sightmap_id=1&currency_code=USD",
+          leasing_start_dates_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u1/start-dates",
+        },
+        {
+          id: "u2",
+          unit_number: "1401",
+          floor_id: "f14",
+          floor_plan_id: "p2",
+          price: 3750,
+          area: 899,
+          available_on: "2026-11-15",
+          display_available_on: "Available Now",
+          display_lease_term: null,
+          total_additional_expenses: [0, 0],
+          leasing_price_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u2?sightmap_id=1&currency_code=USD",
+          leasing_start_dates_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u2/start-dates",
+        },
+      ],
+      ...over,
+    },
+  });
+  /** What the real leasing API said for #0205 on 11 Dec. */
+  const oneNullOption = (price: number) => ({
+    data: {
+      default_option: 0,
+      options: [{ lease_term: null, display_lease_term: null, price, apply_url: "https://apply.example/x" }],
+    },
+  });
+  const scrapeWith = async (payload: object, building = flatBuilding()) => {
+    const asked: string[] = [];
+    const logs: string[] = [];
+    const gaps: string[] = [];
+    const ctx: AdapterContext = {
+      fetch: (async (input: string | URL | Request) => {
+        const url = String(input);
+        asked.push(url);
+        if (url === API) return new Response(JSON.stringify(payload));
+        if (url.includes("/start-dates")) return new Response(JSON.stringify({ data: ["2027-02-21", "2027-02-22"] }));
+        if (url.includes("/leasing/")) return new Response(JSON.stringify(oneNullOption(url.includes("/u1?") ? 3450 : 3750)));
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+      log: (m) => logs.push(m),
+      now: () => CAPTURED,
+      reportGap: (t) => gaps.push(t),
+    };
+    const listings = await sightmap.scrape(building, ctx);
+    for (const l of listings) UnitListingSchema.parse(l);
+    return { listings, asked, logs, gaps };
+  };
+
+  it("records the feed's 12-month term on every price and asks for no lease tables it cannot have", async () => {
+    const { listings, asked, logs, gaps } = await scrapeWith(feed());
+    // One request: the feed. No per-unit lease tables (one empty-term row
+    // each, plus the start-dates retry — 4 to 6 wasted requests here, 30+ a
+    // day for a real building), and no guessed "/floorplans/" page.
+    expect(asked).toEqual([API]);
+    expect(gaps).toEqual([]);
+    expect(listings).toHaveLength(2);
+    for (const l of listings) {
+      expect(l.leaseTermMonths).toBe(12);
+      expect(l.leaseTerms).toBeUndefined();
+      expect(l.url).toBe("https://flat.example/");
+      expect(l.monthlyFees).toBeUndefined(); // [0, 0] is "no required fees", not a $0–$0 range
+    }
+    expect(listings.map((l) => [l.unitNumber, l.price, l.availableDate, l.availableNow])).toEqual([
+      ["0205", 3450, "2027-02-21", false],
+      ["1401", 3750, "2026-11-15", true],
+    ]);
+    expect(logs.filter((m) => m.includes("one 12-month lease (flat pricing)"))).toHaveLength(1);
+    expect(logs.some((m) => m.includes("empty table"))).toBe(false);
+  });
+
+  it("still asks for lease tables when a flat-pricing feed lets the renter choose a lease length", async () => {
+    const { listings, asked, logs } = await scrapeWith(feed({ leasing: { show_term_selector: true } }));
+    // Asked, found the one empty-term row, asked for the start dates, asked again — and said so.
+    expect(asked.filter((u) => u.includes("/leasing/") && !u.includes("/start-dates")).length).toBeGreaterThanOrEqual(2);
+    expect(listings.every((l) => l.leaseTermMonths === 12 && l.leaseTerms === undefined)).toBe(true);
+    expect(logs.some((m) => m.includes("the site returned an empty table"))).toBe(true);
+    expect(logs.some((m) => m.includes("flat pricing"))).toBe(false);
+  });
+
+  it("asks as before when the feed does not say whether a lease length can be chosen", async () => {
+    const { asked } = await scrapeWith(feed({ leasing: undefined }));
+    expect(asked.some((u) => u.includes("/leasing/"))).toBe(true);
+  });
+
+  it("lets a unit's own lease length win over the feed-wide one", async () => {
+    const base = feed().data.units as Array<Record<string, unknown>>;
+    const { listings } = await scrapeWith(feed({}, [{ ...base[0]!, display_lease_term: "6 Months" }, base[1]!]));
+    expect(listings.map((l) => l.leaseTermMonths)).toEqual([6, 12]);
+  });
+
+  it("records no lease length for a feed that prices any other way, or names no plausible length", () => {
+    expect(flatLeaseTerm({ pricing_strategy: "flat_pricing", flat_pricing_lease_term_months: 12 })).toBe(12);
+    expect(flatLeaseTerm({ pricing_strategy: "revenue_management", flat_pricing_lease_term_months: 12 })).toBeNull();
+    expect(flatLeaseTerm({ pricing_strategy: null, flat_pricing_lease_term_months: 12 })).toBeNull();
+    for (const months of [0, 37, 12.5, null, undefined, "12" as unknown as number]) {
+      expect(flatLeaseTerm({ pricing_strategy: "flat_pricing", flat_pricing_lease_term_months: months })).toBeNull();
+    }
+  });
+
+  it("reads a building's own website only where its config names the page", async () => {
+    // 1225 Old Town names its floor-plan page and is read as before.
+    expect(marketingPageUrl(buildingById("1225-old-town"))).toBe("https://1225oldtown.com/floorplans/");
+    expect(marketingPageUrl(flatBuilding())).toBeNull();
+    const named = await scrapeWith(feed(), flatBuilding({ sightmapApiUrl: API, marketingPageUrl: "https://flat.example/plans/" }));
+    expect(named.asked).toEqual([API, "https://flat.example/plans/"]);
+    // That page answered 404 here: said as a gap, like any page that is named and not read.
+    expect(named.gaps).toHaveLength(1);
+    for (const bad of ["http://flat.example/plans/", "plans/", 42]) {
+      expect(() => marketingPageUrl(flatBuilding({ sightmapApiUrl: API, marketingPageUrl: bad }))).toThrow(
+        /marketingPageUrl must be an https URL/,
+      );
+    }
   });
 });
 
