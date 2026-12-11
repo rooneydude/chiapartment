@@ -12,6 +12,7 @@ import {
   type SkylineCollection,
   type SkylineFeature,
 } from "../src/types";
+import { inBand, pointsOut } from "./helpers/band";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const config = BuildingsConfigSchema.parse(JSON.parse(readFileSync(join(ROOT, "buildings.json"), "utf8")));
@@ -275,22 +276,39 @@ describe("the city around a tower", () => {
     for (const p of leo.ring) expect(leo.groundRing.some((q) => q[0] === p[0] && q[1] === p[1])).toBe(true);
   });
 
-  it("draws the halo 5 m wide round the building, never out across its neighbours", () => {
+  it("draws the halo 5 m wide round the building and its base", () => {
     for (const b of config.buildings) {
       const s = resolveSite(b, config.buildings, skyline);
       const parts = [s.ring, ...(s.outline.base ? [s.outline.base.ring] : [])];
+      /** How far a point lies from the tower or its base: 0 on or in either. */
+      const fromBuilding = (p: Vec2) => Math.min(...parts.map((r) => outsideBy(p, r)));
       const band = bandRound(s.groundRing, 5);
       expect(band.inner, b.id).toEqual(normalizeRing(s.groundRing));
       expect(isSimpleRing(band.outer), b.id).toBe(true);
+      // Its edge, every 5 cm of it, runs 5 m out from the tower or its base: less a chord's sag round a corner's
+      // arc (4 cm), and give or take the few millimetres a wall moved where the two were joined.
+      const edge = band.outer.flatMap((a, i) => {
+        const c = band.outer[(i + 1) % band.outer.length]!;
+        const steps = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / 0.05));
+        return Array.from({ length: steps }, (_, k): Vec2 => [a[0] + ((c[0] - a[0]) * k) / steps, a[1] + ((c[1] - a[1]) * k) / steps]);
+      });
+      const reach = edge.map(fromBuilding);
+      expect(Math.min(...reach), b.id).toBeGreaterThan(4.95);
+      expect(Math.max(...reach), b.id).toBeLessThan(5.01);
+      // It covers the ground 4.7 m out from every wall of the tower and its base and round every outside corner,
+      // wherever that ground is clear of both (by half a metre: joining them can move a wall by up to 25 cm).
+      const out = parts.flatMap((r) => pointsOut(r, 4.7)).filter((p) => fromBuilding(p) >= 0.5);
+      expect(out.length, b.id).toBeGreaterThan(100);
+      for (const p of out) expect(inBand(band, p), `${b.id}: ${p[0].toFixed(1)}, ${p[1].toFixed(1)}`).toBe(true);
       // Sampled every 0.5 m, every point of the halo is within 5 m of the tower or its base.
       const [xs, ys] = [band.outer.map((p) => p[0]), band.outer.map((p) => p[1])];
       let farthest = 0;
       for (let x = Math.min(...xs) + 0.25; x < Math.max(...xs); x += 0.5)
         for (let y = Math.min(...ys) + 0.25; y < Math.max(...ys); y += 0.5) {
-          if (!pointInRing([x, y], band.outer) || pointInRing([x, y], band.inner)) continue;
-          farthest = Math.max(farthest, Math.min(...parts.map((r) => outsideBy([x, y], r))));
+          if (!inBand(band, [x, y])) continue;
+          farthest = Math.max(farthest, fromBuilding([x, y]));
         }
-      expect(farthest, b.id).toBeLessThan(5.05);
+      expect(farthest, b.id).toBeLessThan(5.01);
     }
   });
 
@@ -328,7 +346,12 @@ describe("the city around a tower", () => {
       geometry: { ...geometry, footprint: corners.map(([x, y]) => projector.fromLocal(x, y)) },
     });
     const all = config.buildings.map((b) => (b.id === "the-leo" ? footprintOnly : b));
-    const leoIn = (s: ReturnType<typeof resolveSite>) => s.tracked.find((t) => t.building.id === "the-leo");
+    /** The Leo as a scene lists it among its towers: once, for every tower listed is drawn. */
+    const leoIn = (s: ReturnType<typeof resolveSite>) => {
+      const listed = s.tracked.filter((t) => t.building.id === "the-leo");
+      expect(listed, s.building.id).toHaveLength(1);
+      return listed[0]!;
+    };
     /** How far apart a ring's corners and OSM's corners of the Leo are, at worst, either way round. */
     const offOsm = (ring: Vec2[]): number => {
       const apart = (from: Vec2[], to: Vec2[]) =>
@@ -338,24 +361,29 @@ describe("the city around a tower", () => {
 
     // Its address lies in an OSM outline the skyline tags as its own: that block is not drawn beside it,
     // and the tower stands on its footprint, on OSM's corners.
-    expect(offOsm(resolveSite(footprintOnly, all, skyline).ring)).toBeLessThan(0.5);
+    expect(offOsm(resolveSite(footprintOnly, all, skyline).ring)).toBeLessThan(1e-6);
     for (const page of [footprintOnly, building("1225-old-town")]) {
       const s = resolveSite(page, all, skyline);
       expect(s.cityFeatures.some((f) => isBuildingFeature(f) && f.properties.osmId === LEO_WAY), page.id).toBe(false);
-      expect(leoIn(s)?.outline.source, page.id).toBe("footprint");
-      expect(offOsm(leoIn(s)!.outline.ring), page.id).toBeLessThan(0.5);
+      expect(leoIn(s).outline.source, page.id).toBe("footprint");
+      expect(offOsm(leoIn(s).outline.ring), page.id).toBeLessThan(1e-6);
       expect(s.trackedOsmIds.has(LEO_WAY), page.id).toBe(true);
     }
 
-    // No OSM outline at all (a tower OSM does not have yet): drawn in the other scenes all the same, on its footprint.
+    // No OSM outline at all (a tower OSM does not have yet): on its footprint all the same, in its own scene and in
+    // the others.
     const withoutIt: SkylineCollection = {
       ...skyline,
       features: skyline.features.filter((f) => !(isBuildingFeature(f) && f.properties.osmId === LEO_WAY)),
     };
+    const own = resolveSite(footprintOnly, all, withoutIt);
+    expect(own.outline).toMatchObject({ source: "footprint", feature: null, base: null });
+    expect(offOsm(own.ring)).toBeLessThan(1e-6);
+    expect(leoIn(own).outline.ring).toEqual(own.ring);
     const elsewhere = resolveSite(building("1225-old-town"), all, withoutIt);
-    expect(leoIn(elsewhere)?.outline).toMatchObject({ source: "footprint", feature: null, base: null });
-    expect(offOsm(leoIn(elsewhere)!.outline.ring)).toBeLessThan(0.5);
-    expect(leoIn(elsewhere)?.height).toBe(configuredHeight(leo));
+    expect(leoIn(elsewhere).outline).toMatchObject({ source: "footprint", feature: null, base: null });
+    expect(offOsm(leoIn(elsewhere).outline.ring)).toBeLessThan(1e-6);
+    expect(leoIn(elsewhere).height).toBe(configuredHeight(leo));
     // Stead 220 stands on a box at its address, a guess: not drawn in another building's scene.
     expect(elsewhere.tracked.some((t) => t.building.id === "stead-220")).toBe(false);
   });

@@ -18,6 +18,7 @@ import {
   type Vec2,
 } from "../src/placement";
 import { BuildingGeometrySchema, UnitMappingSchema } from "../src/types";
+import { inBand, pointsOut } from "./helpers/band";
 
 const square: Vec2[] = [
   [0, 0],
@@ -349,7 +350,9 @@ describe("outlines joined, and a band round an outline", () => {
   });
 
   it("bands a recess where pushing each edge out on its own would fold the band over itself", () => {
-    // Old Town Park's second building (OSM, plan metres): its north-west corner steps in by 4 m, 8 m deep.
+    // Old Town Park's second building (OSM, plan metres): its north-west corner is cut away, 8.5 m by 8 m. The step's
+    // floor is drawn in two pieces, and the first, 4 m long, is shorter than the band is wide: with each edge pushed
+    // out on its own, that piece runs backwards, folding the band over itself.
     const stepped: Vec2[] = [
       [373.4, 383.2],
       [362.5, 383],
@@ -368,6 +371,10 @@ describe("outlines joined, and a band round an outline", () => {
     expect(band.inner).toEqual(normalizeRing(stepped));
     expect(isSimpleRing(band.outer)).toBe(true);
     expect(Math.max(...bandPoints(band, 0.5).map((p) => fromEdge(p, stepped)))).toBeLessThan(5 + 1e-9);
+    // It covers the ground 4.7 m out from every wall, the step's short pieces too, and round every outside corner.
+    const out = pointsOut(stepped, 4.7).filter((p) => !pointInRing(p, stepped) && fromEdge(p, stepped) > 0.01);
+    expect(out.length).toBeGreaterThan(400);
+    for (const p of out) expect(inBand(band, p), `${p}`).toBe(true);
   });
 
   it("keeps the band's edge 5 m out to within a few centimetres where a step is about as deep as the band", () => {
@@ -419,5 +426,9 @@ describe("outlines joined, and a band round an outline", () => {
     expect(pointInRing([30, 30], band.gaps[0]!)).toBe(true);
     expect(pointInRing([30, 30], band.outer)).toBe(true);
     expect(Math.max(...bandPoints(band, 0.5).map((p) => fromEdge(p, u)))).toBeLessThan(5 + 1e-9);
+    // It covers the ground 4.7 m out from every wall, the courtyard's included, and round every outside corner.
+    const out = pointsOut(u, 4.7).filter((p) => !pointInRing(p, u) && fromEdge(p, u) > 0.01);
+    expect(out.some((p) => p[0] > 10 && p[0] < 50 && p[1] > 10 && p[1] < 50)).toBe(true);
+    for (const p of out) expect(inBand(band, p), `${p}`).toBe(true);
   });
 });
