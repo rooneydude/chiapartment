@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bandRound, isSimpleRing, normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
+import { makeProjector } from "../src/geo";
 import { configuredHeight, resolveSite, towerOutline } from "../src/site";
 import {
   BuildingConfigSchema,
@@ -304,23 +305,37 @@ describe("the city around a tower", () => {
     expect(sinclair.height).toBe(5 + 35 * 3.1);
   });
 
-  it("draws a tower given only its own outline once, in its own scene and in the others", () => {
-    // The Leo given its own outline and no OSM way to stand on (allowed: "the building's only outline").
+  it("draws a tower given only its own outline once, where it stands, in its own scene and in the others", () => {
+    // The Leo given its own outline and no OSM way to stand on (allowed: "the building's only outline"):
+    // OSM's corners of it, written as a footprint is, in [lon, lat].
     const leo = building("the-leo");
     const LEO_WAY = 210680449;
     const lot = skyline.features.filter(isBuildingFeature).find((f) => f.properties.osmId === LEO_WAY)!;
     expect(lot.properties.trackedId).toBe("the-leo");
+    const corners = lot.geometry.coordinates[0]!.slice(0, -1) as Vec2[];
+    const projector = makeProjector(skyline.meta.origin);
     const { osmWayId: _way, ...geometry } = leo.geometry;
-    const footprint = lot.geometry.coordinates[0]!.slice(0, -1) as [number, number][];
-    const footprintOnly = { ...leo, geometry: { ...geometry, footprint } };
+    const footprintOnly = BuildingConfigSchema.parse({
+      ...leo,
+      geometry: { ...geometry, footprint: corners.map(([x, y]) => projector.fromLocal(x, y)) },
+    });
     const all = config.buildings.map((b) => (b.id === "the-leo" ? footprintOnly : b));
     const leoIn = (s: ReturnType<typeof resolveSite>) => s.tracked.find((t) => t.building.id === "the-leo");
+    /** How far apart a ring's corners and OSM's corners of the Leo are, at worst, either way round. */
+    const offOsm = (ring: Vec2[]): number => {
+      const apart = (from: Vec2[], to: Vec2[]) =>
+        Math.max(...from.map((p) => Math.min(...to.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])))));
+      return Math.max(apart(ring, corners), apart(corners, ring));
+    };
 
-    // Its address lies in an OSM outline the skyline tags as its own: that block is not drawn beside it.
+    // Its address lies in an OSM outline the skyline tags as its own: that block is not drawn beside it,
+    // and the tower stands on its footprint, on OSM's corners.
+    expect(offOsm(resolveSite(footprintOnly, all, skyline).ring)).toBeLessThan(0.5);
     for (const page of [footprintOnly, building("1225-old-town")]) {
       const s = resolveSite(page, all, skyline);
       expect(s.cityFeatures.some((f) => isBuildingFeature(f) && f.properties.osmId === LEO_WAY), page.id).toBe(false);
       expect(leoIn(s)?.outline.source, page.id).toBe("footprint");
+      expect(offOsm(leoIn(s)!.outline.ring), page.id).toBeLessThan(0.5);
       expect(s.trackedOsmIds.has(LEO_WAY), page.id).toBe(true);
     }
 
@@ -331,7 +346,7 @@ describe("the city around a tower", () => {
     };
     const elsewhere = resolveSite(building("1225-old-town"), all, withoutIt);
     expect(leoIn(elsewhere)?.outline).toMatchObject({ source: "footprint", feature: null, base: null });
-    expect(leoIn(elsewhere)?.outline.ring).toEqual(towerOutline(footprintOnly, withoutIt).ring);
+    expect(offOsm(leoIn(elsewhere)!.outline.ring)).toBeLessThan(0.5);
     expect(leoIn(elsewhere)?.height).toBe(configuredHeight(leo));
     // Stead 220 stands on a box at its address, a guess: not drawn in another building's scene.
     expect(elsewhere.tracked.some((t) => t.building.id === "stead-220")).toBe(false);
