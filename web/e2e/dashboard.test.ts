@@ -931,6 +931,19 @@ describe("a building's page", () => {
     await page.getByLabel("Highest floor").fill("10"); // the lowest above the highest
     expect(await say(page, ".panel-title .hint")).toContain(noFloor);
     expect(await say(page, ".panel-title .hint")).not.toContain("only because");
+    await page.getByLabel("Lowest floor").fill("0");
+    await page.getByLabel("Highest floor").fill("0"); // below the first floor
+    expect(await say(page, ".panel-title .hint")).toContain(noFloor);
+    // Floors are whole numbers: from 1.5 up takes in floors 2 to 29, where a floor plan may be…
+    await page.getByLabel("Lowest floor").fill("1.5");
+    await page.getByLabel("Highest floor").fill("");
+    expect(await page.locator("table.units tbody tr:not(.detail-row)").count()).toBe(1);
+    expect(await say(page, ".panel-title .hint")).toContain(
+      "1 of 3 — 2 hidden by the filters above (2 of them only because no floor is known for them)",
+    );
+    // …and 1.5 to 1.7 takes in none.
+    await page.getByLabel("Highest floor").fill("1.7");
+    expect(await say(page, ".panel-title .hint")).toContain(noFloor);
     await context.close();
   });
 
@@ -1067,6 +1080,52 @@ describe("the 3D view", () => {
       const relit = await comparePictures(page, night, noon);
       expect(afternoon).toBeGreaterThan(relit.brightnessA * 1.5);
       expect(relit.brightnessB).toBeGreaterThan(relit.brightnessA * 1.5);
+      expect(errors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      await context.close();
+    } finally {
+      await webgl.close();
+    }
+  });
+
+  it("rings the whole floors a floor filter takes in, and nothing where it takes in none", async () => {
+    const webgl = await launch(true);
+    try {
+      // The Leo stands on no podium, so a band round its lowest floors is in view.
+      const { page, context, errors, consoleErrors } = await openApp(webgl, site.origin, ordinaryData, { route: "/b/the-leo" });
+      await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
+      await expect.poll(() => page.locator(".scene-overlay .scene-time").count(), { timeout: 60_000 }).toBe(1);
+      // No listing is a three-bedroom: with that filter there are no marks, and the picture is the city alone.
+      await page.locator(".chip", { hasText: "All beds" }).click();
+      await page.locator(".chip", { hasText: "3+ BR" }).click();
+      expect(await say(page, "table.units tbody")).toBe("No listings match the current filters.");
+      await page.mouse.move(4, 4);
+      const bare = await scenePictureAtRest(page);
+      const floors = async (lowest: string, highest: string): Promise<string> => {
+        await page.getByLabel("Lowest floor").fill(lowest);
+        await page.getByLabel("Highest floor").fill(highest);
+        return scenePictureAtRest(page);
+      };
+      const changedFrom = async (picture: string): Promise<number> => (await comparePictures(page, picture, await scenePicture(page))).changed;
+      // Each range that takes in none of its 21 floors is set from one that rings a floor, so the band has to go.
+      for (const [lowest, highest] of [
+        ["22", ""], // past the top
+        ["22", "25"], // above the top
+        ["0", "0"], // below the first floor
+        ["1.5", "1.7"], // between two floors
+        ["12", "10"], // the lowest above the highest
+      ] as const) {
+        await floors("5", "5");
+        await expect.poll(() => changedFrom(bare), { timeout: 20_000, message: "the band round floor 5" }).toBeGreaterThan(200);
+        await page.getByLabel("Lowest floor").fill(lowest);
+        await page.getByLabel("Highest floor").fill(highest);
+        await expect.poll(() => changedFrom(bare), { timeout: 20_000, message: `floors ${lowest} to ${highest || "the top"}` }).toBe(0);
+      }
+      // From 1.5 up is from floor 2 up: the band starts where floor 2 does, not halfway up floor 1.
+      const fromTwo = await floors("2", "");
+      expect((await comparePictures(page, bare, fromTwo)).changed).toBeGreaterThan(200);
+      await floors("1.5", "");
+      await expect.poll(() => changedFrom(fromTwo), { timeout: 20_000, message: "floors 1.5 up, against 2 up" }).toBe(0);
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
       await context.close();

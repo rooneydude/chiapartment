@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { listingKey } from "../../../shared/src/delta";
 import { startInForce } from "../../../shared/src/leaseStart";
 import { leaseTermTable, omittedAsListings } from "../../../shared/src/listing";
-import { parseUnitNumber } from "../../../shared/src/parse";
+import { floorsInRange, parseUnitNumber } from "../../../shared/src/parse";
 import { chicagoDate } from "../../../shared/src/time";
 import {
   UnitMappingSchema,
@@ -104,10 +104,10 @@ export default function BuildingPage() {
   const asOf = history?.latest?.timestamp ?? null;
 
   const buildingFloors = building?.geometry.floors ?? null;
-  // Whether the floor filter takes in a floor of the building: typed past the top floor, or
-  // with the lowest above the highest, it takes in none, and no listing could show.
-  const floorRangeTakesInAFloor =
-    buildingFloors === null || Math.max(floorMin ?? 1, 1) <= Math.min(floorMax ?? buildingFloors, buildingFloors);
+  // Whether the floor filter takes in a floor of the building: typed past the top floor, below
+  // the first, between two floors (1.5 to 1.7) or with the lowest above the highest, it takes in
+  // none, and no listing could show.
+  const floorRangeTakesInAFloor = buildingFloors === null || floorsInRange(floorMin, floorMax, buildingFloors) !== null;
   const { filteredUnits, hiddenWithoutFloor } = useMemo(() => {
     const units = history?.latest?.units ?? [];
     /**

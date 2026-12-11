@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { floorName, parseAvailableDate, parseLeaseTermMonths, parseUnitNumber, stackFromPlan } from "../src/parse";
+import { floorName, floorsInRange, parseAvailableDate, parseLeaseTermMonths, parseUnitNumber, stackFromPlan } from "../src/parse";
 import { UnitMappingSchema } from "../src/types";
 
 const floorPrefix = UnitMappingSchema.parse({ scheme: "floor-prefix" });
@@ -74,6 +74,46 @@ describe("parseUnitNumber (floors the building names)", () => {
     }
     expect(UnitMappingSchema.safeParse({ namedFloors: { "4M": 0 } }).success).toBe(false);
     expect(UnitMappingSchema.safeParse({ namedFloors: { "4M": 5, PH: 40, M2: 3 } }).success).toBe(true);
+  });
+});
+
+describe("floorsInRange", () => {
+  // Stead 220: 29 floors.
+  it("takes in the whole floors from the lowest to the highest, either end left open", () => {
+    expect(floorsInRange(null, null, 29)).toEqual({ from: 1, to: 29 });
+    expect(floorsInRange(5, 5, 29)).toEqual({ from: 5, to: 5 });
+    expect(floorsInRange(20, null, 29)).toEqual({ from: 20, to: 29 });
+    expect(floorsInRange(null, 3, 29)).toEqual({ from: 1, to: 3 });
+  });
+
+  it("keeps to the building's floors, 1 to the top", () => {
+    expect(floorsInRange(20, 40, 29)).toEqual({ from: 20, to: 29 });
+    expect(floorsInRange(0, 2, 29)).toEqual({ from: 1, to: 2 });
+    expect(floorsInRange(-3, null, 29)).toEqual({ from: 1, to: 29 });
+    expect(floorsInRange(29, 29, 29)).toEqual({ from: 29, to: 29 });
+  });
+
+  it("counts a floor only where the range takes in all of its number: 1.5 up starts at 2", () => {
+    expect(floorsInRange(1.5, null, 29)).toEqual({ from: 2, to: 29 });
+    expect(floorsInRange(null, 3.9, 29)).toEqual({ from: 1, to: 3 });
+    expect(floorsInRange(1.5, 2.5, 29)).toEqual({ from: 2, to: 2 });
+  });
+
+  it("takes in none between two floors, wholly below the first or above the top, or upside down", () => {
+    for (const [lowest, highest] of [
+      [1.5, 1.7],
+      [0.2, 0.9],
+      [0, 0],
+      [-5, -1],
+      [30, null],
+      [30, 35],
+      [29.5, null],
+      [null, 0],
+      [25, 10],
+      [3, 2.9],
+    ] as [number | null, number | null][]) {
+      expect(floorsInRange(lowest, highest, 29), `${lowest} to ${highest}`).toBeNull();
+    }
   });
 });
 

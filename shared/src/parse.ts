@@ -16,6 +16,22 @@ export function floorName(parsed: ParsedUnit): string | null {
 }
 
 /**
+ * The floors of a building with `floors` storeys (1 to `floors`) that a floor filter takes in:
+ * from `lowest` up to `highest`, either left open (null). Floors are whole numbers, so a range
+ * between two of them (1.5 to 1.7) takes in none, as does one wholly below the first floor or
+ * above the top, or with the lowest above the highest: null then.
+ */
+export function floorsInRange(
+  lowest: number | null,
+  highest: number | null,
+  floors: number,
+): { from: number; to: number } | null {
+  const from = Math.max(Math.ceil(lowest ?? 1), 1);
+  const to = Math.min(Math.floor(highest ?? floors), floors);
+  return from <= to ? { from, to } : null;
+}
+
+/**
  * A unit number on a floor the building names with letters (mapping.namedFloors):
  * "04M01" with stackDigits=2 → the floor named "4M", stack "01".
  */

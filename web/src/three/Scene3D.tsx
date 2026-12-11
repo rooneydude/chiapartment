@@ -13,7 +13,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { makeProjector } from "../../../shared/src/geo";
-import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
+import { floorsInRange, parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
 import {
   facadeParam,
   offsetRing,
@@ -335,8 +335,12 @@ function SceneContent({
   const filterSlabGeometry = useDisposable(() => {
     if (floorMin === null && floorMax === null) return null;
     if (placement) return null; // selected-unit slab wins
-    const lo = floorMin ?? 1;
-    const hi = floorMax ?? g.floors;
+    // The band covers the floors the filter takes in, as the table counts them: where it takes in
+    // none (past the top, below the first, between two floors, or the lowest above the highest),
+    // there is nothing to ring.
+    const floors = floorsInRange(floorMin, floorMax, g.floors);
+    if (floors === null) return null;
+    const { from: lo, to: hi } = floors;
     const floorBottom = (floor: number) => g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
     const parts = [extrudeRing(bandRing, floorBottom(lo), floorBottom(hi + 1))];
     // …and round the base, on each run of the floors where it holds apartments.
