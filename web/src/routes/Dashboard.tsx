@@ -468,7 +468,7 @@ export default function Dashboard() {
                 {nextFuture ? ` · next ${nextFuture.label}` : ""}
                 {undated > 0 && undated < units.length ? ` · ${undated} without a date` : ""}
                 {terms.length > 0
-                  ? ` · ${terms.length === 1 ? `${terms[0]}-mo` : `${terms[0]}–${terms[terms.length - 1]}-mo`} leases advertised`
+                  ? ` · rents quoted for ${terms.length === 1 ? `${terms[0]}-mo` : `${terms[0]}–${terms[terms.length - 1]}-mo`} leases`
                   : ""}
               </div>
             )}

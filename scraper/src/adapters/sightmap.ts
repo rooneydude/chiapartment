@@ -160,7 +160,11 @@ export interface SightmapPayload {
     pricing_strategy?: string | null;
     /** With flat pricing: the lease length (months) every price is quoted for. */
     flat_pricing_lease_term_months?: number | null;
-    /** show_term_selector false: the site offers no choice of lease length. */
+    /**
+     * show_term_selector false: the site shows no lease-length picker. (The
+     * Sinclair's site still says the lease length and move-in date change the
+     * cost, and prices them only in its application portal.)
+     */
     leasing?: { show_term_selector?: boolean | null } | null;
   };
 }
@@ -597,15 +601,15 @@ export const sightmap: Adapter = {
     /** Units whose feed figure for the charges differs from the fee page's. */
     const feeDisagree: string[] = [];
 
-    // A flat-pricing feed that offers no choice of lease length answers every
-    // unit's lease-table request with one row whose lease length is empty —
-    // the headline price again — so the table is not asked for at all. A
-    // flat-pricing feed that does offer a choice is asked, like any other.
+    // A flat-pricing feed with no lease-length picker answers every unit's
+    // lease-table request with one row whose lease length is empty — the
+    // headline price again — so the table is not asked for at all. A
+    // flat-pricing feed that does show a picker is asked, like any other.
     const flatTerm = flatLeaseTerm(data);
     const noTermChoice = flatTerm !== null && data.leasing?.show_term_selector === false;
     if (noTermChoice) {
       ctx.log(
-        `the feed prices each apartment for one ${flatTerm}-month lease (flat pricing) and offers no other lease length — no per-unit lease tables to ask for`,
+        `the feed prices each apartment for one ${flatTerm}-month lease (flat pricing) and shows no lease-length picker — no per-unit lease tables to ask for`,
       );
     }
 
@@ -720,9 +724,16 @@ export const sightmap: Adapter = {
         }
       }
       const unpriced = unpricedMonthlyCharges(u);
-      // "Convertible" plans are filed as studios by the site; keep the label.
-      const planType = /convertible/i.test(`${plan.filter_label ?? ""} ${plan.name}`)
-        ? "Convertible"
+      // "Convertible" plans are filed as studios by the site; keep the label,
+      // and the junior kind as such: Exhibit files its smaller convertibles
+      // under "Junior Convertible", a plan of their own with a lower fee on
+      // its Fees page than its one "Convertible". (1225's "bhre1.1
+      // Convertible" is a plain one.)
+      const kindText = `${plan.filter_label ?? ""} ${plan.name}`;
+      const planType = /convertible/i.test(kindText)
+        ? /\b(?:junior|jr\.?)\s*convertible/i.test(kindText)
+          ? "Junior Convertible"
+          : "Convertible"
         : undefined;
       const since = availableNow ? extras?.vacantSince.get(u.id) : undefined;
       const baths = typeof plan.bathroom_count === "number" && plan.bathroom_count > 0 ? plan.bathroom_count : null;

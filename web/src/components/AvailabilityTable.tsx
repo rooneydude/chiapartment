@@ -302,7 +302,7 @@ function UnitDetail({
               ? `This snapshot was taken the old way: ${money(u.price)} is the cheapest rent the site offered for a lease of 14 months or less${u.leaseTermMonths != null ? ` (here ${u.leaseTermMonths} months)` : ""}, which can be more than the rent it advertised. The advertised rent and the other lease lengths were not recorded; the next refresh records them.`
               : u.leaseTermMonths != null
                 ? publishes?.leaseTable === false
-                  ? `The site quotes ${money(u.price)} for ${monthLease(u.leaseTermMonths)} and publishes no other lease lengths.`
+                  ? `${money(u.price)} is the building's price for ${monthLease(u.leaseTermMonths)}, the lease length its pricing quotes; it publishes no prices for other lease lengths.`
                   : `The site quotes ${money(u.price)} for ${monthLease(u.leaseTermMonths)}. Its prices for other lease lengths were not recorded in this snapshot.`
                 : publishes?.leaseLength !== false
                   ? "No lease length was recorded for this price in this snapshot."

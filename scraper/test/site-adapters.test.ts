@@ -825,8 +825,13 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       "2703": "03 Studio East City View",
       "3203": "Junior Convertible",
     });
-    // "Junior Convertible" plans, filed as studios, keep the convertible label.
-    expect(listings.filter((l) => l.planType === "Convertible").map((l) => l.unitNumber)).toEqual(["0910", "3203"]);
+    // "Junior Convertible" plans, filed as studios, keep their own label — the
+    // Fees page prices a Jr. Convertible apart from a Convertible. 0910's name
+    // says only "Convertible"; the feed files it as a Junior Convertible.
+    expect(listings.filter((l) => /convertible/i.test(l.planType ?? "")).map((l) => [l.unitNumber, l.planType])).toEqual([
+      ["0910", "Junior Convertible"],
+      ["3203", "Junior Convertible"],
+    ]);
     // The required monthly charges (utility bundle + Zentro internet) from the
     // Fees page, by floor plan. 0910 is "10 Convertible N" by name, but the
     // feed files it as a Junior Convertible, and at 478 sq ft it is one.
@@ -1059,6 +1064,7 @@ describe("sightmap adapter (rows that are not ordinary units)", () => {
     // The real payload carries this placeholder: no label, no bathrooms.
     { id: "tmp", name: "TEMP", bedroom_count: 0, bathroom_count: 0, bedroom_label: null, filter_label: "Coming Soon" },
     { id: "cv", name: '{"name":"bhre1.1 Convertible ","provider_id":"28"}', bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio", filter_label: "bhre1.1 Convertible" },
+    { id: "jcv", name: "Jr. Convertible C", bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio", filter_label: null },
   ];
   const u = (over: object) => ({
     id: "u1",
@@ -1119,10 +1125,15 @@ describe("sightmap adapter (rows that are not ordinary units)", () => {
   });
 
   it("labels convertible plans, which the site files under studios", async () => {
-    const { listings } = await scrape([u({ floor_plan_id: "cv" }), u({ id: "u2", unit_number: "0902" })]);
+    const { listings } = await scrape([
+      u({ floor_plan_id: "cv" }),
+      u({ id: "u2", unit_number: "0902" }),
+      u({ id: "u3", unit_number: "0903", floor_plan_id: "jcv" }),
+    ]);
     expect(listings.map((l) => [l.unitNumber, l.beds, l.planType])).toEqual([
       ["0901", 0, "Convertible"],
       ["0902", 0, undefined],
+      ["0903", 0, "Junior Convertible"],
     ]);
   });
 

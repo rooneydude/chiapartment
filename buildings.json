@@ -525,7 +525,7 @@
       "neighborhood": "Gold Coast",
       "dataNotes": [
         "Per apartment, from the building's SightMap feed (the map on its floor-plans page): the rent, the move-in date, the floor plan and square footage, and the mandatory monthly fees.",
-        "Every price is for a 12-month lease. The building sets one price per apartment for one lease length (its feed's flat-pricing setting) and offers no choice of lease length, so there is no table of other lease lengths.",
+        "Each price is the one the building's feed sets for a 12-month lease, the lease length its flat pricing quotes (the site itself prints no lease length beside it). The site calls the rent shown the lowest possible for the apartment and says the move-in date and the lease length change the monthly cost; prices for other lease lengths and move-in dates are given only in its application portal, so there is no table of them here.",
         "The Rent column here is base rent. The building also requires a utility bundle ($120–$220 a month in its feed), electricity billed by a third party and renter's insurance; a row's detail adds up the charges with amounts and names the others."
       ],
       "publishes": {"leaseLength": true, "leaseTable": false, "moveInDate": true, "sqft": true}

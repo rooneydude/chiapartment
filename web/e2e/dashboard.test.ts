@@ -153,7 +153,7 @@ const ordinary: [string, Run][] = [
           unit("0910", 0, 2375, {
             sqft: 478,
             floorplanName: "10 Convertible N",
-            planType: "Convertible",
+            planType: "Junior Convertible",
             leaseTermMonths: 12,
             availableDate: "2027-01-12",
             monthlyFees: { min: 170, max: 170 },
@@ -649,6 +649,11 @@ describe("a building's page", () => {
     expect(detail).toContain(
       "Also required every month, and not in that sum: Renter Provided Liability Insurance: Varies; Utility - Electric Service: 3rd Party.",
     );
+    // The site prints no lease length: the 12 months are its pricing's, and the rent is its lowest.
+    expect(detail).toContain(
+      "$5,348 is the building's price for a 12-month lease, the lease length its pricing quotes; it publishes no prices for other lease lengths.",
+    );
+    expect(await say(sinclair.page, ".data-notes")).toContain("The site calls the rent shown the lowest possible for the apartment");
     expect(sinclair.errors).toEqual([]);
     await sinclair.context.close();
 
@@ -802,6 +807,18 @@ describe("a building's page", () => {
     expect(detail).toContain("The building last edited this price on Sep 17, 2026");
     expect(await say(page, ".also-listed")).toContain("Medium Studio - Unit 05");
     expect(await say(page, ".also-listed")).toContain("Contact for Pricing");
+
+    // A floor filter cannot place a floor plan: it hides it, and says that is why.
+    await page.getByLabel("Lowest floor").fill("20");
+    await page.getByLabel("Highest floor").fill("30");
+    expect(await page.locator("table.units tbody tr:not(.detail-row)").count()).toBe(1);
+    expect(await say(page, ".panel-title .hint")).toContain(
+      "1 of 3 — 2 hidden by the filters above (2 of them only because no floor is known for them)",
+    );
+    await page.getByLabel("Lowest floor").fill("29");
+    expect(await say(page, ".panel-title .hint")).toContain(
+      "0 of 3 — 3 hidden by the filters above (2 of them only because no floor is known for them)",
+    );
     await context.close();
   });
 

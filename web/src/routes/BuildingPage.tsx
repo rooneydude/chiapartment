@@ -103,9 +103,11 @@ export default function BuildingPage() {
 
   const asOf = history?.latest?.timestamp ?? null;
 
-  const filteredUnits = useMemo(() => {
+  const { filteredUnits, hiddenWithoutFloor } = useMemo(() => {
     const units = history?.latest?.units ?? [];
-    return units.filter((u) => {
+    /** Listings the other filters keep but a floor filter hides, because no floor is known for them. */
+    let hiddenWithoutFloor = 0;
+    const filteredUnits = units.filter((u) => {
       if (bedsFilter !== null) {
         const bucket = Math.min(u.beds, 3);
         if (!bedsFilter.includes(bucket)) return false;
@@ -118,12 +120,16 @@ export default function BuildingPage() {
       }
       if (floorMin !== null || floorMax !== null) {
         const floor = parseUnitNumber(u.unitNumber, mapping).floor;
-        if (floor === null) return false;
+        if (floor === null) {
+          hiddenWithoutFloor++;
+          return false;
+        }
         if (floorMin !== null && floor < floorMin) return false;
         if (floorMax !== null && floor > floorMax) return false;
       }
       return true;
     });
+    return { filteredUnits, hiddenWithoutFloor };
   }, [history, asOf, bedsFilter, moveInWithin, floorMin, floorMax, mapping]);
 
   // Lease lengths at least one listed unit publishes a price for.
@@ -300,7 +306,13 @@ export default function BuildingPage() {
                   ? `all ${filteredUnits.length}`
                   : `${filteredUnits.length} of ${history.latest.units.length} — ${
                       history.latest.units.length - filteredUnits.length
-                    } hidden by the filters above`}{" "}
+                    } hidden by the filters above${
+                      hiddenWithoutFloor > 0
+                        ? ` (${hiddenWithoutFloor} of them only because no floor is known for ${
+                            hiddenWithoutFloor === 1 ? "it" : "them"
+                          })`
+                        : ""
+                    }`}{" "}
                 · click a row for lease terms and its place in 3D
               </span>
             )}
