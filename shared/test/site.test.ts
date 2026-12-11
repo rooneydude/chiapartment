@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
+import { convexHull, normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
 import { configuredHeight, resolveSite, towerOutline } from "../src/site";
 import {
   BuildingGeometrySchema,
@@ -37,6 +37,18 @@ const outsideBy = (p: Vec2, ring: Vec2[]): number => {
   return best;
 };
 
+/** Area two rings share, sampled on a 0.25 m grid. */
+const overlapArea = (a: Vec2[], b: Vec2[]): number => {
+  const step = 0.25;
+  const [xs, ys] = [a.map((p) => p[0]), a.map((p) => p[1])];
+  let n = 0;
+  for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step)
+    for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+      if (pointInRing([x, y], a) && pointInRing([x, y], b)) n++;
+    }
+  return n * step * step;
+};
+
 describe("a tower drawn on its own outline, with its lot as the base it stands on", () => {
   it("the base's height is required with a footprint and an OSM outline, and needs both", () => {
     const footprint = [
@@ -49,32 +61,67 @@ describe("a tower drawn on its own outline, with its lot as the base it stands o
     expect(BuildingGeometrySchema.safeParse({ floors: 10, footprint }).success).toBe(true);
     expect(BuildingGeometrySchema.safeParse({ floors: 10, footprint, baseHeightM: 12 }).success).toBe(false);
     expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, baseHeightM: 12 }).success).toBe(false);
+    // The base's own outline is drawn in the lot's place: it needs the lot, and the base's height.
+    const baseOutline = footprint;
+    expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, footprint, baseHeightM: 12, baseOutline }).success).toBe(true);
+    expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, footprint, baseOutline }).success).toBe(false);
+    expect(BuildingGeometrySchema.safeParse({ floors: 10, footprint, baseHeightM: 12, baseOutline }).success).toBe(false);
+    expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, baseOutline }).success).toBe(false);
   });
 
   it("the outlines measured from the apartments' own shapes: each tower stands within its lot", () => {
-    const expected: Record<string, { sides: number[]; base: number; osmId: number }> = {
-      // Every apartment, floors 2–35, in a slab along the block's south side.
-      "the-sinclair": { sides: [53.1, 25.4, 53.1, 25.4], base: 10, osmId: 389457630 },
-      // Floors 6–34; the low east wing (floor 2) is the base.
-      "exhibit-on-superior": { sides: [28.2, 24.6, 28.2, 24.6], base: 11.2, osmId: 380661007 },
+    const expected: Record<string, { sides: number[]; base: number; osmId: number; source: "lot" | "outline" }> = {
+      // Every apartment, floors 2–35, in a slab along the block's south side; the
+      // garage east of it, under the floor-6 pool deck, is the base.
+      "the-sinclair": { sides: [53.1, 25.4, 53.1, 25.4], base: 20.5, osmId: 389457630, source: "outline" },
+      // Floors 2–34 (4M after 4); the east wing (floor-2 apartments, a garage on
+      // floors 3 to 4M, the pool deck on floor 6) is the base.
+      "exhibit-on-superior": { sides: [28.2, 24.6, 28.2, 24.6], base: 20.5, osmId: 380661007, source: "outline" },
       // Floors 4–16 in a 24 m slab; the lot's OSM outline is twice as wide.
-      "1225-old-town": { sides: [94.2, 24.1, 94.2, 24.1], base: 15.6, osmId: 210717478 },
+      "1225-old-town": { sides: [94.2, 24.1, 94.2, 24.1], base: 15.6, osmId: 210717478, source: "lot" },
     };
     for (const [id, want] of Object.entries(expected)) {
       const o = towerOutline(building(id), skyline);
+      const lot = normalizeRing(osmFeature(want.osmId).geometry.coordinates[0]!);
       expect(o.source, id).toBe("footprint");
       expect([...sides(o.ring)].sort(), id).toEqual([...want.sides].sort());
       expect(ringSignedArea(o.ring), `${id}: counter-clockwise`).toBeGreaterThan(0);
       expect(o.feature?.properties.osmId, id).toBe(want.osmId);
       expect(o.base?.osmId, id).toBe(want.osmId);
       expect(o.base?.heightM, id).toBe(want.base);
+      expect(o.base?.source, id).toBe(want.source);
+      expect(ringSignedArea(o.base!.ring), `${id}: base counter-clockwise`).toBeGreaterThan(0);
       // The lot outline and the apartments' outlines agree to within a couple of metres.
-      for (const corner of o.ring) expect(outsideBy(corner, o.base!.ring), id).toBeLessThan(2);
+      for (const corner of o.ring) expect(outsideBy(corner, lot), id).toBeLessThan(2);
+      if (want.source === "lot") {
+        expect(o.base!.ring, id).toEqual(lot);
+      } else {
+        // A podium beside the tower: part of the lot, and none of the tower.
+        for (const corner of o.base!.ring) expect(outsideBy(corner, lot), id).toBeLessThan(0.05);
+        expect(overlapArea(o.ring, o.base!.ring), id).toBeLessThan(0.5);
+        // It stands against the tower: most of one face of the tower (the east one) is a stretch of its wall.
+        const against = o.ring.map((a, i) => {
+          const b = o.ring[(i + 1) % o.ring.length]!;
+          const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const steps = Math.ceil(length / 0.25);
+          const points = Array.from({ length: steps }, (_, k): Vec2 => [
+            a[0] + ((b[0] - a[0]) * (k + 0.5)) / steps,
+            a[1] + ((b[1] - a[1]) * (k + 0.5)) / steps,
+          ]);
+          return (points.filter((p) => outsideBy(p, o.base!.ring) < 0.05).length * length) / steps;
+        });
+        expect(Math.max(...against), id).toBeGreaterThan(20);
+      }
       expect(Math.abs(ringSignedArea(o.base!.ring)), id).toBeGreaterThan(Math.abs(ringSignedArea(o.ring)) * 1.5);
     }
-    // The base is the part with no apartments above it: lower than the tower's lowest apartment floor.
+    // The base is the part with no apartments in the tower above it… 1225's lot: below floor 4.
     const g = building("1225-old-town").geometry;
     expect(towerOutline(building("1225-old-town"), skyline).base!.heightM).toBeCloseTo(g.groundFloorOffsetM + 3 * g.floorHeightM, 6);
+    // …the podiums: up to their pool decks, on floor 6's floor (Exhibit's 4M is its fifth storey).
+    for (const id of ["the-sinclair", "exhibit-on-superior"]) {
+      const bg = building(id).geometry;
+      expect(towerOutline(building(id), skyline).base!.heightM, id).toBeCloseTo(bg.groundFloorOffsetM + 5 * bg.floorHeightM, 6);
+    }
   });
 
   it("a building with only an OSM outline stands on it; one with neither, on a box at its address", () => {
@@ -120,22 +167,41 @@ describe("the city around a tower", () => {
 
   it("leaves a tower's own OSM outline out of the city, and keeps a lot as the base at the base's height", () => {
     for (const towerOsm of [210680449, 405410178, 590824742, 718976937]) expect(byId.has(towerOsm), String(towerOsm)).toBe(false);
-    for (const [osmId, heightM] of [
-      [210717478, 15.6],
-      [389457630, 10],
-      [380661007, 11.2],
+    for (const [osmId, heightM, id] of [
+      [210717478, 15.6, "1225-old-town"],
+      [389457630, 20.5, "the-sinclair"],
+      [380661007, 20.5, "exhibit-on-superior"],
     ] as const) {
       const base = byId.get(osmId);
       expect(base?.properties.height, String(osmId)).toBe(heightM);
       expect(base?.properties.minHeight, String(osmId)).toBe(0);
       // OSM's level count for a lot is the tower's: not the base's.
       expect(base?.properties, String(osmId)).not.toHaveProperty("levels");
-      expect(base?.geometry, String(osmId)).toEqual(osmFeature(osmId).geometry);
+      // The lot is drawn as it is, or on the base's own outline (closed), in its place.
+      const drawn = towerOutline(building(id), skyline).base!;
+      expect(base?.geometry, String(osmId)).toEqual(
+        drawn.source === "lot"
+          ? osmFeature(osmId).geometry
+          : { type: "Polygon", coordinates: [[...drawn.ring, drawn.ring[0]]] },
+      );
     }
+    expect([...site.baseOsmIds].sort()).toEqual([210717478, 380661007, 389457630]);
     // 1225's lot is tagged 49 m in OSM: drawn that tall it would hide the tower.
     expect(osmFeature(210717478).properties.height).toBe(49);
     // The skyline itself is left as it was.
     expect(osmFeature(389457630).properties).toMatchObject({ height: 10, minHeight: 0 });
+  });
+
+  it("rings the ground the building covers, its tower and base together, for the halo", () => {
+    for (const id of ["the-sinclair", "exhibit-on-superior", "1225-old-town", "the-leo"]) {
+      const s = resolveSite(building(id), config.buildings, skyline);
+      expect(ringSignedArea(s.groundRing), id).toBeGreaterThan(0);
+      for (const p of [...s.ring, ...(s.outline.base?.ring ?? [])]) expect(outsideBy(p, s.groundRing), id).toBeLessThan(1e-6);
+    }
+    // Without a base, round the tower alone.
+    const leo = resolveSite(building("the-leo"), config.buildings, skyline);
+    expect(leo.outline.base).toBeNull();
+    expect(leo.groundRing).toEqual(convexHull(leo.ring));
   });
 
   it("keeps every other feature, and names every tower's and base's outline so none is labelled as a landmark", () => {

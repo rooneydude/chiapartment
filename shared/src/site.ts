@@ -1,5 +1,5 @@
 import { makeProjector } from "./geo";
-import { makeBoxRing, normalizeRing, ringCentroid, type Vec2 } from "./placement";
+import { convexHull, makeBoxRing, normalizeRing, ringCentroid, type Vec2 } from "./placement";
 import {
   isBuildingFeature,
   type AnySkylineFeature,
@@ -11,8 +11,9 @@ import {
 /**
  * Where a tracked tower stands, in plan metres (x east, y north, relative to
  * the skyline's origin): its outline, the base it stands on, and the city
- * around it as the 3D scene draws it. Pure data, no three.js: the scene and
- * the unit-map generator read the same outline.
+ * around it as the 3D scene draws it. Pure data, no three.js, so that it can
+ * be tested without a browser: the scene draws these outlines and lays the
+ * apartments' marks out on them (unitLayout.ts).
  */
 
 /**
@@ -36,12 +37,19 @@ export function findSkylineFeature(
   );
 }
 
-/** The lot a tower stands on, drawn as its base. */
+/** The base a tower stands on: its lot, or the part of it configured as the base. */
 export interface TowerBase {
-  /** The lot's OSM outline in plan metres: CCW, not closed. */
+  /** The base's outline in plan metres: CCW, not closed. */
   ring: Vec2[];
   heightM: number;
+  /** The lot's OSM outline, which the base is drawn in place of. */
   osmId: number;
+  /**
+   * lot: the whole OSM lot is the base. outline: only the part configured as
+   * geometry.baseOutline (a podium beside the tower) is; the rest of the lot
+   * is left open.
+   */
+  source: "lot" | "outline";
 }
 
 export interface TowerOutline {
@@ -55,7 +63,7 @@ export interface TowerOutline {
   source: "footprint" | "osm" | "box";
   /** The building's OSM outline (the tower's, or with a footprint the lot's); null when none matched. */
   feature: SkylineFeature | null;
-  /** With a footprint and an OSM outline: the lot, drawn as the tower's base. */
+  /** With a footprint and an OSM outline: the lot (or the part of it configured as the base), drawn as the tower's base. */
   base: TowerBase | null;
 }
 
@@ -71,15 +79,24 @@ export function towerOutline(building: BuildingConfig, skyline: SkylineCollectio
   const projector = makeProjector(skyline?.meta.origin ?? { lat: building.lat, lon: building.lon });
   const osmPoints = feature?.geometry.coordinates[0];
   const osmRing = osmPoints && osmPoints.length >= 3 ? normalizeRing(osmPoints) : null;
+  const toPlan = (points: readonly (readonly [number, number])[]): Vec2[] =>
+    normalizeRing(points.map(([lon, lat]) => projector.toLocal(lon, lat)));
 
   if (g.footprint) {
+    const baseRing = g.baseOutline ? toPlan(g.baseOutline) : osmRing;
     return {
-      ring: normalizeRing(g.footprint.map(([lon, lat]) => projector.toLocal(lon, lat))),
+      ring: toPlan(g.footprint),
       source: "footprint",
       feature,
+      // The base is drawn in the lot's place: without the lot in the skyline there is none.
       base:
-        feature && osmRing && g.baseHeightM !== undefined
-          ? { ring: osmRing, heightM: g.baseHeightM, osmId: feature.properties.osmId }
+        feature && osmRing && baseRing && g.baseHeightM !== undefined
+          ? {
+              ring: baseRing,
+              heightM: g.baseHeightM,
+              osmId: feature.properties.osmId,
+              source: g.baseOutline ? "outline" : "lot",
+            }
           : null,
     };
   }
@@ -112,13 +129,20 @@ export interface Site {
   tracked: readonly TrackedTower[];
   /** Every OSM outline that belongs to a tracked building, as its tower or its base: never labelled as a landmark. */
   trackedOsmIds: ReadonlySet<number>;
+  /** The OSM outlines drawn as a tower's base (a podium, a deck): no rooftop plant is put on them. */
+  baseOsmIds: ReadonlySet<number>;
   /**
    * The skyline's features as the city draws them around the towers: a
    * tower's own OSM outline is left out (the tower is drawn on its own), and
-   * a lot outline that is a tower's base stands at the base's height. Empty
-   * without a skyline.
+   * a lot outline that is a tower's base stands at the base's height, on the
+   * base's own outline where one is configured. Empty without a skyline.
    */
   cityFeatures: AnySkylineFeature[];
+  /**
+   * The convex outline round this tower and the base it stands on (CCW, not
+   * closed): the ground the building covers, which its halo is drawn round.
+   */
+  groundRing: Vec2[];
 }
 
 /**
@@ -135,8 +159,8 @@ export function resolveSite(
   const trackedOsmIds = new Set<number>();
   /** OSM outlines a tower is drawn on: left out of the city. */
   const towerOsmIds = new Set<number>();
-  /** OSM outlines that are a tower's base: their height in the city. */
-  const baseHeights = new Map<number, number>();
+  /** OSM outlines that are a tower's base: drawn as the base. */
+  const bases = new Map<number, TowerBase>();
   if (skyline) {
     for (const b of allBuildings) {
       const o = b.id === building.id ? outline : towerOutline(b, skyline);
@@ -144,18 +168,23 @@ export function resolveSite(
       if (!o.feature) continue;
       tracked.push({ building: b, outline: o, height: configuredHeight(b) });
       trackedOsmIds.add(o.feature.properties.osmId);
-      if (o.base) baseHeights.set(o.base.osmId, o.base.heightM);
+      if (o.base) bases.set(o.base.osmId, o.base);
       else if (o.source === "osm") towerOsmIds.add(o.feature.properties.osmId);
     }
   }
   const cityFeatures = (skyline?.features ?? []).flatMap((f): AnySkylineFeature[] => {
     if (!isBuildingFeature(f)) return [f];
     if (towerOsmIds.has(f.properties.osmId)) return [];
-    const heightM = baseHeights.get(f.properties.osmId);
-    if (heightM === undefined) return [f];
+    const base = bases.get(f.properties.osmId);
+    if (base === undefined) return [f];
     // A base stands on the ground, at its own height: OSM's levels for the lot are the tower's.
     const { levels: _levels, ...properties } = f.properties;
-    return [{ ...f, properties: { ...properties, height: heightM, minHeight: 0 } }];
+    // A base with its own outline is drawn on it, in the lot's place.
+    const geometry =
+      base.source === "outline"
+        ? { type: "Polygon" as const, coordinates: [[...base.ring, base.ring[0]!]] }
+        : f.geometry;
+    return [{ ...f, geometry, properties: { ...properties, height: base.heightM, minHeight: 0 } }];
   });
 
   const center = ringCentroid(outline.ring);
@@ -170,6 +199,8 @@ export function resolveSite(
     feature: outline.feature,
     tracked,
     trackedOsmIds,
+    baseOsmIds: new Set(bases.keys()),
     cityFeatures,
+    groundRing: convexHull([...outline.ring, ...(outline.base?.ring ?? [])]),
   };
 }

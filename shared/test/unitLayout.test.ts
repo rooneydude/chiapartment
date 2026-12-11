@@ -3,11 +3,13 @@ import { makeBoxRing, type Vec2 } from "../src/placement";
 import { BuildingGeometrySchema, UnitMappingSchema, type Facing } from "../src/types";
 import {
   BED_WIDTH_M,
+  baseFloors,
   distanceToRing,
   facadeFacing,
   layoutListings,
   markPositionNote,
   nearestFacade,
+  partAt,
   placementOfMark,
   ringFacades,
   type ExactPosition,
@@ -337,6 +339,25 @@ describe("placementOfMark", () => {
 
   it("keeps an approximate mark approximate", () => {
     expect(placementOfMark(layout([unit("0501", 0)])[0]!).confidence).toBe("stack");
+  });
+});
+
+describe("baseFloors", () => {
+  it("names the floors on which the floor map puts apartments in the base, up to the base's top", () => {
+    const positions = [
+      at([37, 0], "E", 2), // in the base: floor 2
+      at([18, 0], "E", 1), // in the tower: not the base's
+      at([37, 10], null, 3), // beside the tower, above the 12 m base
+      at([70, 0], "E", 1), // outside both
+      at([37, -10], "S", 0), // outside the model's floors
+    ];
+    expect([...baseFloors(positions, geometry, ring, wing)]).toEqual([2]);
+    expect(partAt([37, 0], ring, wing)).toBe("base");
+    expect(partAt([18, 0], ring, wing)).toBe("tower");
+    expect(partAt([70, 0], ring, wing)).toBeNull();
+    // Without a base drawn, no floor goes round one.
+    expect(baseFloors(positions, geometry, ring, null).size).toBe(0);
+    expect(partAt([37, 0], ring, null)).toBeNull();
   });
 });
 

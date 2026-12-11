@@ -1436,16 +1436,18 @@ in the browser:
   table of guesses by stack: quadrant guesses for 1225, nothing yet for
   the two new towers. OpenStreetMap draws The Sinclair and Exhibit as
   one outline per lot, so The Sinclair stood as a 93 × 106 m slab and
-  Exhibit stood across its two-storey east wing.
+  Exhibit stood across its east wing.
 
   What changed.
 
   - Each of the three towers is drawn on the rectangle its apartments
     fill on SightMap's floor plans. The rest of its lot stays in the
-    city as a base, at the height the building has there: 1225's podium
-    up to its first apartments on the fourth floor (15.6 m), Exhibit's
-    two-storey east wing (11.2 m), The Sinclair's lot at the skyline's
-    10 m default, since OpenStreetMap gives it no height.
+    city as a base: 1225's podium up to its first apartments on the
+    fourth floor (15.6 m), Exhibit's east wing at 11.2 m (the top of its
+    second floor) and The Sinclair's lot at the skyline's 10 m default,
+    since OpenStreetMap gives it no height. Both of those were too low,
+    and drawn on the whole lot: the review below found garage podiums
+    under floor-6 pool decks, now drawn on their own outlines at 20.5 m.
   - SightMap's floor map draws every apartment of the building, listed
     or not, as an outline on its floor. Each run turns it into
     `data/unitmaps/<id>.json`: every apartment's floor and the middle of

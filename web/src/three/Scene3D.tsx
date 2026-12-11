@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useLocation } from "react-router-dom";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { makeProjector } from "../../../shared/src/geo";
 import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
@@ -24,7 +25,7 @@ import {
 } from "../../../shared/src/placement";
 import { sunPosition, wallClockInstant } from "../../../shared/src/sun";
 import { CHICAGO_TZ, chicagoDate } from "../../../shared/src/time";
-import { layoutListings, placementOfMark, type ExactPosition } from "../../../shared/src/unitLayout";
+import { baseFloors, layoutListings, placementOfMark, type ExactPosition } from "../../../shared/src/unitLayout";
 import type {
   BuildingConfig,
   BuildingHistory,
@@ -233,6 +234,7 @@ function SceneContent({
   atmosphere,
   placement,
   marks,
+  floorsInBase,
   labelLayer,
   viewReset,
   onTuneClick,
@@ -244,6 +246,8 @@ function SceneContent({
   placement: UnitPlacement | null;
   /** Every listed unit, as a mark on the tower. */
   marks: readonly MarkState[];
+  /** The floors on which the building's floor map puts apartments in the base (see baseFloors). */
+  floorsInBase: ReadonlySet<number>;
   /** Where the label of the hovered mark is put (see UnitMarks). */
   labelLayer: MutableRefObject<HTMLElement | null>;
   /** Goes up when the reader asks for the whole-tower view back. */
@@ -350,12 +354,23 @@ function SceneContent({
     if (placement) return null; // selected-unit slab wins
     const lo = floorMin ?? 1;
     const hi = floorMax ?? g.floors;
-    return extrudeRing(
-      bandRing,
-      g.groundFloorOffsetM + (lo - 1) * g.floorHeightM,
-      g.groundFloorOffsetM + hi * g.floorHeightM,
-    );
-  }, [floorMin, floorMax, placement, bandRing, g]);
+    const floorBottom = (floor: number) => g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
+    const parts = [extrudeRing(bandRing, floorBottom(lo), floorBottom(hi + 1))];
+    // …and round the base, on each run of the floors where it holds apartments.
+    if (baseBandRing) {
+      for (let floor = lo; floor <= hi; floor++) {
+        if (!floorsInBase.has(floor)) continue;
+        let top = floor;
+        while (top < hi && floorsInBase.has(top + 1)) top++;
+        parts.push(extrudeRing(baseBandRing, floorBottom(floor), floorBottom(top + 1)));
+        floor = top;
+      }
+    }
+    if (parts.length === 1) return parts[0]!;
+    const merged = mergeGeometries(parts);
+    for (const part of merged ? parts : parts.slice(1)) part.dispose();
+    return merged ?? parts[0]!;
+  }, [floorMin, floorMax, placement, bandRing, baseBandRing, floorsInBase, g]);
 
   return (
     <>
@@ -530,6 +545,17 @@ export default function Scene3D({
     };
   }, [unitMap, skyline, building.id, building.lat, building.lon]);
 
+  // The floors on which the floor map puts apartments in the base: a floor
+  // filter's band goes round the base on those floors too.
+  const floorsInBase = useMemo(() => {
+    if (!site || !unitMap || unitMap.buildingId !== building.id) return new Set<number>();
+    const positions = Object.keys(unitMap.units).flatMap((unit) => {
+      const position = exactFor(unit);
+      return position ? [position] : [];
+    });
+    return baseFloors(positions, building.geometry, site.ring, site.outline.base);
+  }, [site, unitMap, building, exactFor]);
+
   // Every listing as a mark on the tower. The page swaps `building` a moment
   // before the matching history arrives: another building's units are never
   // laid out on this tower. Laid out once; the filters only restyle them.
@@ -651,6 +677,7 @@ export default function Scene3D({
           atmosphere={atmosphere}
           placement={placement}
           marks={markStates}
+          floorsInBase={floorsInBase}
           labelLayer={labelLayer}
           viewReset={viewReset}
           {...(tuneMode ? { onTuneClick: setTuneClick } : {})}

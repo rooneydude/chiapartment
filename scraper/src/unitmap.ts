@@ -1,7 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProjector } from "../../shared/src/geo";
-import { facingBearingDeg, facingFromNormal, normalizeRing, pointInRing, ringCentroid, type Vec2 } from "../../shared/src/placement";
+import {
+  convexHull,
+  facingBearingDeg,
+  facingFromNormal,
+  normalizeRing,
+  pointInRing,
+  ringCentroid,
+  type Vec2,
+} from "../../shared/src/placement";
 import type { BuildingConfig, Facing, UnitMapSidecar, UnitPositionEntry } from "../../shared/src/types";
 import { fetchSightmapPayload, unitName, type SightmapPayload } from "./adapters/sightmap";
 import type { AdapterContext } from "./adapters/types";
@@ -292,22 +300,6 @@ function distanceAcross(o: Vec2, d: Vec2, hull: readonly Vec2[]): number {
     if (t > 0 && u >= 0 && u <= 1) out = Math.max(out, t);
   }
   return out;
-}
-
-/** The convex outline round a set of points (counter-clockwise). */
-export function convexHull(points: readonly Vec2[]): Vec2[] {
-  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  if (p.length < 3) return p;
-  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const half = (pts: Vec2[]): Vec2[] => {
-    const out: Vec2[] = [];
-    for (const q of pts) {
-      while (out.length >= 2 && cross(out[out.length - 2]!, out[out.length - 1]!, q) <= 0) out.pop();
-      out.push(q);
-    }
-    return out.slice(0, -1);
-  };
-  return [...half(p), ...half([...p].reverse())];
 }
 
 /** An apartment outline with its bounding box, for quick inside tests. */

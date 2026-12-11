@@ -57,6 +57,14 @@ export const BuildingGeometrySchema = z
      * tall would hide the tower.
      */
     baseHeightM: z.number().positive().optional(),
+    /**
+     * With footprint, osmWayId and baseHeightM: the base's own outline, as
+     * [lon, lat] pairs, when only part of the OSM lot is the base (a garage
+     * podium beside the tower, under a pool deck). It is drawn in the lot's
+     * place, so the rest of the lot (a driveway, a strip along the tower's
+     * other faces) is left open. Without it, the whole lot is the base.
+     */
+    baseOutline: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
     /** Fallback box dimensions when neither osmWayId nor footprint exist. */
     fallbackWidthM: z.number().positive().default(35),
     fallbackDepthM: z.number().positive().default(25),
@@ -74,6 +82,13 @@ export const BuildingGeometrySchema = z
         code: z.ZodIssueCode.custom,
         path: ["baseHeightM"],
         message: "baseHeightM is the height of the OSM outline under a tower drawn on its own footprint: it needs both footprint and osmWayId",
+      });
+    }
+    if (g.baseOutline && g.baseHeightM === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseOutline"],
+        message: "baseOutline is drawn in place of the OSM lot under a tower drawn on its own footprint: it needs footprint, osmWayId and baseHeightM",
       });
     }
   });

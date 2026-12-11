@@ -3,14 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { makeProjector } from "../../shared/src/geo";
-import type { Vec2 } from "../../shared/src/placement";
-import type { UnitMapSidecar } from "../../shared/src/types";
+import { convexHull, type Vec2 } from "../../shared/src/placement";
+import { resolveSite } from "../../shared/src/site";
+import type { SkylineCollection, UnitMapSidecar } from "../../shared/src/types";
+import { distanceToRing, layoutListings, placementOfMark } from "../../shared/src/unitLayout";
 import { unitName, type SightmapPayload } from "../src/adapters/sightmap";
 import { loadConfig } from "../src/run";
 import {
   applyLabelRule,
   buildUnitMap,
-  convexHull,
   describeLabelRule,
   floorNumbering,
   generateUnitmaps,
@@ -408,6 +409,44 @@ describe("buildUnitMap on the captured maps", () => {
       "3 apartment(s) marked on another wall than their longest outer one, which the floors above stand over (a garage, ramp or core beyond it): #0302, #0402, #04M02",
     );
     expect(log).toContain("1 apartment(s) with two outer walls about as long marked on the one at the building's edge: #0206");
+  });
+
+  it("draws every apartment in the 3D view on its side, never behind the base, nor viewed from inside the base", () => {
+    const skyline = JSON.parse(readFileSync(join(ROOT, "data", "skyline.geojson"), "utf8")) as SkylineCollection;
+    const projector = makeProjector(skyline.meta.origin);
+    for (const id of SIGHTMAP_IDS) {
+      const { sidecar } = sidecarOf(id);
+      const building = config.buildings.find((b) => b.id === id)!;
+      const site = resolveSite(building, config.buildings, skyline);
+      const base = site.outline.base!;
+      const marks = layoutListings({
+        listings: Object.keys(sidecar.units).map((unitNumber) => ({ unitNumber, floorplanName: "", beds: 1 })),
+        mapping: building.unitMapping,
+        geometry: building.geometry,
+        ring: site.ring,
+        base,
+        exactFor: (unit) => {
+          const e = sidecar.units[unit];
+          if (!e) return undefined;
+          return { point: projector.toLocal(e.lon, e.lat), facing: e.facing ?? null, floor: e.floor };
+        },
+      });
+      expect(marks.length, id).toBe(Object.keys(sidecar.units).length);
+      for (const m of marks) {
+        const name = `${id} #${m.unitNumber}`;
+        expect(m, name).toMatchObject({ kind: "plate", confidence: "exact", facing: sidecar.units[m.unitNumber!]!.facing });
+        // Below the base's top, what stands in front of the mark is not the base…
+        if (m.zMin! < base.heightM) {
+          const front: Vec2 = [m.center![0] + m.normal![0] * 0.6, m.center![1] + m.normal![1] * 0.6];
+          expect(distanceToRing(front, base.ring), `${name}: drawn behind the base`).toBeGreaterThan(0);
+        }
+        // …and its window view does not start inside the base.
+        const eye = placementOfMark(m).viewCamera!.position;
+        if (eye[2] < base.heightM) {
+          expect(distanceToRing([eye[0], eye[1]], base.ring), `${name}: viewed from inside the base`).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   it("puts every apartment listed today on the map, close to the building, in a stable order", () => {

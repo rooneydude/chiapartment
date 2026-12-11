@@ -300,8 +300,9 @@ function exactMark(
     zMax,
     ...(exact.floorLabel ? { floorLabel: exact.floorLabel } : {}),
   };
-  const inTower = distanceToRing(exact.point, tower) <= IN_TOWER_M;
-  const inBase = !inTower && podium !== null && distanceToRing(exact.point, podium.ring) <= IN_BASE_M;
+  const where = partAt(exact.point, tower, podium);
+  const inTower = where === "tower";
+  const inBase = where === "base";
   if (inBase && zMax > podium!.heightM + BASE_TOP_SLACK_M) {
     return {
       ...base,
@@ -339,6 +340,39 @@ function exactMark(
 export interface TowerBaseOutline {
   ring: Vec2[];
   heightM: number;
+}
+
+/**
+ * Which part of the drawn building a point of the floor map is in: the tower
+ * (within IN_TOWER_M of its outline), else the base (within IN_BASE_M of
+ * its), else neither.
+ */
+export function partAt(point: Vec2, tower: Vec2[], base: TowerBaseOutline | null | undefined): "tower" | "base" | null {
+  if (distanceToRing(point, tower) <= IN_TOWER_M) return "tower";
+  if (base && base.ring.length >= 3 && distanceToRing(point, base.ring) <= IN_BASE_M) return "base";
+  return null;
+}
+
+/**
+ * The floors on which the building's floor map puts an apartment in the
+ * base (not in the tower), at or below the base's top: the floors whose band
+ * also goes round the base.
+ */
+export function baseFloors(
+  positions: Iterable<ExactPosition>,
+  g: BuildingGeometry,
+  tower: Vec2[],
+  base: TowerBaseOutline | null | undefined,
+): Set<number> {
+  const floors = new Set<number>();
+  if (!base) return floors;
+  for (const p of positions) {
+    if (!Number.isInteger(p.floor) || p.floor < 1 || p.floor > g.floors) continue;
+    const zMax = g.groundFloorOffsetM + p.floor * g.floorHeightM;
+    if (zMax > base.heightM + BASE_TOP_SLACK_M) continue;
+    if (partAt(p.point, tower, base) === "base") floors.add(p.floor);
+  }
+  return floors;
 }
 
 export function layoutListings(args: {

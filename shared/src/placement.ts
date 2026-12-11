@@ -87,6 +87,22 @@ export function pointInRing(point: Vec2, ring: Vec2[]): boolean {
   return inside;
 }
 
+/** The convex outline round a set of points (counter-clockwise, not closed). */
+export function convexHull(points: readonly Vec2[]): Vec2[] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (pts: Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const q of pts) {
+      while (out.length >= 2 && cross(out[out.length - 2]!, out[out.length - 1]!, q) <= 0) out.pop();
+      out.push(q);
+    }
+    return out.slice(0, -1);
+  };
+  return [...half(p), ...half([...p].reverse())];
+}
+
 /** Axis-aligned box ring (CCW) centered at [cx, cy]. */
 export function makeBoxRing(cx: number, cy: number, width: number, depth: number): Vec2[] {
   const hw = width / 2;
