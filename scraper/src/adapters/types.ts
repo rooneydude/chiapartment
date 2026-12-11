@@ -1,4 +1,5 @@
 import type { AlsoListed, BuildingConfig, UnitListing } from "../../../shared/src/types";
+import type { Observed } from "../observed";
 
 export interface AdapterContext {
   /** HTTP client — browser-like in live mode, fixture-backed in --fixtures. */
@@ -32,12 +33,13 @@ export interface AdapterContext {
    */
   reportGap?: (text: string) => void;
   /**
-   * Record, in plain words, where the site as read this run disagrees with
-   * what buildings.json records about it (its `publishes` facts), which the
-   * dashboard words from. Shown on the building's page and in the run's
-   * summary.
+   * Record what the site, as read this run, says of facts buildings.json
+   * records under `publishes` (BuildingSnapshot.observed). A reading, not a
+   * verdict: where it disagrees with the config, the building's page and the
+   * run's summary say so, worked out against the config whenever they are
+   * made (siteDisagreements in ../observed.ts).
    */
-  reportMismatch?: (text: string) => void;
+  reportObserved?: (facts: Observed) => void;
 }
 
 /**

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import type { BuildingHistory, CompiledConfig, WeekdayBrief } from "../../shared/src/types";
+import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { buildData } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
@@ -49,6 +49,11 @@ const unit = (unitNumber: string, price: number) => ({
 function setup(extra: object = {}) {
   rmSync(ROOT, { recursive: true, force: true });
   mkdirSync(join(ROOT, "data", "snapshots"), { recursive: true });
+  writeConfig(extra);
+}
+
+/** buildings.json alone, rewritten with the snapshots left as they are: the owner editing the config. */
+function writeConfig(extra: object = {}) {
   writeFileSync(
     join(ROOT, "buildings.json"),
     JSON.stringify({
@@ -580,21 +585,48 @@ describe("buildData: warnings and notes that must not vanish", () => {
     expect(readHistory()).not.toHaveProperty("gaps");
   });
 
-  it("warns on the building's page where the site, as last read, disagrees with buildings.json — until they agree", () => {
+  it("warns on the building's page where the site, as last read, disagrees with buildings.json as it is now — until they agree, whichever is brought into line", () => {
+    const saysIt =
+      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.";
+    const saysItNot =
+      "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.";
+    const flagged = { publishes: { rentIsLowest: true } };
+    const mismatch = (): DataWarning[] => readHistory().warnings.filter((w) => w.code === "config-mismatch");
     setup();
-    const said = "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that.";
-    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], mismatches: [said] });
+    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true } });
     buildData(ROOT);
-    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: said }]);
-    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: said }]);
+    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: saysIt }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: saysIt }]);
     // A failed run after it: the warning stands with the last reading of the site.
     write("2026-12-11T18:00:00Z", { status: "error", error: "timeout", units: [] });
     buildData(ROOT);
     expect(readHistory().warnings.map((w) => w.code)).toEqual(["scrape-error", "config-mismatch"]);
-    // The next run reads them agreeing: the warning is gone.
-    write("2026-12-12T18:00:00Z", { units: [unit("101", 2000)] });
+    // The owner records it in buildings.json; the data is compiled again with
+    // no new scrape (a push deploys at once): the warning is gone, page and brief.
+    writeConfig(flagged);
+    buildData(ROOT);
+    expect(readHistory().warnings.map((w) => w.code)).toEqual(["scrape-error"]);
+    expect(brief().buildings[0]!.warnings.map((w) => w.code)).toEqual(["scrape-error"]);
+    // The next run reads them agreeing: nothing to say.
+    write("2026-12-12T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true } });
     buildData(ROOT);
     expect(readHistory().warnings).toEqual([]);
+    // The flag taken out while the site, as last read, still says it: warned at once.
+    writeConfig();
+    buildData(ROOT);
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: saysIt }]);
+    // The other way round: flagged, and the latest run read no such claim.
+    writeConfig(flagged);
+    write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: false } });
+    buildData(ROOT);
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: saysItNot }]);
+    // A run that read nothing of it (an older snapshot, a site whose reader cannot tell) says nothing either way.
+    write("2026-12-14T18:00:00Z", { units: [unit("101", 2000)] });
+    buildData(ROOT);
+    expect(mismatch()).toEqual([]);
+    writeConfig();
+    buildData(ROOT);
+    expect(mismatch()).toEqual([]);
   });
 
   it("keeps a warning through a second run on the same day (judged against yesterday, like the brief)", () => {

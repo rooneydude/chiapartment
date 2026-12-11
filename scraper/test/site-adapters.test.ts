@@ -833,26 +833,25 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(feedSaysRentIsLowest({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toBe(false);
     expect(feedSaysRentIsLowest({})).toBe(false);
 
-    // A run whose feed and config disagree reports it, either way round, and says it in its log; one where they agree says nothing.
-    const mismatchesOf = async (id: string, rentIsLowest: boolean | undefined) => {
+    // Every run records what its feed says, whatever the config; its log says where the two disagree, either way round, and nothing where they agree.
+    const readingOf = async (id: string, rentIsLowest: boolean | undefined) => {
       const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
-      const reported: string[] = [];
+      const observed: unknown[] = [];
       const b = buildingById(id);
       await sightmap.scrape(
         { ...b, publishes: { ...b.publishes, rentIsLowest } },
-        { ...ctxFor(id, out, DEC11), reportGap: () => {}, reportMismatch: (text) => reported.push(text) },
+        { ...ctxFor(id, out, DEC11), reportGap: () => {}, reportObserved: (facts) => observed.push(facts) },
       );
-      expect(out.logs.filter((m) => m.includes("publishes.rentIsLowest")), id).toEqual(reported);
-      return reported;
+      return { observed, logged: out.logs.filter((m) => m.includes("publishes.rentIsLowest")) };
     };
-    expect(await mismatchesOf("the-sinclair", true)).toEqual([]);
-    expect(await mismatchesOf("the-sinclair", undefined)).toEqual([
-      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.",
-    ]);
-    expect(await mismatchesOf("exhibit-on-superior", undefined)).toEqual([]);
-    expect(await mismatchesOf("exhibit-on-superior", true)).toEqual([
-      "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so this run; the dashboard still says it.",
-    ]);
+    const saysIt =
+      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.";
+    const saysItNot =
+      "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.";
+    expect(await readingOf("the-sinclair", true)).toEqual({ observed: [{ rentIsLowest: true }], logged: [] });
+    expect(await readingOf("the-sinclair", undefined)).toEqual({ observed: [{ rentIsLowest: true }], logged: [saysIt] });
+    expect(await readingOf("exhibit-on-superior", undefined)).toEqual({ observed: [{ rentIsLowest: false }], logged: [] });
+    expect(await readingOf("exhibit-on-superior", true)).toEqual({ observed: [{ rentIsLowest: false }], logged: [saysItNot] });
   });
 
   it("Exhibit on Superior: every apartment, 2027 move-in dates included, for a 12-month lease", async () => {

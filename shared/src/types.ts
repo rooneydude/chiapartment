@@ -438,13 +438,22 @@ export const BuildingSnapshotSchema = z.object({
    */
   gaps: z.array(z.string()).optional(),
   /**
-   * Where the site, as read this run, disagrees with what buildings.json
-   * records about it (its `publishes` facts), in plain words. The dashboard
-   * words those facts from buildings.json, so each is shown on the building's
-   * page as a data warning, and listed in the run's summary, until the two
-   * agree again.
+   * What the site, as read this run, says of the facts buildings.json
+   * records under `publishes`: those an adapter reads for itself (today
+   * rentIsLowest, from a SightMap feed's small print). Absent where the run
+   * read none. A reading, not a verdict: the dashboard words those facts
+   * from buildings.json, and where the latest reading and the config
+   * disagree, the building's page warns and the run's summary lists it.
+   * That is worked out against the config whenever it is shown
+   * (siteDisagreements in scraper/src/observed.ts), so the warning goes
+   * once the two agree, whichever is brought into line.
    */
-  mismatches: z.array(z.string()).optional(),
+  observed: z
+    .object({
+      /** The small print calls each rent it lists the lowest possible for the apartment. */
+      rentIsLowest: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type BuildingSnapshot = z.infer<typeof BuildingSnapshotSchema>;
 
@@ -723,7 +732,7 @@ export interface DataWarning {
     | "partial-data"
     /** Every unit moved by the same ratio at once — a concession, not base rent. */
     | "uniform-reprice"
-    /** The site, as last read, disagrees with what buildings.json records about it (BuildingSnapshot.mismatches). */
+    /** The site, as last read (BuildingSnapshot.observed), disagrees with what buildings.json records about it now. */
     | "config-mismatch";
   message: string;
 }

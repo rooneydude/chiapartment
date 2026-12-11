@@ -19,6 +19,7 @@ import { resolveAdapter } from "./adapters/index";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./adapters/types";
 import { makeFixtureFetch, makeRecorder } from "./fixtures";
 import { httpFetch, sleep } from "./http";
+import { siteDisagreements, type Observed } from "./observed";
 
 export interface RefreshOptions {
   fixtures: boolean;
@@ -118,7 +119,7 @@ export async function scrapeOne(
   const alsoListed: AlsoListed[] = [];
   const notices: string[] = [];
   const gaps: string[] = [];
-  const mismatches: string[] = [];
+  let observed: Observed | undefined;
   // What was actually requested, so a snapshot says where its numbers came from.
   const requested: string[] = [];
   const baseFetch = opts.fixtures ? makeFixtureFetch(fixtureDir) : httpFetch;
@@ -144,8 +145,8 @@ export async function scrapeOne(
     reportGap: (text) => {
       if (!gaps.includes(text)) gaps.push(text);
     },
-    reportMismatch: (text) => {
-      if (!mismatches.includes(text)) mismatches.push(text);
+    reportObserved: (facts) => {
+      observed = { ...observed, ...facts };
     },
   };
   console.log(`Scraping ${building.name} (${adapter.id})...`);
@@ -164,7 +165,7 @@ export async function scrapeOne(
       alsoListed: clean.alsoListed,
       ...(notices.length > 0 ? { notices } : {}),
       ...(gaps.length > 0 ? { gaps } : {}),
-      ...(mismatches.length > 0 ? { mismatches } : {}),
+      ...(observed ? { observed } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -304,15 +305,22 @@ export function flagGroupOutages(
       e.error = `all ${members.length} "${group}" pages listed nothing in the same run — the site's availability feed is probably down (one empty tower alone would be recorded as fully leased)`;
       delete e.notices;
       delete e.gaps;
-      delete e.mismatches;
+      delete e.observed;
       flagged.push(e.buildingId);
     }
   }
   return flagged;
 }
 
-/** What one run achieved, for the CI summary page and the workflow's health check. */
-export function describeRun(snap: Snapshot): {
+/**
+ * What one run achieved, for the CI summary page and the workflow's health
+ * check. `buildings` is the config the run read (buildings.json): where a
+ * site, as read this run, disagrees with it, the summary says so.
+ */
+export function describeRun(
+  snap: Snapshot,
+  buildings: readonly Pick<BuildingConfig, "id" | "publishes">[],
+): {
   ok: number;
   total: number;
   /** Ids of the buildings that could not be read. */
@@ -329,7 +337,11 @@ export function describeRun(snap: Snapshot): {
       : `| ${b.buildingId} | ${b.blocked ? "refused by the site" : "FAILED"} | ${cell(b.error ?? "unknown error")} | ${b.source.requests ?? "?"} |`,
   );
   const mismatched = snap.buildings.flatMap((b) =>
-    b.status === "ok" ? (b.mismatches ?? []).map((text) => `- ${b.buildingId}: ${text.replace(/\s+/g, " ").trim()}`) : [],
+    b.status === "ok"
+      ? siteDisagreements(b.observed, buildings.find((c) => c.id === b.buildingId)?.publishes).map(
+          (text) => `- ${b.buildingId}: ${text}`,
+        )
+      : [],
   );
   const markdown = [
     `### Scrape ${snap.timestamp}: ${okCount}/${snap.buildings.length} buildings ok`,

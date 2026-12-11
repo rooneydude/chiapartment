@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SnapshotSchema } from "../../shared/src/types";
+import { SnapshotSchema, type BuildingsConfig } from "../../shared/src/types";
 import { buildData, loadSnapshots } from "./build-data";
 import { describeFlags, flagOutputs, resolveRefreshFlags, type RefreshRequest } from "./ci-flags";
 import { describeRun, loadConfig, refresh } from "./run";
@@ -11,9 +11,9 @@ import { describeRun, loadConfig, refresh } from "./run";
  * `failed`) the workflow uses to fail loudly when nothing could be scraped.
  * A no-op outside GitHub Actions.
  */
-function reportRun(snapshotFile: string): void {
+function reportRun(snapshotFile: string, config: BuildingsConfig): void {
   const snap = SnapshotSchema.parse(JSON.parse(readFileSync(snapshotFile, "utf8")));
-  const run = describeRun(snap);
+  const run = describeRun(snap, config.buildings);
   if (process.env["GITHUB_OUTPUT"]) {
     appendFileSync(
       process.env["GITHUB_OUTPUT"],
@@ -68,7 +68,7 @@ try {
             ? buildingsFlag.split(",").map((s) => s.trim())
             : null,
       });
-      reportRun(file);
+      reportRun(file, loadConfig(root));
       break;
     }
     case "build-data":

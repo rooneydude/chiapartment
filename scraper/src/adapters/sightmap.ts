@@ -2,6 +2,7 @@ import { parseLeaseTermMonths } from "../../../shared/src/parse";
 import { chicagoDate, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, LeaseTermPrice, UnitListing } from "../../../shared/src/types";
 import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
+import { siteDisagreements } from "../observed";
 import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
@@ -221,7 +222,9 @@ function plainWords(text: string): string {
  * markup), says "lowest possible" of a rent or a price, and does not deny
  * it ("not the lowest possible"). The building's config records it
  * (publishes.rentIsLowest, whose doc says where the dashboard repeats it);
- * a run whose feed does not agree with the config reports the mismatch.
+ * each run records what its feed says (BuildingSnapshot.observed), and the
+ * building's page and the run's summary say where that and the config
+ * disagree.
  */
 export function feedSaysRentIsLowest(data: SmallPrint): boolean {
   return smallPrintTexts(data).some((text) =>
@@ -658,16 +661,12 @@ export const sightmap: Adapter = {
     const plans = new Map(data.floor_plans.map((p) => [p.id, p]));
     const today = chicagoDate(ctx.now?.() ?? new Date());
     // The dashboard words a rent the site calls its lowest possible from the
-    // config; a feed whose small print says otherwise is reported, so the
-    // building's page and the run's summary show it until the two agree.
-    const saysLowest = feedSaysRentIsLowest(data);
-    if (saysLowest !== (building.publishes?.rentIsLowest === true)) {
-      const mismatch = saysLowest
-        ? "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it."
-        : "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so this run; the dashboard still says it.";
-      ctx.log(mismatch);
-      ctx.reportMismatch?.(mismatch);
-    }
+    // config. What the small print says is recorded with the run; the
+    // building's page and the run's summary say where it and the config
+    // disagree, worked out against the config whenever they are made.
+    const observed = { rentIsLowest: feedSaysRentIsLowest(data) };
+    ctx.reportObserved?.(observed);
+    for (const text of siteDisagreements(observed, building.publishes)) ctx.log(text);
 
     const extras = await fetchMarketingExtras(building, ctx);
     for (const notice of extras?.notices ?? []) ctx.reportNotice?.(notice);

@@ -125,9 +125,16 @@ describe("flagGroupOutages", () => {
   });
 
   it("turns 'every tower empty in one run' into scrape errors (the 2026-10-01 feed outage)", () => {
-    const results = [entry("otp-1", []), entry("otp-2", []), entry("otp-3", []), entry("leo", [])];
+    const results = [
+      { ...entry("otp-1", []), notices: ["One month free"], gaps: ["The fee guide refused the tracker."], observed: { rentIsLowest: false } },
+      entry("otp-2", []),
+      entry("otp-3", []),
+      entry("leo", []),
+    ];
     expect(flagGroupOutages(towers, results)).toEqual(["otp-1", "otp-2", "otp-3"]);
     expect(results.slice(0, 3).every((r) => r.status === "error" && /feed is probably down/.test(r.error!))).toBe(true);
+    // A failed run's readings go with it: none of them is shown as the site's.
+    for (const key of ["notices", "gaps", "observed"]) expect(results[0]).not.toHaveProperty(key);
     // A single small building with nothing listed is just an empty building.
     expect(results[3]).toMatchObject({ buildingId: "leo", status: "ok" });
   });
@@ -305,7 +312,12 @@ describe("describeRun (the CI summary and health check)", () => {
   it("counts what worked and names what did not, refusals apart from failures", () => {
     const run = describeRun(
       snap([
-        { buildingId: "a", ...ok([unit("101", 2000)], { source: { adapter: "x", fetchedUrl: "https://a/", requests: 17 } }) },
+        {
+          buildingId: "a",
+          ...ok([unit("101", 2000)], { source: { adapter: "x", fetchedUrl: "https://a/", requests: 17 } }),
+          // Read as buildings.json records it: nothing to say.
+          observed: { rentIsLowest: true },
+        },
         {
           buildingId: "b",
           status: "error",
@@ -322,6 +334,7 @@ describe("describeRun (the CI summary and health check)", () => {
           units: [],
         },
       ]),
+      [{ id: "a", publishes: { rentIsLowest: true } }, { id: "b" }, { id: "c" }],
     );
     expect(run).toMatchObject({ ok: 1, total: 3, failed: ["b", "c"] });
     expect(run.markdown).toContain("### Scrape 2026-11-16T14:20:00Z: 1/3 buildings ok");
@@ -332,19 +345,25 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.markdown).not.toContain("disagrees with buildings.json");
   });
 
-  it("lists under the table where a site, as read, disagrees with buildings.json", () => {
-    const said = "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that.";
+  it("lists under the table where a site, as read this run, disagrees with the buildings.json it ran with, either way round", () => {
     const run = describeRun(
       snap([
-        { buildingId: "a", ...ok([unit("101", 2000)]), mismatches: [said] },
-        { buildingId: "b", ...ok([unit("201", 3000)]) },
+        { buildingId: "a", ...ok([unit("101", 2000)]), observed: { rentIsLowest: true } },
+        { buildingId: "b", ...ok([unit("201", 3000)]), observed: { rentIsLowest: false } },
+        { buildingId: "c", ...ok([unit("301", 3000)]), observed: { rentIsLowest: false } },
+        // A run that read nothing of it (a site whose reader cannot tell).
+        { buildingId: "d", ...ok([unit("401", 3000)]) },
       ]),
+      [{ id: "a" }, { id: "b", publishes: { rentIsLowest: true } }, { id: "c", publishes: { sqft: true } }, { id: "d", publishes: { rentIsLowest: true } }],
     );
     expect(run.markdown).toContain("| a | ok | 1 listed |");
     expect(run.markdown).toContain(
-      `Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n- a: ${said}\n`,
+      "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n" +
+        "- a: The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.\n" +
+        "- b: The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.\n",
     );
-    expect(run.markdown).not.toContain("- b:");
+    expect(run.markdown).not.toContain("- c:");
+    expect(run.markdown).not.toContain("- d:");
   });
 
   it("reports a run in which nothing could be read", () => {
@@ -352,6 +371,7 @@ describe("describeRun (the CI summary and health check)", () => {
       snap([
         { buildingId: "a", status: "error", error: "fetch failed", source: { adapter: "x", fetchedUrl: "https://a/" }, units: [] },
       ]),
+      [{ id: "a" }],
     );
     expect(run.ok).toBe(0);
     expect(run.failed).toEqual(["a"]);
@@ -419,8 +439,9 @@ describe("what a run records besides its units", () => {
         ctx.reportNotice?.("One month free");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
-        ctx.reportMismatch?.("The site's small print says otherwise.");
-        ctx.reportMismatch?.("The site's small print says otherwise.");
+        // What the site says is recorded as read — the last reading of a fact stands.
+        ctx.reportObserved?.({ rentIsLowest: false });
+        ctx.reportObserved?.({ rentIsLowest: true });
         return [unit("101", 2000)];
       },
     });
@@ -428,12 +449,12 @@ describe("what a run records besides its units", () => {
     expect(result.units).toHaveLength(1);
     expect(result.notices).toEqual(["One month free"]);
     expect(result.gaps).toEqual(["The building’s own website refused the tracker this run (HTTP 403)."]);
-    expect(result.mismatches).toEqual(["The site's small print says otherwise."]);
+    expect(result.observed).toEqual({ rentIsLowest: true });
 
     const quiet = await scrapeOne(ROOT, building, opts, { id: "fake", scrape: async () => [unit("101", 2000)] });
     expect(quiet).not.toHaveProperty("gaps");
     expect(quiet).not.toHaveProperty("notices");
-    expect(quiet).not.toHaveProperty("mismatches");
+    expect(quiet).not.toHaveProperty("observed");
     expect(quiet.alsoListed).toEqual([]);
   });
 });

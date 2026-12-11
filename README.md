@@ -276,11 +276,14 @@ building's card, in a row's detail, in the title of each such rent in the
 building's table and in the lease-start table, under the lease-start
 table, and on a “Cheapest” tile such a rent wins; the phone alert says so
 after each such rent, and `brief.json` marks the building
-(`rentIsLowest: true`). A SightMap run whose feed's small print does not
-agree with the config records the mismatch in its snapshot
-(`mismatches`): the building's page shows it as a data warning and the
-run's summary lists it, until the two agree. A test holds each captured
-feed to the config.
+(`rentIsLowest: true`). Each SightMap run records what its feed's small
+print says (`observed.rentIsLowest` in its snapshot). Where the latest
+reading and the config disagree, the building's page, its card and
+`brief.json` carry a data warning, and the run's summary lists it. The
+warning is worked out against `buildings.json` each time the data is
+compiled, so it goes as soon as the two agree, whichever is brought into
+line, and taking the flag out while the site still says it warns at once.
+A test holds each captured feed to the config.
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
 until refined per building (`unitMapping.stacks`). The three SightMap
