@@ -463,6 +463,12 @@ table.units td.num.price-cell {
   font-size: 12.5px;
 }
 
+/* A floor box holding text that is not a number filters nothing (Filters.tsx). */
+.filters input[type="number"][aria-invalid="true"] {
+  border-color: var(--status-critical);
+  box-shadow: 0 0 0 1px var(--status-critical);
+}
+
 /* ---- table ---- */
 .tbl-wrap {
   overflow-x: auto;

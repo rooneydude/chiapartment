@@ -1,4 +1,4 @@
-import { parseUnitNumber } from "./parse";
+import { floorsInRange, parseUnitNumber } from "./parse";
 import type { BuildingGeometry, Facing, UnitMapping } from "./types";
 
 /**
@@ -601,6 +601,35 @@ export function placeStackBand(
     zMin: geometry.groundFloorOffsetM,
     zMax: geometry.groundFloorOffsetM + geometry.floors * geometry.floorHeightM,
   };
+}
+
+/**
+ * The heights a floor filter rings, from the floors it takes in as the table counts them
+ * (floorsInRange). Round the tower: from the bottom of the lowest of those floors to the bottom of
+ * the floor above the highest, which for the top floor is the roof. Round the base the tower stands
+ * on: one span for each run of those floors on which the base holds apartments (floorsInBase).
+ * Null where no filter is set, or where it takes in no floor (past the top, below the first,
+ * between two floors, or the lowest above the highest): there is nothing to ring.
+ */
+export function floorBand(
+  lowest: number | null,
+  highest: number | null,
+  geometry: Pick<BuildingGeometry, "floors" | "groundFloorOffsetM" | "floorHeightM">,
+  floorsInBase: ReadonlySet<number> = new Set(),
+): { tower: { zMin: number; zMax: number }; base: { zMin: number; zMax: number }[] } | null {
+  if (lowest === null && highest === null) return null;
+  const floors = floorsInRange(lowest, highest, geometry.floors);
+  if (floors === null) return null;
+  const bottom = (floor: number) => geometry.groundFloorOffsetM + (floor - 1) * geometry.floorHeightM;
+  const base: { zMin: number; zMax: number }[] = [];
+  for (let floor = floors.from; floor <= floors.to; floor++) {
+    if (!floorsInBase.has(floor)) continue;
+    let top = floor;
+    while (top < floors.to && floorsInBase.has(top + 1)) top++;
+    base.push({ zMin: bottom(floor), zMax: bottom(top + 1) });
+    floor = top;
+  }
+  return { tower: { zMin: bottom(floors.from), zMax: bottom(floors.to + 1) }, base };
 }
 
 // ---------------------------------------------------------------------------

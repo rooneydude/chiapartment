@@ -4,6 +4,7 @@ import {
   facadeParam,
   facadePoint,
   facingFromNormal,
+  floorBand,
   isSimpleRing,
   makeBoxRing,
   normalizeRing,
@@ -192,6 +193,80 @@ describe("placeStackBand / orientedBoxRing", () => {
     const [cx, cy] = ringCentroid(ring);
     expect(cx).toBeCloseTo(10);
     expect(cy).toBeCloseTo(0);
+  });
+});
+
+describe("floorBand", () => {
+  // The Leo: 21 floors of 3.1 m over a 4 m ground storey, on no base; its roof is at 69.1 m.
+  const leo = BuildingGeometrySchema.parse({ floors: 21, floorHeightM: 3.1, groundFloorOffsetM: 4 });
+  // Exhibit on Superior: 34 floors of 3.1 m over a 5 m ground storey; its floor map puts apartments
+  // in the base on floor 2.
+  const exhibit = BuildingGeometrySchema.parse({ floors: 34, floorHeightM: 3.1, groundFloorOffsetM: 5 });
+  const heights = (band: ReturnType<typeof floorBand>) =>
+    band && {
+      tower: [band.tower.zMin, band.tower.zMax].map((z) => Number(z.toFixed(6))),
+      base: band.base.map((run) => [run.zMin, run.zMax].map((z) => Number(z.toFixed(6)))),
+    };
+
+  it("rings the tower from the bottom of the lowest floor taken in to the top of the highest", () => {
+    expect(heights(floorBand(5, 5, leo))).toEqual({ tower: [16.4, 19.5], base: [] });
+    expect(heights(floorBand(null, 3, leo))).toEqual({ tower: [4, 13.3], base: [] });
+    expect(heights(floorBand(-3, null, leo))).toEqual({ tower: [4, 69.1], base: [] });
+  });
+
+  it("stops at the roof where the range runs past the top, as where it is left open", () => {
+    const roof = leo.groundFloorOffsetM + leo.floors * leo.floorHeightM;
+    expect(floorBand(20, 25, leo)!.tower).toEqual({ zMin: 4 + 19 * 3.1, zMax: roof });
+    expect(floorBand(20, null, leo)).toEqual(floorBand(20, 25, leo));
+    expect(floorBand(21, 21, leo)!.tower.zMax).toBe(roof);
+  });
+
+  it("rings whole floors: 1.5 up starts at floor 2, and 1.5 to 2.5 is floor 2 alone", () => {
+    expect(heights(floorBand(1.5, 2.5, leo))).toEqual({ tower: [7.1, 10.2], base: [] });
+    expect(floorBand(1.5, null, leo)).toEqual(floorBand(2, null, leo));
+    expect(floorBand(null, 3.9, leo)).toEqual(floorBand(null, 3, leo));
+  });
+
+  it("rings nothing where no filter is set or it takes in no floor", () => {
+    expect(floorBand(null, null, leo)).toBeNull();
+    for (const [lowest, highest] of [
+      [22, null], // past the top
+      [22, 25], // above the top
+      [0, 0], // below the first floor
+      [1.5, 1.7], // between two floors
+      [12, 10], // the lowest above the highest
+    ] as const) {
+      expect(floorBand(lowest, highest, leo), `${lowest} to ${highest ?? "the top"}`).toBeNull();
+    }
+  });
+
+  it("rings the base on the floors taken in where it holds apartments, and only there", () => {
+    const onTwo = new Set([2]);
+    expect(heights(floorBand(2, 2, exhibit, onTwo))).toEqual({ tower: [8.1, 11.2], base: [[8.1, 11.2]] });
+    expect(floorBand(1.5, 2.5, exhibit, onTwo)).toEqual(floorBand(2, 2, exhibit, onTwo));
+    expect(heights(floorBand(null, 4, exhibit, onTwo))).toEqual({ tower: [5, 17.4], base: [[8.1, 11.2]] });
+    expect(floorBand(3, null, exhibit, onTwo)!.base).toEqual([]);
+    expect(floorBand(1, 1, exhibit, onTwo)!.base).toEqual([]);
+    // No floor map, no base apartments: the base is not ringed.
+    expect(floorBand(2, 2, exhibit)!.base).toEqual([]);
+  });
+
+  it("rings each run of base floors as one span, cut where the range ends", () => {
+    const inBase = new Set([2, 3, 5, 7, 8, 12]);
+    const bottom = (floor: number) => Number((5 + (floor - 1) * 3.1).toFixed(6));
+    expect(heights(floorBand(1, 9, exhibit, inBase))!.base).toEqual([
+      [bottom(2), bottom(4)],
+      [bottom(5), bottom(6)],
+      [bottom(7), bottom(9)],
+    ]);
+    expect(heights(floorBand(3, 7, exhibit, inBase))!.base).toEqual([
+      [bottom(3), bottom(4)],
+      [bottom(5), bottom(6)],
+      [bottom(7), bottom(8)],
+    ]);
+    // A run up to the top floor ends at the roof.
+    const roof = exhibit.groundFloorOffsetM + exhibit.floors * exhibit.floorHeightM;
+    expect(floorBand(30, null, exhibit, new Set([33, 34]))!.base).toEqual([{ zMin: 5 + 32 * 3.1, zMax: roof }]);
   });
 });
 

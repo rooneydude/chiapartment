@@ -1,6 +1,10 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 
 const BED_OPTIONS = [0, 1, 2, 3];
+
+/** Said of a floor box holding text that is not a number: the browser reads it as empty. */
+const UNREADABLE_FLOOR = "Not a number, so this box filters nothing";
 
 const MOVE_IN_OPTIONS: { value: number | null; label: string }[] = [
   { value: null, label: "Any move-in date" },
@@ -35,6 +39,24 @@ export default function Filters({
   const floorMax = useStore((s) => s.floorMax);
   const setFloorRange = useStore((s) => s.setFloorRange);
 
+  // A floor box holding text that is not a number (letters, or a number too large to hold, 1e999)
+  // reads as empty: no floor is filtered by it, though the text stays in view. The box is marked so
+  // while the text is there, as the box itself says: read after each change typed in it, and after
+  // each render, which can write a floor over the text (one clicked in the 3D view). "Show
+  // everything" clears the text with the filters, by putting in fresh boxes.
+  const lowestBox = useRef<HTMLInputElement>(null);
+  const highestBox = useRef<HTMLInputElement>(null);
+  const [unreadable, setUnreadable] = useState({ lowest: false, highest: false });
+  const [boxes, setBoxes] = useState(0);
+  const readBoxes = useCallback(() => {
+    const now = {
+      lowest: lowestBox.current?.validity.badInput ?? false,
+      highest: highestBox.current?.validity.badInput ?? false,
+    };
+    setUnreadable((was) => (was.lowest === now.lowest && was.highest === now.highest ? was : now));
+  }, []);
+  useLayoutEffect(readBoxes);
+
   // A floor the building names (Exhibit's mezzanine, "4M") is filtered as the
   // storey it is, counted up from the ground: say so where the floors are typed.
   const named = Object.entries(namedFloors ?? {}).sort((a, b) => a[1] - b[1]);
@@ -50,6 +72,8 @@ export default function Filters({
     moveInWithin !== null ||
     floorMin !== null ||
     floorMax !== null ||
+    unreadable.lowest ||
+    unreadable.highest ||
     leaseTerm !== null;
   const focusBuckets = focusBeds ? [...new Set(focusBeds.map((b) => Math.min(b, 3)))] : null;
 
@@ -109,12 +133,17 @@ export default function Filters({
       <label title={floorHint}>
         Floor{" "}
         <input
+          key={`lowest-${boxes}`}
+          ref={lowestBox}
           type="number"
           min={1}
           max={maxFloor}
           placeholder="1"
           aria-label="Lowest floor"
+          aria-invalid={unreadable.lowest || undefined}
+          title={unreadable.lowest ? UNREADABLE_FLOOR : undefined}
           value={floorMin ?? ""}
+          onInput={readBoxes}
           onChange={(e) =>
             setFloorRange(e.target.value === "" ? null : Number(e.target.value), floorMax)
           }
@@ -123,12 +152,17 @@ export default function Filters({
       <label title={floorHint}>
         to{" "}
         <input
+          key={`highest-${boxes}`}
+          ref={highestBox}
           type="number"
           min={1}
           max={maxFloor}
           placeholder={String(maxFloor)}
           aria-label="Highest floor"
+          aria-invalid={unreadable.highest || undefined}
+          title={unreadable.highest ? UNREADABLE_FLOOR : undefined}
           value={floorMax ?? ""}
+          onInput={readBoxes}
           onChange={(e) =>
             setFloorRange(floorMin, e.target.value === "" ? null : Number(e.target.value))
           }
@@ -142,6 +176,9 @@ export default function Filters({
             setBedsFilter(null);
             setMoveInWithin(null);
             setLeaseTerm(null);
+            // Text that is not a number reads as empty, so the range set empty leaves it in its
+            // box: fresh boxes clear it.
+            setBoxes((n) => n + 1);
           }}
         >
           ✕ show everything

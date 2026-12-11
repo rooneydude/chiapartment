@@ -13,9 +13,10 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { makeProjector } from "../../../shared/src/geo";
-import { floorsInRange, parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
+import { parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
 import {
   facadeParam,
+  floorBand,
   offsetRing,
   orientedBoxRing,
   placeStackBand,
@@ -309,7 +310,10 @@ function SceneContent({
       return;
     }
     if (floor >= 1 && floor <= g.floors) {
-      if (floorMin === floor && floorMax === floor) setFloorRange(null, null);
+      // The filter as it is now, not as it was when this scene last drew: a second click can
+      // come before that.
+      const now = useStore.getState();
+      if (now.floorMin === floor && now.floorMax === floor) setFloorRange(null, null);
       else setFloorRange(floor, floor);
     }
   };
@@ -333,26 +337,14 @@ function SceneContent({
   );
 
   const filterSlabGeometry = useDisposable(() => {
-    if (floorMin === null && floorMax === null) return null;
     if (placement) return null; // selected-unit slab wins
     // The band covers the floors the filter takes in, as the table counts them: where it takes in
-    // none (past the top, below the first, between two floors, or the lowest above the highest),
-    // there is nothing to ring.
-    const floors = floorsInRange(floorMin, floorMax, g.floors);
-    if (floors === null) return null;
-    const { from: lo, to: hi } = floors;
-    const floorBottom = (floor: number) => g.groundFloorOffsetM + (floor - 1) * g.floorHeightM;
-    const parts = [extrudeRing(bandRing, floorBottom(lo), floorBottom(hi + 1))];
-    // …and round the base, on each run of the floors where it holds apartments.
-    if (baseBandRing) {
-      for (let floor = lo; floor <= hi; floor++) {
-        if (!floorsInBase.has(floor)) continue;
-        let top = floor;
-        while (top < hi && floorsInBase.has(top + 1)) top++;
-        parts.push(extrudeRing(baseBandRing, floorBottom(floor), floorBottom(top + 1)));
-        floor = top;
-      }
-    }
+    // none, or no filter is set, there is nothing to ring (floorBand).
+    const band = floorBand(floorMin, floorMax, g, floorsInBase);
+    if (band === null) return null;
+    const parts = [extrudeRing(bandRing, band.tower.zMin, band.tower.zMax)];
+    // …and round the base, on each run of those floors where it holds apartments.
+    if (baseBandRing) for (const run of band.base) parts.push(extrudeRing(baseBandRing, run.zMin, run.zMax));
     if (parts.length === 1) return parts[0]!;
     const merged = mergeGeometries(parts);
     for (const part of merged ? parts : parts.slice(1)) part.dispose();

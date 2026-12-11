@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isNearStart, startCandidates } from "../../shared/src/leaseStart";
 import { isAvailableNow } from "../../shared/src/listing";
@@ -56,6 +56,8 @@ const UNPRICED = ["Utility Billing Bundle: Varies", "Renters Liability Insurance
 /** The title on each rent of a building whose site calls the rents it lists the lowest possible for the apartment. */
 const LOWEST_TITLE =
   "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";
+/** The title on a floor box holding text that is not a number. */
+const UNREADABLE = "Not a number, so this box filters nothing";
 /** The Sinclair's feed: one 12-month price per apartment, a range of required charges, and two it gives no number for. */
 const SINCLAIR = {
   leaseTermMonths: 12,
@@ -505,6 +507,7 @@ describe("the dashboard", () => {
 
   it("says it under the closest listings, where none is near the day, only while one of that building's is among the six shown", async () => {
     // Nothing is near the tracker's day in July; Exhibit's studios, free in January, are closer to it than The Sinclair's two.
+    // (They are #0610 to #1110, apartments its floor map holds.)
     const world = (name: string, closer: number) =>
       compileWorld(name, [
         [
@@ -518,7 +521,7 @@ describe("the dashboard", () => {
             },
             "exhibit-on-superior": {
               units: Array.from({ length: closer }, (_, i) =>
-                unit(`0${i + 2}10`, 0, 2375 + i * 10, { leaseTermMonths: 12, availableDate: `2027-01-${10 + i}` }),
+                unit(`${String(i + 6).padStart(2, "0")}10`, 0, 2375 + i * 10, { leaseTermMonths: 12, availableDate: `2027-01-${10 + i}` }),
               ),
             },
           },
@@ -1107,6 +1110,58 @@ describe("a building's page", () => {
     await context.close();
   });
 
+  it("marks a floor box holding text that is not a number, which filters nothing, until it holds a number or nothing", async () => {
+    const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/the-leo" });
+    const lowest = page.getByLabel("Lowest floor");
+    const highest = page.getByLabel("Highest floor");
+    const everything = page.locator(".chip", { hasText: "show everything" });
+    const listed = () => say(page, "table.units tbody");
+    const unreadable = (box: Locator) => box.evaluate((input: HTMLInputElement) => input.validity.badInput);
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await everything.count()).toBe(0);
+    const all = await listed();
+    expect(all).toContain("705");
+    expect(all).toContain("602");
+    // A number too large to hold is no number to the browser: the box reads as empty, so no floor is
+    // filtered, and it is marked so. "Show everything" is offered, as the text stays in the box.
+    await lowest.fill("1e999");
+    expect(await unreadable(lowest)).toBe(true);
+    await expect.poll(() => lowest.getAttribute("aria-invalid")).toBe("true");
+    expect(await lowest.getAttribute("title")).toBe(UNREADABLE);
+    expect(await highest.getAttribute("aria-invalid")).toBeNull();
+    expect(await listed()).toBe(all);
+    expect(await everything.count()).toBe(1);
+    // "Show everything" clears the text with the filters.
+    await everything.click();
+    await expect.poll(() => unreadable(lowest)).toBe(false);
+    expect(await lowest.inputValue()).toBe("");
+    expect(await lowest.getAttribute("aria-invalid")).toBeNull();
+    expect(await lowest.getAttribute("title")).toBeNull();
+    expect(await everything.count()).toBe(0);
+    // A number in the box filters, unmarked: floor 7 up holds #705 alone…
+    await lowest.fill("7");
+    await expect.poll(listed).not.toContain("602");
+    expect(await listed()).toContain("705");
+    expect(await lowest.getAttribute("aria-invalid")).toBeNull();
+    // …and text that is not a number put in its place turns the filter off, and is marked.
+    await lowest.fill("1e999");
+    await expect.poll(() => lowest.getAttribute("aria-invalid")).toBe("true");
+    expect(await listed()).toBe(all);
+    // Cleared by hand, the box is no longer marked, and there is nothing left to show.
+    await lowest.fill("");
+    await expect.poll(() => lowest.getAttribute("aria-invalid")).toBeNull();
+    expect(await everything.count()).toBe(0);
+    // The highest floor's box is marked the same way.
+    await highest.fill("1e999");
+    await expect.poll(() => highest.getAttribute("aria-invalid")).toBe("true");
+    expect(await highest.getAttribute("title")).toBe(UNREADABLE);
+    expect(await lowest.getAttribute("aria-invalid")).toBeNull();
+    expect(await listed()).toBe(all);
+    expect(await everything.count()).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("opens rows and sorts from the keyboard", async () => {
     const { page, context } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/1225-old-town" });
     const toggle = page.locator("table.units td .row-toggle").first();
@@ -1255,7 +1310,8 @@ describe("the 3D view", () => {
       const { page, context, errors, consoleErrors } = await openApp(webgl, site.origin, ordinaryData, { route: "/b/the-leo" });
       await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
       await expect.poll(() => page.locator(".scene-overlay .scene-time").count(), { timeout: 60_000 }).toBe(1);
-      // No listing is a three-bedroom: with that filter there are no marks, and the picture is the city alone.
+      // No listing is a three-bedroom: with that filter the table is empty and The Leo's two listings are
+      // drawn muted, the same in every picture taken here.
       await page.locator(".chip", { hasText: "All beds" }).click();
       await page.locator(".chip", { hasText: "3+ BR" }).click();
       expect(await say(page, "table.units tbody")).toBe("No listings match the current filters.");
@@ -1281,11 +1337,92 @@ describe("the 3D view", () => {
         await page.getByLabel("Highest floor").fill(highest);
         await expect.poll(() => changedFrom(bare), { timeout: 20_000, message: `floors ${lowest} to ${highest || "the top"}` }).toBe(0);
       }
-      // From 1.5 up is from floor 2 up: the band starts where floor 2 does, not halfway up floor 1.
+      // A range running past the top stops at the roof, as one left open does: 20 to 25 is 20 up. It is set
+      // from floor 5 alone, so the picture has to change to come back.
+      const fromTwenty = await floors("20", "");
+      expect((await comparePictures(page, bare, fromTwenty)).changed).toBeGreaterThan(200);
+      await floors("5", "5");
+      await expect.poll(() => changedFrom(fromTwenty), { timeout: 20_000, message: "floor 5, against 20 up" }).toBeGreaterThan(200);
+      await page.getByLabel("Lowest floor").fill("20");
+      await page.getByLabel("Highest floor").fill("25");
+      await expect.poll(() => changedFrom(fromTwenty), { timeout: 20_000, message: "floors 20 to 25, against 20 up" }).toBe(0);
+      // From 1.5 up is from floor 2 up: the band starts where floor 2 does, not halfway up floor 1. The lowest
+      // floor alone is changed, to 1 (which rings floor 1 too) and then to 1.5.
       const fromTwo = await floors("2", "");
       expect((await comparePictures(page, bare, fromTwo)).changed).toBeGreaterThan(200);
-      await floors("1.5", "");
+      await page.getByLabel("Lowest floor").fill("1");
+      await expect.poll(() => changedFrom(fromTwo), { timeout: 20_000, message: "floors 1 up, against 2 up" }).toBeGreaterThan(200);
+      await page.getByLabel("Lowest floor").fill("1.5");
       await expect.poll(() => changedFrom(fromTwo), { timeout: 20_000, message: "floors 1.5 up, against 2 up" }).toBe(0);
+      expect(errors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      await context.close();
+    } finally {
+      await webgl.close();
+    }
+  });
+
+  it("rings the base too, on the floors a filter takes in where the base holds apartments", async () => {
+    const webgl = await launch(true);
+    try {
+      // Exhibit's floor map puts apartments in its base on floor 2 alone. Floor 2 filtered rings the base as
+      // well as the tower; without the floor map no apartment is known to be in the base, and the same filter
+      // rings the tower alone. Each picture is set against the one with no floor filter in the same world, so
+      // what the floor map changes elsewhere (where the marks stand) is left out.
+      const ringed = async (overrides?: Record<string, { status: number; body: string }>): Promise<number> => {
+        const opened = await openApp(webgl, site.origin, ordinaryData, { route: "/b/exhibit-on-superior", ...(overrides ? { overrides } : {}) });
+        const { page } = opened;
+        await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
+        await expect.poll(() => page.locator(".scene-overlay .scene-time").count(), { timeout: 60_000 }).toBe(1);
+        await expect.poll(() => opened.requested.some((path) => path.endsWith("/data/unitmaps/exhibit-on-superior.json")), { timeout: 60_000 }).toBe(true);
+        await page.locator(".chip", { hasText: "All beds" }).click();
+        await page.locator(".chip", { hasText: "3+ BR" }).click();
+        await page.mouse.move(4, 4);
+        const bare = await scenePictureAtRest(page);
+        await page.getByLabel("Lowest floor").fill("2");
+        await page.getByLabel("Highest floor").fill("2");
+        const two = await scenePictureAtRest(page);
+        const { changed } = await comparePictures(page, bare, two);
+        expect(opened.errors).toEqual([]);
+        expect(opened.consoleErrors).toEqual([]);
+        await opened.context.close();
+        return changed;
+      };
+      // (Measured: 1,363 pixels change with the floor map, 862 without; the base's band is the 501 between.)
+      const withMap = await ringed();
+      const withoutMap = await ringed({ "unitmaps/exhibit-on-superior.json": { status: 404, body: "not found" } });
+      expect(withoutMap).toBeGreaterThan(200);
+      expect(withMap - withoutMap).toBeGreaterThan(250);
+    } finally {
+      await webgl.close();
+    }
+  });
+
+  it("writes a floor clicked in the picture over text in a floor box that is not a number, and clears it clicked again", async () => {
+    const webgl = await launch(true);
+    try {
+      const { page, context, errors, consoleErrors } = await openApp(webgl, site.origin, ordinaryData, { route: "/b/the-leo" });
+      await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
+      await expect.poll(() => page.locator(".scene-overlay .scene-time").count(), { timeout: 60_000 }).toBe(1);
+      await page.locator(".chip", { hasText: "All beds" }).click();
+      const lowest = page.getByLabel("Lowest floor");
+      const highest = page.getByLabel("Highest floor");
+      await lowest.fill("1e999");
+      await expect.poll(() => lowest.getAttribute("aria-invalid")).toBe("true");
+      // A click on the tower filters the floor clicked: its number is written in both boxes, unmarked…
+      const canvas = (await page.locator(".scene-wrap canvas").boundingBox())!;
+      const onTower = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+      await page.mouse.click(onTower.x, onTower.y);
+      await expect.poll(() => lowest.inputValue(), { timeout: 20_000, message: "the floor clicked" }).toMatch(/^[0-9]+$/);
+      expect(await highest.inputValue()).toBe(await lowest.inputValue());
+      expect(await lowest.getAttribute("aria-invalid")).toBeNull();
+      // …and the same floor clicked again at once clears the filter, as the click goes by the filter as it is,
+      // not as it was when the picture last drew: the box is left empty, and unmarked.
+      await page.mouse.click(onTower.x, onTower.y);
+      await expect.poll(() => lowest.inputValue(), { timeout: 20_000, message: "the floor clicked again" }).toBe("");
+      expect(await lowest.evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(false);
+      expect(await lowest.getAttribute("aria-invalid")).toBeNull();
+      expect(await page.locator(".chip", { hasText: "show everything" }).count()).toBe(0);
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
       await context.close();
