@@ -1635,7 +1635,8 @@ in the browser:
   the code, the data and the captured feeds, and looked for new faults;
   for each part a second agent tried to refute every finding. Eighteen
   findings held and none was refuted; all were minor (one was filed as
-  medium and judged low). All are fixed.
+  medium and judged low). All are fixed, though the fourth check found
+  more to do in several of the fixes (see the next round).
 
   What changed.
 
@@ -1651,9 +1652,12 @@ in the browser:
     building's ground outline is as it was, and none of the 919
     outlines on the city map touches itself.
   - The band was joined from its pieces with a 25 cm snap, which bent
-    its edge between 4.73 m and 5.29 m out where a step in an outline
-    was about as deep as the band. With a 5 mm snap its edge lies
-    between 4.957 m and 5.004 m out, on every outline on the city map.
+    its edge between 4.73 m and 5.29 m out on the city map's outlines,
+    where a step in an outline was about as deep as the band. Round the
+    tracked buildings, the only ones the page draws a halo round, it
+    lay between 4.92 m and 5.05 m out: 8 cm short at 1225, 5 cm over at
+    The Sinclair. With a 5 mm snap its edge lies between 4.957 m and
+    5.004 m out, on every outline on the city map.
     Where a neighbour stands within 5 m of the building, the band runs
     under its edge, hidden by its block.
   - No test checked that the halo reaches 5 m, so a halo with notches
@@ -1674,7 +1678,8 @@ in the browser:
     (`rentIsLowest`, an added field).
   - A feed whose small print disagreed with `publishes.rentIsLowest` was
     reported only in the run's log. It is now kept in the snapshot
-    (`mismatches`), shown as a data warning on the building, and listed
+    (`mismatches`; the next round keeps what the site says, `observed`,
+    in its place), shown as a data warning on the building, and listed
     in the run's summary. The check now reads the feed's calculator, map
     and pricing disclaimers and any unit disclaimers (not its fees' own
     notes nor its pictures' captions), as plain words (tags, Markdown
@@ -1715,10 +1720,101 @@ in the browser:
   its own scene, a neighbour moved 40 cm), the lease-start note's
   cut-off and the card's wording on five more, and the floor filter's
   tests on five broken versions of the whole-floor rule, one without its
-  lower bound. Typecheck, 655 unit tests, the build and 30 browser tests
-  pass. In screenshots of The Sinclair, 1225 and Exhibit before the
-  halo's fix and after, only The Sinclair's halo changed, in 14 pixels
-  at its edge; the page logged no errors.
+  lower bound. Four of the first ten also failed the tests before: the
+  band 4.8 m wide, the neighbour moved 40 cm, and the lease-start table
+  cut at five rows or at seven. Typecheck, 655 unit tests, the build and
+  30 browser tests pass. In screenshots of The Sinclair, 1225 and
+  Exhibit before the halo's fix and after, 1225's halo changed faintly,
+  in 24 pixels along its edge on the street side, by up to 12 of 255 in
+  a colour; The Sinclair's and Exhibit's did not. (This said at first
+  that only The Sinclair's changed, in 14 pixels at its edge: those were
+  a place label drawn half a pixel off, as it is from one screenshot to
+  the next, and 1225's change was under the threshold counted.) In plan
+  the halo's edge moved by up to 8 cm at 1225 and at Old Town Park I,
+  and by 5 cm at The Sinclair. The page logged no errors.
+
+- **11 Dec 2026 — a fourth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo; The
+  Sinclair's caveat and the small-print check; the floor filter; the
+  docs), checked it against the code, the data and the captured feeds,
+  and looked for new faults; for each part a second agent tried to
+  refute every finding. Of 21 findings, 20 held: one medium, one filed
+  as medium and judged low, the rest low. The one refuted said
+  `buildings.json` should not refuse a corner written twice in a row;
+  such a corner bent the floor band and the parapet before, so the
+  refusal stands, and its message now names the point. All 20 are
+  fixed; one, that the halo's ground check was untested, only in part
+  (see Checked).
+
+  What changed.
+
+  - The warning that a site's small print disagrees with
+    `publishes.rentIsLowest` was a sentence fixed when a run read the
+    site. Once `buildings.json` was corrected, the page, the card and
+    `brief.json` went on saying the opposite of what the dashboard did,
+    until the site was next read (medium). A run now records what the
+    site says (`observed` in its snapshot; no snapshot had carried
+    `mismatches`), and the warning is worked out against
+    `buildings.json` each time the data is compiled.
+  - The small-print check took "lowest possible" said of a fee or a
+    deposit for the claim, wherever a rent was named in the sentence.
+    It missed "the lowest rent possible", the words split by Markdown,
+    every HTML entity but the no-break space's, and denials such as
+    "cannot" or "We do not guarantee that the rent shown is…". It is now
+    a module of its own: it reads the small print as plain words,
+    sentence by sentence, and takes the claim only where it is said of
+    a rent, price or rate and not denied. The warning quotes the
+    sentence it rests on. It is held to 180 sentences.
+  - The caveat now goes with The Sinclair's rent on a Cheapest tile's
+    "regular … from" line, and into the title of its lease cell, which
+    said only that the rent shown is for a 12-month lease. Its wording
+    is kept in one place.
+  - The halo's outline join merged any two corners under 25 cm apart,
+    two of one outline's among them: a narrow neck was cut, and a strip
+    narrower than 25 cm lost. Where only a corner of a tower reached a
+    few centimetres into its base, the join cut the overlap down to a
+    touch at that corner, and the halo fell back to their convex hull.
+    The join now merges corners under 25 cm apart only where they
+    belong to different outlines, and the ground outline tries an exact
+    join before the hull. No tracked building's halo changed.
+  - The floor filter's band. Its heights now come from one helper with
+    unit tests. The 3D tests now check that a range past the top floor
+    stops at the roof, that changing the lowest floor alone moves the
+    band, and that Exhibit's base is ringed on floor 2 only when its
+    floor map puts apartments there. A test comment said the picture
+    had no marks (The Leo's two are drawn, muted), and a test gave
+    Exhibit apartments it does not have; both are corrected.
+  - Text a floor box cannot read as a number (1e999, or letters in some
+    browsers) filtered nothing, stayed in the box, and left "✕ show
+    everything" hidden; this predates the round. The box is now marked
+    in red, with a title saying it filters nothing, and "show
+    everything" is offered and clears it. Found while testing that: a
+    floor clicked twice at once in the 3D view stayed filtered, as the
+    second click went by the filter from before the first. It now goes
+    by the filter as it is.
+  - Tests the check found weaker than claimed now reach what they
+    missed: the weekday brief's mark on a building never read, or read
+    with nothing yet to compare, and the title of a rent shown where
+    the lease length chosen has no price.
+  - Docs. Six statements in the entry above were corrected, or now
+    point here: which breaks the tests before already caught, what the
+    halo's screenshots showed, how far the old band was off round the
+    halos the page draws, what the small-print check reads, that the
+    snapshot's `mismatches` gave way to `observed`, and that this check
+    found more to do.
+
+  Checked. Typecheck, 687 unit tests, the build and 34 browser tests
+  pass. Each fix's tests were run against copies of its code broken on
+  purpose: the warning's on 8, the small-print check's on 43 (42 failed
+  a test at first; the last does now, with a test added for it), the
+  caveat's on 12, the join's on 19, and the floor filter's and its
+  boxes' on 17. Four breaks of the join still pass: its ground check
+  made coarser (a 2 m or 3 m grid, or 1 m or 2 m in from the walls)
+  would only differ on a part about 2.5 m wide, which no tracked
+  building has. Of the floor filter's, one still passes: the 3D view
+  shortening the band by 1.5 m on its own. The browser tests compare
+  pictures with each other, not with heights; the heights are the
+  helper's, and its unit tests catch the same 1.5 m there.
 
 ---
 
