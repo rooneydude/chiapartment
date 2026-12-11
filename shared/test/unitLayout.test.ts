@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeBoxRing, type Vec2 } from "../src/placement";
+import { makeBoxRing, placeUnit, type Vec2 } from "../src/placement";
 import { BuildingGeometrySchema, UnitMappingSchema, type Facing } from "../src/types";
 import {
   BED_WIDTH_M,
@@ -11,6 +11,7 @@ import {
   nearestFacade,
   partAt,
   placementOfMark,
+  selectionFacing,
   ringFacades,
   type ExactPosition,
   type LayoutListing,
@@ -474,5 +475,35 @@ describe("facade helpers", () => {
     expect(distanceToRing([30, 0], notched)).toBeCloseTo(10);
     // In the notch cut out of the corner: outside, 1.5 m from its walls.
     expect(distanceToRing([18.5, 18.5], notched)).toBeCloseTo(1.5);
+  });
+});
+
+describe("selectionFacing", () => {
+  // The compass names the side the selected unit's mark is drawn on — and
+  // none for a band round its floor, whatever the stack table says.
+  it("names no side for an apartment the floor map gives no outer wall, though its stack is mapped", () => {
+    expect(mapping.stacks["01"]?.facing).toBe("N");
+    const [belt] = layout([unit("0501")], () => at([0, 10], null, 5));
+    expect(belt).toMatchObject({ kind: "belt", confidence: "floor-only" });
+    expect(selectionFacing(belt!, placementOfMark(belt!))).toBeNull();
+  });
+
+  it("names the side the floor map's wall looks out of, over the stack table's", () => {
+    const [plate] = layout([unit("0501")], () => at([20, 0], "E", 5));
+    expect(plate).toMatchObject({ kind: "plate", confidence: "exact", facing: "E" });
+    expect(selectionFacing(plate!, placementOfMark(plate!))).toBe("E");
+  });
+
+  it("names the side a stack mark is drawn on, and none for a stack the table does not map", () => {
+    const [stack, unmapped] = layout([unit("0602"), unit("0605")]);
+    expect(selectionFacing(stack!, null)).toBe("E");
+    expect(unmapped).toMatchObject({ kind: "belt" });
+    expect(selectionFacing(unmapped!, null)).toBeNull();
+  });
+
+  it("goes by the beacon's side for a unit with no mark, and names none without a beacon", () => {
+    expect(selectionFacing(null, placeUnit("0602", mapping, geometry, ring))).toBe("E");
+    expect(selectionFacing(null, placeUnit("0699", mapping, geometry, ring))).toBeNull();
+    expect(selectionFacing(null, null)).toBeNull();
   });
 });

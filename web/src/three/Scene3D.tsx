@@ -25,7 +25,7 @@ import {
 } from "../../../shared/src/placement";
 import { sunPosition, wallClockInstant } from "../../../shared/src/sun";
 import { CHICAGO_TZ, chicagoDate } from "../../../shared/src/time";
-import { baseFloors, layoutListings, placementOfMark, type ExactPosition } from "../../../shared/src/unitLayout";
+import { baseFloors, layoutListings, placementOfMark, selectionFacing, type ExactPosition } from "../../../shared/src/unitLayout";
 import type {
   BuildingConfig,
   BuildingHistory,
@@ -589,47 +589,48 @@ export default function Scene3D({
   }, [site, building, listings, exactFor, marks, units]);
   const legend = useMemo(() => buildLegend(markStates), [markStates]);
 
+  // The selected unit's mark: the one drawn for it, or — an apartment on the
+  // building's floor map that is not listed today — one laid out on its own.
+  const selectedMark = useMemo(() => {
+    if (!site || !selectedUnit) return null;
+    const drawn = marks.find((m) => m.unitNumber === selectedUnit);
+    if (drawn) return drawn;
+    const exact = exactFor(selectedUnit);
+    if (!exact) return null;
+    return layoutListings({
+      listings: [{ unitNumber: selectedUnit, floorplanName: "", beds: null }],
+      mapping: building.unitMapping,
+      geometry: building.geometry,
+      ring: site.ring,
+      base: site.outline.base,
+      exactFor: () => exact,
+    })[0]!;
+  }, [site, selectedUnit, building, exactFor, marks]);
+
   // The selected unit's beacon, floor band and window view. A unit on the
-  // building's floor map takes them from the mark drawn for it (laid out on
-  // its own when it is not listed today); any other unit from its number.
+  // building's floor map takes them from its mark; any other unit from its number.
   const placement = useMemo(() => {
     if (!site || !selectedUnit) return null;
-    const exact = exactFor(selectedUnit);
-    if (!exact) return placeUnit(selectedUnit, building.unitMapping, building.geometry, site.ring);
-    const drawn = marks.find((m) => m.unitNumber === selectedUnit);
-    const mark =
-      drawn ??
-      layoutListings({
-        listings: [{ unitNumber: selectedUnit, floorplanName: "", beds: null }],
-        mapping: building.unitMapping,
-        geometry: building.geometry,
-        ring: site.ring,
-        base: site.outline.base,
-        exactFor: () => exact,
-      })[0]!;
-    return placementOfMark(mark);
-  }, [site, selectedUnit, building, exactFor, marks]);
+    if (selectedMark && exactFor(selectedUnit)) return placementOfMark(selectedMark);
+    return placeUnit(selectedUnit, building.unitMapping, building.geometry, site.ring);
+  }, [site, selectedUnit, selectedMark, building, exactFor]);
 
   useEffect(() => {
     // Leaving unit-view when the selection loses its viewpoint.
     if (cameraMode === "unit-view" && !placement?.viewCamera) setCameraMode("orbit");
   }, [cameraMode, placement, setCameraMode]);
 
-  // Which way does the selection face? Sidecar beats stack map; never guess.
+  // Which way does the selection face? What its mark claims (selectionFacing);
+  // a plan stack, its stack's side. Never a guess.
   const mapping = building.unitMapping;
   const facing: Facing | null = useMemo(() => {
-    if (selectedUnit) {
-      const sidecarFacing = unitMap?.units[selectedUnit]?.facing;
-      if (sidecarFacing) return sidecarFacing;
-      const { stack } = parseUnitNumber(selectedUnit, mapping ?? { scheme: "floor-prefix", stackDigits: 2, floorOffset: 0, stacks: {} });
-      return (stack && mapping?.stacks[stack]?.facing) || null;
-    }
+    if (selectedUnit) return selectionFacing(selectedMark, placement);
     if (selectedPlan && mapping) {
       const stack = stackFromPlan(selectedPlan, mapping);
       return (stack && mapping.stacks[stack]?.facing) || null;
     }
     return null;
-  }, [selectedUnit, selectedPlan, unitMap, mapping]);
+  }, [selectedUnit, selectedPlan, selectedMark, placement, mapping]);
 
   const selectedStack: string | null = useMemo(() => {
     if (selectedUnit && mapping) return parseUnitNumber(selectedUnit, mapping).stack;

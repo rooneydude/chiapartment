@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { convexHull, normalizeRing, pointInRing, ringCentroid, ringSignedArea, type Vec2 } from "../src/placement";
 import { configuredHeight, resolveSite, towerOutline } from "../src/site";
 import {
+  BuildingConfigSchema,
   BuildingGeometrySchema,
   BuildingsConfigSchema,
   isBuildingFeature,
@@ -67,6 +68,47 @@ describe("a tower drawn on its own outline, with its lot as the base it stands o
     expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, footprint, baseOutline }).success).toBe(false);
     expect(BuildingGeometrySchema.safeParse({ floors: 10, footprint, baseHeightM: 12, baseOutline }).success).toBe(false);
     expect(BuildingGeometrySchema.safeParse({ floors: 10, osmWayId: 1, baseOutline }).success).toBe(false);
+  });
+
+  it("refuses an outline or a base that cannot be right: [lat, lon] pairs, no area, a base as tall as the tower", () => {
+    type Ring = [number, number][];
+    const raw = (JSON.parse(readFileSync(join(ROOT, "buildings.json"), "utf8")) as { buildings: { id: string; geometry: Record<string, unknown> }[] }).buildings.find(
+      (b) => b.id === "the-sinclair",
+    )!;
+    const footprint = raw.geometry["footprint"] as Ring;
+    const baseOutline = raw.geometry["baseOutline"] as Ring;
+    const swapped = (ring: Ring): Ring => ring.map(([lon, lat]) => [lat, lon]);
+    const issues = (geometry: Record<string, unknown>): string[] => {
+      const r = BuildingConfigSchema.safeParse({ ...raw, geometry: { ...raw.geometry, ...geometry } });
+      return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    };
+    expect(issues({})).toEqual([]);
+    // Pasted the way most map tools copy them: still in range, thousands of kilometres off.
+    expect(issues({ footprint: swapped(footprint) })).toEqual([
+      "geometry.footprint.0: point 0 of footprint lies more than 300 m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?",
+    ]);
+    expect(issues({ baseOutline: swapped(baseOutline) })).toEqual([
+      "geometry.baseOutline.0: point 0 of baseOutline lies more than 300 m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?",
+    ]);
+    // One corner typed a few hundred metres off is caught as well.
+    const slip = footprint.map(([lon, lat], i): [number, number] => (i === 2 ? [lon, lat + 0.004] : [lon, lat]));
+    expect(issues({ footprint: slip })).toEqual([
+      "geometry.footprint.2: point 2 of footprint lies more than 300 m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?",
+    ]);
+    // Three copies of one corner, or corners in a line: no area.
+    const p = footprint[0]!;
+    expect(issues({ footprint: [p, p, p] })).toEqual([
+      "geometry.footprint: footprint encloses almost no area (under 10 m²): its points repeat, or lie in a line",
+    ]);
+    expect(issues({ baseOutline: [p, [p[0] + 0.001, p[1]], [p[0] + 0.002, p[1]]] })).toEqual([
+      "geometry.baseOutline: baseOutline encloses almost no area (under 10 m²): its points repeat, or lie in a line",
+    ]);
+    // The Sinclair's roof is at 5 + 35 × 3.1 = 113.5 m.
+    expect(issues({ baseHeightM: 500 })).toEqual([
+      "geometry.baseHeightM: a base 500 m tall would stand as high as the tower's roof (113.5 m) and hide it",
+    ]);
+    expect(issues({ baseHeightM: 113.5 })).toHaveLength(1);
+    expect(issues({ baseHeightM: 113 })).toEqual([]);
   });
 
   it("the outlines measured from the apartments' own shapes: each tower stands within its lot", () => {
@@ -221,6 +263,39 @@ describe("the city around a tower", () => {
     expect(pointInRing(sinclair.center, sinclair.ring)).toBe(true);
     expect(sinclair.radius).toBeCloseTo(Math.hypot(53.1, 25.4) / 2, 0);
     expect(sinclair.height).toBe(5 + 35 * 3.1);
+  });
+
+  it("draws a tower given only its own outline once, in its own scene and in the others", () => {
+    // The Leo given its own outline and no OSM way to stand on (allowed: "the building's only outline").
+    const leo = building("the-leo");
+    const LEO_WAY = 210680449;
+    const lot = skyline.features.filter(isBuildingFeature).find((f) => f.properties.osmId === LEO_WAY)!;
+    expect(lot.properties.trackedId).toBe("the-leo");
+    const { osmWayId: _way, ...geometry } = leo.geometry;
+    const footprint = lot.geometry.coordinates[0]!.slice(0, -1) as [number, number][];
+    const footprintOnly = { ...leo, geometry: { ...geometry, footprint } };
+    const all = config.buildings.map((b) => (b.id === "the-leo" ? footprintOnly : b));
+    const leoIn = (s: ReturnType<typeof resolveSite>) => s.tracked.find((t) => t.building.id === "the-leo");
+
+    // Its address lies in an OSM outline the skyline tags as its own: that block is not drawn beside it.
+    for (const page of [footprintOnly, building("1225-old-town")]) {
+      const s = resolveSite(page, all, skyline);
+      expect(s.cityFeatures.some((f) => isBuildingFeature(f) && f.properties.osmId === LEO_WAY), page.id).toBe(false);
+      expect(leoIn(s)?.outline.source, page.id).toBe("footprint");
+      expect(s.trackedOsmIds.has(LEO_WAY), page.id).toBe(true);
+    }
+
+    // No OSM outline at all (a tower OSM does not have yet): drawn in the other scenes all the same, on its footprint.
+    const withoutIt: SkylineCollection = {
+      ...skyline,
+      features: skyline.features.filter((f) => !(isBuildingFeature(f) && f.properties.osmId === LEO_WAY)),
+    };
+    const elsewhere = resolveSite(building("1225-old-town"), all, withoutIt);
+    expect(leoIn(elsewhere)?.outline).toMatchObject({ source: "footprint", feature: null, base: null });
+    expect(leoIn(elsewhere)?.outline.ring).toEqual(towerOutline(footprintOnly, withoutIt).ring);
+    expect(leoIn(elsewhere)?.height).toBe(configuredHeight(leo));
+    // Stead 220 stands on a box at its address, a guess: not drawn in another building's scene.
+    expect(elsewhere.tracked.some((t) => t.building.id === "stead-220")).toBe(false);
   });
 
   it("without a skyline file: no city and no other towers", () => {

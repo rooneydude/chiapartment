@@ -49,6 +49,30 @@ export const UnitMappingSchema = z.object({
 });
 export type UnitMapping = z.infer<typeof UnitMappingSchema>;
 
+/** Metres east and north of (lon0, lat0): near enough over the few hundred metres of a lot. */
+const metresFrom = (lon0: number, lat0: number, lon: number, lat: number): [number, number] => [
+  (lon - lon0) * 111_320 * Math.cos((lat0 * Math.PI) / 180),
+  (lat - lat0) * 110_574,
+];
+
+/** The area an outline of [lon, lat] pairs encloses, in square metres. */
+function outlineAreaM2(ring: readonly (readonly [number, number])[]): number {
+  const [lon0, lat0] = ring[0]!;
+  const pts = ring.map(([lon, lat]) => metresFrom(lon0, lat0, lon, lat));
+  let twice = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]!;
+    const [x2, y2] = pts[(i + 1) % pts.length]!;
+    twice += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(twice) / 2;
+}
+
+/** Less than this is not a building: points repeated, or in a line. */
+const MIN_OUTLINE_AREA_M2 = 10;
+/** A drawn outline's corners lie this close to the building's own lat/lon. */
+export const OUTLINE_REACH_M = 300;
+
 export const BuildingGeometrySchema = z
   .object({
     floors: z.number().int().positive(),
@@ -106,6 +130,24 @@ export const BuildingGeometrySchema = z
         message: "baseOutline is drawn in place of the OSM lot under a tower drawn on its own footprint: it needs footprint, osmWayId and baseHeightM",
       });
     }
+    const roof = g.groundFloorOffsetM + g.floors * g.floorHeightM;
+    if (g.baseHeightM !== undefined && g.baseHeightM >= roof) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: `a base ${g.baseHeightM} m tall would stand as high as the tower's roof (${Math.round(roof * 10) / 10} m) and hide it`,
+      });
+    }
+    for (const key of ["footprint", "baseOutline"] as const) {
+      const ring = g[key];
+      if (ring && outlineAreaM2(ring) < MIN_OUTLINE_AREA_M2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${key} encloses almost no area (under ${MIN_OUTLINE_AREA_M2} m²): its points repeat, or lie in a line`,
+        });
+      }
+    }
   });
 export type BuildingGeometry = z.infer<typeof BuildingGeometrySchema>;
 
@@ -149,6 +191,21 @@ export const BuildingConfigSchema = z.object({
     .optional(),
   geometry: BuildingGeometrySchema,
   unitMapping: UnitMappingSchema.optional(),
+}).superRefine((b, ctx) => {
+  // An outline pasted as [lat, lon] pairs — the order most map tools copy —
+  // is still in range as [lon, lat], and would put the tower thousands of
+  // kilometres away. Every corner must lie near the building's address.
+  for (const key of ["footprint", "baseOutline"] as const) {
+    const ring = b.geometry[key];
+    const far = ring?.findIndex(([lon, lat]) => Math.hypot(...metresFrom(b.lon, b.lat, lon, lat)) > OUTLINE_REACH_M) ?? -1;
+    if (far >= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["geometry", key, far],
+        message: `point ${far} of ${key} lies more than ${OUTLINE_REACH_M} m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?`,
+      });
+    }
+  }
 });
 export type BuildingConfig = z.infer<typeof BuildingConfigSchema>;
 

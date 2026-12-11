@@ -249,6 +249,19 @@ export function markPositionNote(mark: UnitMark): string | null {
 }
 
 /**
+ * Which way the selected unit faces, as the compass says it: the side its
+ * mark claims — none for a band round its floor, whatever the stack table
+ * says — so the compass never names a side the tower does not show it on.
+ * A unit with no mark (not listed, not on the floor map): the side its
+ * beacon stands on, if it has one. Never a guess.
+ */
+export function selectionFacing(mark: UnitMark | null, placement: UnitPlacement | null): Facing | null {
+  if (mark) return mark.kind === "plate" ? mark.facing : null;
+  const dir = placement?.viewCamera?.dir;
+  return dir ? facingFromNormal([dir[0], dir[1]]) : null;
+}
+
+/**
  * The selected unit's place for the scene — its beacon just inside its
  * plate, its floor, the view out of its windows — taken from the mark drawn
  * for it, so that all of them are where the mark is.

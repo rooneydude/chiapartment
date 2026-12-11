@@ -125,7 +125,10 @@ export interface Site {
   outline: TowerOutline;
   /** The building's OSM outline (its tower's or its lot's); null when it stands on the fallback box. */
   feature: SkylineFeature | null;
-  /** Every tracked building with an OSM outline in the skyline (this one included): drawn as towers. */
+  /**
+   * Every tracked building with an OSM outline in the skyline, or a
+   * configured footprint (this one included): drawn as towers.
+   */
   tracked: readonly TrackedTower[];
   /** Every OSM outline that belongs to a tracked building, as its tower or its base: never labelled as a landmark. */
   trackedOsmIds: ReadonlySet<number>;
@@ -164,12 +167,18 @@ export function resolveSite(
   if (skyline) {
     for (const b of allBuildings) {
       const o = b.id === building.id ? outline : towerOutline(b, skyline);
-      // A tracked building outside the skyline's area is not drawn there.
-      if (!o.feature) continue;
+      // A tracked building with no OSM outline in the skyline is drawn there
+      // only on its own footprint, which places it exactly (a new tower OSM
+      // does not have yet); without one, its box would be a guess.
+      if (!o.feature && o.source !== "footprint") continue;
       tracked.push({ building: b, outline: o, height: configuredHeight(b) });
+      if (!o.feature) continue;
       trackedOsmIds.add(o.feature.properties.osmId);
+      // Its OSM outline is either the base it stands on, or the tower itself
+      // (OSM's, or the one the skyline tagged under a footprint): drawn as
+      // the tower, it is left out of the city, never drawn twice.
       if (o.base) bases.set(o.base.osmId, o.base);
-      else if (o.source === "osm") towerOsmIds.add(o.feature.properties.osmId);
+      else towerOsmIds.add(o.feature.properties.osmId);
     }
   }
   const cityFeatures = (skyline?.features ?? []).flatMap((f): AnySkylineFeature[] => {
