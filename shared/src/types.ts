@@ -900,6 +900,13 @@ export interface UnitMapSidecar {
   check: {
     /** "as on the map", or "zero-padded to N digits" (The Sinclair's map says "213" for the feed's "0213"). */
     labels: string;
+    /**
+     * Set when no listed apartment showed which of two spellings the feed
+     * uses for some of the map's labels — The Sinclair, on a day it lists
+     * nothing below floor 10 — saying how many, and where the spelling used
+     * came from: the previous map, else the length of every listed number.
+     */
+    undecided?: string;
     /** Listed apartments found on the map, every one under the number the feed gives it. */
     listedOnMap: number;
     /** Listed apartments the map does not draw. */

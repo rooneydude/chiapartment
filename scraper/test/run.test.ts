@@ -231,7 +231,7 @@ describe("fixture recorder", () => {
     const rec = makeRecorder(dir);
     rec.record("https://example.com/api/units", '{"a":1}', "application/json");
     rec.record("https://example.com/floorplans/", "<html></html>", "text/html");
-    rec.flush();
+    expect(rec.flush()).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "01-floorplans.html", "README.md", "manifest.json"]);
   });
 
@@ -252,8 +252,10 @@ describe("fixture recorder", () => {
       ]),
     );
     const rec = makeRecorder(dir);
-    rec.record("https://example.com/api/units", '{"a":1}', "application/json");
-    rec.flush();
+    // The feed names its map as SightMap's does, with "/" written "\/".
+    const feed = '{"data":{"unit_map":{"geojson_url":"https:\\/\\/cdn.sightmap.com\\/assets\\/x.geojson"}}}';
+    rec.record("https://example.com/api/units", feed, "application/json");
+    expect(rec.flush()).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))).toEqual([
       { match: "https://example.com/api/units", file: "00-api-units.json", contentType: "application/json" },
       map,
@@ -261,11 +263,34 @@ describe("fixture recorder", () => {
     expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "17-unit-map.geojson", "manifest.json"]);
   });
 
+  it("leaves out an entry added by hand that the new capture no longer leads to, says so, and keeps its file", () => {
+    const dir = join(ROOT, "fixtures-moved-map");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "17-unit-map.geojson"), '{"type":"FeatureCollection","features":[]}');
+    writeFileSync(join(dir, "site-plan.geojson"), "{}");
+    const oldMap = { match: "https://cdn.sightmap.com/assets/old.geojson", file: "17-unit-map.geojson" };
+    const plan = { match: "https://example.com/site-plan?a=1&b=2", file: "site-plan.geojson" };
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify([oldMap, plan]));
+    const rec = makeRecorder(dir);
+    // The feed now names another map; a page links the plan, its "&" written "&amp;".
+    rec.record("https://example.com/api/units", '{"geojson_url":"https:\\/\\/cdn.sightmap.com\\/assets\\/new.geojson"}', "application/json");
+    rec.record("https://example.com/", '<a href="https://example.com/site-plan?a=1&amp;b=2">plan</a>', "text/html");
+    expect(rec.flush()).toEqual([
+      "the fixture 17-unit-map.geojson, added to the manifest by hand, is left out of it: nothing this capture recorded names its address (https://cdn.sightmap.com/assets/old.geojson) any more. The file is still there; fetch what the feed names now, and add it in its place.",
+    ]);
+    expect(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))).toEqual([
+      { match: "https://example.com/api/units", file: "00-api-units.json", contentType: "application/json" },
+      { match: "https://example.com/", file: "01-root.html", contentType: "text/html" },
+      plan,
+    ]);
+    expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "01-root.html", "17-unit-map.geojson", "manifest.json", "site-plan.geojson"]);
+  });
+
   it("leaves an existing capture alone when nothing was recorded", () => {
     const dir = join(ROOT, "fixtures-untouched");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "00-old.json"), "{}");
-    makeRecorder(dir).flush();
+    expect(makeRecorder(dir).flush()).toEqual([]);
     expect(readdirSync(dir)).toEqual(["00-old.json"]);
   });
 });

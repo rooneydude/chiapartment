@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProjector } from "../../shared/src/geo";
 import {
@@ -243,21 +243,85 @@ export type LabelRule = { kind: "as-is" } | { kind: "zero-pad"; width: number };
 export const describeLabelRule = (rule: LabelRule): string =>
   rule.kind === "as-is" ? "as on the map" : `zero-padded to ${rule.width} digits`;
 
+/** The rule a unit map's `check.labels` describes (describeLabelRule read back); null for any other text. */
+export function parseLabelRule(text: string): LabelRule | null {
+  if (text === "as on the map") return { kind: "as-is" };
+  const padded = /^zero-padded to ([1-9]\d?) digits$/.exec(text);
+  return padded ? { kind: "zero-pad", width: Number(padded[1]) } : null;
+}
+
 export function applyLabelRule(rule: LabelRule, label: string): string {
   return rule.kind === "zero-pad" && /^\d+$/.test(label) && label.length < rule.width ? label.padStart(rule.width, "0") : label;
 }
 
+const sameRule = (a: LabelRule, b: LabelRule): boolean =>
+  a.kind === b.kind && (a.kind === "as-is" || (b.kind === "zero-pad" && a.width === b.width));
+
+export interface LabelRuleChoice {
+  rule: LabelRule;
+  /**
+   * Set when the listed apartments fit more than one spelling, and those
+   * spell some of the map's labels differently: those labels, the spellings
+   * not used, and where the one used came from — the previous map, or the
+   * one width every listed number has.
+   */
+  unsettled?: { labels: string[]; others: LabelRule[]; from: "previous map" | "feed width" };
+}
+
 /**
- * The one spelling that turns the map's label of every listed apartment into
- * the number the feed gives it — as on the map, else zero-padded to the
- * feed's width — or null when neither fits them all.
+ * The spelling that turns the map's label of every listed apartment into the
+ * number the feed gives it — as on the map, or zero-padded to the feed's
+ * width — or null when none fits them all.
+ *
+ * The listings can fit both: every listed label already as long as its
+ * number (The Sinclair, on a day it lists nothing below floor 10). Where the
+ * two would spell some of the map's other labels differently ("905": #905 or
+ * #0905), the listings cannot tell which the feed uses. The map then keeps
+ * the spelling it had (`previous`, while that still fits the listings), else
+ * pads to the one width every listed number has — the spelling the listings
+ * point to — so that its keys do not change from one day to the next with
+ * what happens to be listed. Where the spellings agree on every label, the
+ * previous one is kept too: the file then says the same as before.
  */
-export function learnLabelRule(pairs: readonly { label: string; number: string }[]): LabelRule | null {
+export function learnLabelRule(
+  pairs: readonly { label: string; number: string }[],
+  context: { mapLabels?: readonly string[]; previous?: LabelRule | null } = {},
+): LabelRuleChoice | null {
   if (pairs.length === 0) return null;
-  const candidates: LabelRule[] = [{ kind: "as-is" }];
+  const fits = (rule: LabelRule) => pairs.every((p) => applyLabelRule(rule, p.label) === p.number);
+  const previous = context.previous && fits(context.previous) ? context.previous : null;
   const widths = new Set(pairs.map((p) => p.number.length));
+  const candidates: LabelRule[] = [...(previous ? [previous] : []), { kind: "as-is" }];
   if (widths.size === 1) candidates.push({ kind: "zero-pad", width: [...widths][0]! });
-  return candidates.find((rule) => pairs.every((p) => applyLabelRule(rule, p.label) === p.number)) ?? null;
+  const fitting = candidates.filter((rule, i) => fits(rule) && candidates.findIndex((r) => sameRule(r, rule)) === i);
+  const first = fitting[0];
+  if (!first) return null;
+  const labels = (context.mapLabels ?? []).filter((label) =>
+    fitting.some((rule) => applyLabelRule(rule, label) !== applyLabelRule(first, label)),
+  );
+  if (labels.length === 0) return { rule: first };
+  // With no previous spelling, only "as on the map" and the feed's width are left.
+  const rule = previous ?? fitting.find((r) => r.kind === "zero-pad") ?? first;
+  const others = fitting.filter((r) => !sameRule(r, rule));
+  return { rule, unsettled: { labels, others, from: previous ? "previous map" : "feed width" } };
+}
+
+/**
+ * What a unit map says when the listings did not settle the spelling of its
+ * labels (LabelRuleChoice.unsettled): which labels, and how they are spelled.
+ */
+export function describeUnsettled(choice: LabelRuleChoice, listed: number): string | null {
+  if (!choice.unsettled) return null;
+  const { labels, others, from } = choice.unsettled;
+  const example = labels[0]!;
+  const spellings = [choice.rule, ...others].map((r) => `#${applyLabelRule(r, example)}`).join(" or ");
+  return (
+    `None of the ${listed} listed apartment${listed === 1 ? "" : "s"} shows how the feed writes ` +
+    `${labels.length} of the map's labels, such as “${example}” (${spellings}): ` +
+    (from === "previous map"
+      ? `they are spelled as the previous map spelled them, ${describeLabelRule(choice.rule)}.`
+      : `they are ${describeLabelRule(choice.rule)}, the length of every number the feed lists.`)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -446,6 +510,8 @@ export function buildUnitMap(args: {
   geojson: unknown;
   geojsonUrl: string;
   capturedAt: string;
+  /** The spelling of labels the building's previous unit map used, if there is one. */
+  previous?: LabelRule | null;
 }): UnitMapResult {
   const log: string[] = [];
   const data = args.payload?.data;
@@ -473,14 +539,16 @@ export function buildUnitMap(args: {
   if (pairs.length === 0) {
     return { problem: "no apartment listed today is on the map, so its labels cannot be checked against the feed's apartment numbers", log };
   }
-  const rule = learnLabelRule(pairs);
-  if (rule === null) {
+  const choice = learnLabelRule(pairs, { mapLabels: units.map((u) => u.label), previous: args.previous ?? null });
+  if (choice === null) {
     const odd = pairs
       .filter((p) => p.label !== p.number)
       .slice(0, 4)
       .map((p) => `“${p.label}” for #${p.number}`);
     return { problem: `the map's labels do not match the feed's apartment numbers in one consistent way (${odd.join(", ")})`, log };
   }
+  const { rule } = choice;
+  const undecided = describeUnsettled(choice, pairs.length);
 
   const keyOf = new Map<MapUnit, string>();
   const taken = new Set<string>();
@@ -541,6 +609,7 @@ export function buildUnitMap(args: {
       `(${pairs.length} listed apartment${pairs.length === 1 ? "" : "s"} checked)` +
       (withoutOuterWall > 0 ? `; ${withoutOuterWall} with no outer wall on the map` : ""),
   );
+  if (undecided) log.push(undecided);
   const some = (keys: string[]) => {
     const sorted = [...keys].sort();
     return `${sorted.slice(0, 8).map((k) => `#${k}`).join(", ")}${sorted.length > 8 ? ", …" : ""}`;
@@ -561,7 +630,12 @@ export function buildUnitMap(args: {
       schemaVersion: 2,
       buildingId: args.building.id,
       source: { sightmapId: String(data.id), geojsonUrl: args.geojsonUrl, capturedAt: args.capturedAt },
-      check: { labels: describeLabelRule(rule), listedOnMap: pairs.length, listedNotOnMap },
+      check: {
+        labels: describeLabelRule(rule),
+        ...(undecided ? { undecided } : {}),
+        listedOnMap: pairs.length,
+        listedNotOnMap,
+      },
       units: Object.fromEntries(entries),
     },
     log,
@@ -588,6 +662,23 @@ export function geojsonUrlOf(payload: SightmapPayload): string {
   return url.toString();
 }
 
+/**
+ * The spelling of labels the building's unit map on disk used (its
+ * `check.labels`), or null: no file, one that cannot be read, or one for
+ * another building.
+ */
+export function previousLabelRule(path: string, buildingId: string): LabelRule | null {
+  if (!existsSync(path)) return null;
+  try {
+    const old: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!isRecord(old) || old["buildingId"] !== buildingId) return null;
+    const check = old["check"];
+    return isRecord(check) && typeof check["labels"] === "string" ? parseLabelRule(check["labels"]) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function generateForBuilding(
   root: string,
   building: BuildingConfig,
@@ -602,10 +693,17 @@ async function generateForBuilding(
   const res = await ctx.fetch(geojsonUrl);
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching the unit map`);
   const geojson: unknown = await res.json();
-  const result = buildUnitMap({ building, payload, geojson, geojsonUrl, capturedAt: opts.now().toISOString() });
+  const outPath = join(root, "data", "unitmaps", `${building.id}.json`);
+  const result = buildUnitMap({
+    building,
+    payload,
+    geojson,
+    geojsonUrl,
+    capturedAt: opts.now().toISOString(),
+    previous: previousLabelRule(outPath, building.id),
+  });
   for (const line of result.log) ctx.log(line);
   if ("problem" in result) throw new Error(result.problem);
-  const outPath = join(root, "data", "unitmaps", `${building.id}.json`);
   mkdirSync(join(root, "data", "unitmaps"), { recursive: true });
   writeFileSync(outPath, `${JSON.stringify(result.sidecar, null, 2)}\n`);
   ctx.log(`wrote ${outPath}`);

@@ -271,7 +271,12 @@ draws for it — its floor (counted by storey, so Exhibit's “4M” is the
 fifth) and the middle of its longest outer wall, with the way that wall
 faces. The refresh job rewrites these files each day (`npm run unitmap`);
 a map whose labels cannot be matched to the feed's apartment numbers in
-one consistent way is not written, and the file stays as it was.
+one consistent way is not written, and the file stays as it was. Where
+the day's listings fit two spellings of the labels (The Sinclair's map
+writes “213” for apartment 0213; on a day it lists nothing below floor 10
+both “213” and “0213” fit), the file keeps the spelling it had, so that
+its apartment numbers do not change with what happens to be listed, and
+`check.undecided` says so.
 
 **Price history is sacred.** `data/snapshots/` is append-only. Never delete,
 rewrite, squash, or rebase those files away. Failed scrapes are recorded as
@@ -283,7 +288,12 @@ rewrite, squash, or rebase those files away. Failed scrapes are recorded as
    `npm run refresh -- --capture` from a network that can reach the sites).
    Raw HTML/JSON payloads land in `scraper/fixtures/<building-id>/`; a
    re-capture replaces the previous one (older captures worth keeping as
-   regression cases live under `scraper/fixtures/legacy-2026-09/`).
+   regression cases live under `scraper/fixtures/legacy-2026-09/`). A
+   SightMap building's floor map (the GeoJSON file its feed names, which a
+   scrape does not fetch) is added to the manifest by hand; a re-capture
+   keeps that entry while the feed it records still names the map, and
+   otherwise leaves it out of the manifest and says so in the run's log, so
+   that the tests never check a map the feed no longer draws.
 2. Write an adapter in `scraper/src/adapters/` against those fixtures
    (`npm run refresh -- --fixtures` + tests to iterate offline), register it
    in `adapters/index.ts`, and point the building's `"adapter"` field at it.

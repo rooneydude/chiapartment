@@ -173,7 +173,7 @@ export async function scrapeOne(
       units: [],
     };
   } finally {
-    recorder?.flush();
+    for (const line of recorder?.flush() ?? []) console.warn(`  [${building.id}] WARNING: ${line}`);
   }
 }
 

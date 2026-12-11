@@ -48,6 +48,9 @@ const RECORDED_FILE = /^\d{2}-.+\.(json|html)$/;
 export function makeRecorder(fixtureDir: string) {
   mkdirSync(fixtureDir, { recursive: true });
   const entries: ManifestEntry[] = [];
+  // What this capture recorded: the addresses it names tell which entries
+  // added by hand it still leads to.
+  const bodies: string[] = [];
   let n = 0;
 
   return {
@@ -59,12 +62,27 @@ export function makeRecorder(fixtureDir: string) {
       const file = `${String(n++).padStart(2, "0")}-${slug}.${ext}`;
       writeFileSync(join(fixtureDir, file), body);
       entries.push({ match: url, file, contentType });
+      bodies.push(body);
     },
-    flush(): void {
-      if (entries.length === 0) return;
+    /** Writes the manifest; returns what it had to leave out of it, in words, for the run's log. */
+    flush(): string[] {
+      if (entries.length === 0) return [];
       // An entry added to the manifest by hand — for a file this recorder
       // never writes, such as a building's GeoJSON unit map, which a scrape
-      // does not fetch — stays: a capture replaces only what a capture made.
+      // does not fetch but the feed it records names — stays while something
+      // this capture recorded still names its address: a capture replaces
+      // only what a capture made. One that nothing names any more (the feed
+      // now points to a new map) is left out, and said so: kept, it would
+      // answer for an address the site no longer leads to, and the tests
+      // would check a map the feed does not draw. Its file stays where it
+      // is, as every file this recorder did not write.
+      let plain: string[] | null = null;
+      const named = (address: string): boolean => {
+        // JSON may write "/" as "\/" (SightMap's feed does); HTML writes "&" as "&amp;".
+        plain ??= bodies.map((b) => b.replaceAll("\\/", "/").replaceAll("&amp;", "&"));
+        return plain.some((b) => b.includes(address));
+      };
+      const said: string[] = [];
       const manifestPath = join(fixtureDir, "manifest.json");
       const handAdded: ManifestEntry[] = [];
       if (existsSync(manifestPath)) {
@@ -83,7 +101,12 @@ export function makeRecorder(fixtureDir: string) {
             existsSync(join(fixtureDir, entry.file)) &&
             !entries.some((n) => n.match === entry.match)
           ) {
-            handAdded.push(entry as ManifestEntry);
+            if (named(entry.match)) handAdded.push(entry as ManifestEntry);
+            else {
+              said.push(
+                `the fixture ${entry.file}, added to the manifest by hand, is left out of it: nothing this capture recorded names its address (${entry.match}) any more. The file is still there; fetch what the feed names now, and add it in its place.`,
+              );
+            }
           }
         }
       }
@@ -96,6 +119,7 @@ export function makeRecorder(fixtureDir: string) {
       for (const f of readdirSync(fixtureDir)) {
         if (RECORDED_FILE.test(f) && !keep.has(f)) unlinkSync(join(fixtureDir, f));
       }
+      return said;
     },
   };
 }

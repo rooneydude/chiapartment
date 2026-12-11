@@ -13,14 +13,18 @@ import {
   applyLabelRule,
   buildUnitMap,
   describeLabelRule,
+  describeUnsettled,
   floorNumbering,
   generateUnitmaps,
   geojsonUrlOf,
   learnLabelRule,
   MIN_FRONTAGE_M,
   outerFrontage,
+  parseLabelRule,
   planShape,
+  previousLabelRule,
   readMapUnits,
+  type LabelRule,
   type MapUnit,
 } from "../src/unitmap";
 
@@ -34,16 +38,25 @@ interface ManifestEntry {
   file: string;
 }
 
-/** A building's feed and its GeoJSON map, as captured in its fixtures. */
+/**
+ * A building's feed and its GeoJSON map, as captured in its fixtures: the
+ * map at the address the feed names, as `npm run unitmap -- --fixtures`
+ * reads it — never a copy of one an earlier feed named.
+ */
 function fixture(id: string) {
   const dir = join(ROOT, "scraper", "fixtures", id);
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as ManifestEntry[];
   const api = manifest.find((e) => /\/sightmaps\/\d+$/.test(e.match));
-  const map = manifest.find((e) => e.match.endsWith(".geojson"));
-  if (!api || !map) throw new Error(`the fixtures of ${id} hold no feed or no unit map`);
+  if (!api) throw new Error(`the fixtures of ${id} hold no feed`);
+  const payload = JSON.parse(readFileSync(join(dir, api.file), "utf8")) as SightmapPayload;
+  const named = geojsonUrlOf(payload);
+  const map = manifest.find((e) => e.match === named);
+  if (!map) {
+    throw new Error(`the fixtures of ${id} hold no copy of the map its feed names (${named}): fetch it, and add it to the manifest`);
+  }
   return {
     building: config.buildings.find((b) => b.id === id)!,
-    payload: JSON.parse(readFileSync(join(dir, api.file), "utf8")) as SightmapPayload,
+    payload,
     geojson: JSON.parse(readFileSync(join(dir, map.file), "utf8")) as {
       type: string;
       features: { properties: Record<string, unknown>; geometry: unknown }[];
@@ -53,14 +66,14 @@ function fixture(id: string) {
 }
 type Fixture = ReturnType<typeof fixture>;
 
-function build(id: string, change?: (f: Fixture) => void) {
+function build(id: string, change?: (f: Fixture) => void, previous?: LabelRule) {
   const f = fixture(id);
   change?.(f);
-  return buildUnitMap({ ...f, capturedAt: CAPTURED_AT });
+  return buildUnitMap({ ...f, capturedAt: CAPTURED_AT, ...(previous ? { previous } : {}) });
 }
 
-function sidecarOf(id: string, change?: (f: Fixture) => void): { sidecar: UnitMapSidecar; log: string[] } {
-  const result = build(id, change);
+function sidecarOf(id: string, change?: (f: Fixture) => void, previous?: LabelRule): { sidecar: UnitMapSidecar; log: string[] } {
+  const result = build(id, change, previous);
   if ("problem" in result) throw new Error(`${id}: ${result.problem}`);
   return result;
 }
@@ -197,15 +210,79 @@ describe("floorNumbering", () => {
 
 describe("label rules", () => {
   it("learns the one spelling that turns every listed apartment's label into its number", () => {
-    expect(learnLabelRule([{ label: "1001", number: "1001" }, { label: "04M02", number: "04M02" }])).toEqual({ kind: "as-is" });
+    expect(learnLabelRule([{ label: "1001", number: "1001" }, { label: "04M02", number: "04M02" }])).toEqual({ rule: { kind: "as-is" } });
     // The Sinclair's map says "213" for the feed's "0213".
-    const rule = learnLabelRule([
+    const choice = learnLabelRule([
       { label: "213", number: "0213" },
       { label: "1205", number: "1205" },
     ]);
-    expect(rule).toEqual({ kind: "zero-pad", width: 4 });
-    expect(describeLabelRule(rule!)).toBe("zero-padded to 4 digits");
+    expect(choice).toEqual({ rule: { kind: "zero-pad", width: 4 } });
+    expect(describeLabelRule(choice!.rule)).toBe("zero-padded to 4 digits");
     expect(describeLabelRule({ kind: "as-is" })).toBe("as on the map");
+  });
+
+  // On a day The Sinclair lists nothing below floor 10, every listed label is
+  // as long as its number: both spellings fit, and they differ on the map's
+  // three-digit labels.
+  const tallOnly = [
+    { label: "1205", number: "1205" },
+    { label: "3101", number: "3101" },
+  ];
+  const mapLabels = ["213", "905", "1205", "3101", "04M02"];
+  const pad4 = { kind: "zero-pad", width: 4 } as const;
+  const asIs = { kind: "as-is" } as const;
+
+  it("keeps the previous map's spelling when the listings fit two that spell the map's labels differently", () => {
+    expect(learnLabelRule(tallOnly, { mapLabels, previous: pad4 })).toEqual({
+      rule: pad4,
+      unsettled: { labels: ["213", "905"], others: [asIs], from: "previous map" },
+    });
+    expect(learnLabelRule(tallOnly, { mapLabels, previous: asIs })).toEqual({
+      rule: asIs,
+      unsettled: { labels: ["213", "905"], others: [pad4], from: "previous map" },
+    });
+  });
+
+  it("with no previous map, pads to the one length every listed number has", () => {
+    expect(learnLabelRule(tallOnly, { mapLabels })).toEqual({
+      rule: pad4,
+      unsettled: { labels: ["213", "905"], others: [asIs], from: "feed width" },
+    });
+    expect(learnLabelRule(tallOnly, { mapLabels, previous: null })).toEqual(learnLabelRule(tallOnly, { mapLabels }));
+  });
+
+  it("lets the listings overrule the previous spelling when they settle it", () => {
+    // "213" listed as #0213: only padding fits, whatever the previous map did.
+    const settled = [...tallOnly, { label: "213", number: "0213" }];
+    expect(learnLabelRule(settled, { mapLabels, previous: asIs })).toEqual({ rule: pad4 });
+    // "905" listed as #905: the map's own spelling is the only one that fits.
+    expect(learnLabelRule([...tallOnly, { label: "905", number: "905" }], { mapLabels, previous: pad4 })).toEqual({ rule: asIs });
+  });
+
+  it("where the spellings agree on every label of the map, keeps the previous one, so the file says what it said", () => {
+    const fourDigits = ["1205", "3101", "0213", "04M02"];
+    expect(learnLabelRule(tallOnly, { mapLabels: fourDigits })).toEqual({ rule: asIs });
+    expect(learnLabelRule(tallOnly, { mapLabels: fourDigits, previous: pad4 })).toEqual({ rule: pad4 });
+    expect(learnLabelRule(tallOnly, { mapLabels: fourDigits, previous: asIs })).toEqual({ rule: asIs });
+  });
+
+  it("says which labels the listings left open, and how they are spelled", () => {
+    expect(describeUnsettled(learnLabelRule(tallOnly, { mapLabels, previous: asIs })!, 2)).toBe(
+      "None of the 2 listed apartments shows how the feed writes 2 of the map's labels, such as “213” (#213 or #0213): they are spelled as the previous map spelled them, as on the map.",
+    );
+    expect(describeUnsettled(learnLabelRule(tallOnly.slice(0, 1), { mapLabels })!, 1)).toBe(
+      "None of the 1 listed apartment shows how the feed writes 2 of the map's labels, such as “213” (#0213 or #213): they are zero-padded to 4 digits, the length of every number the feed lists.",
+    );
+    expect(describeUnsettled(learnLabelRule(tallOnly, { mapLabels: ["1205"] })!, 2)).toBeNull();
+  });
+
+  it("reads back the spelling a map's check describes, and nothing else", () => {
+    for (const rule of [asIs, pad4, { kind: "zero-pad", width: 12 } as const]) {
+      expect(parseLabelRule(describeLabelRule(rule))).toEqual(rule);
+    }
+    for (const text of ["", "as on the map ", "zero-padded to 0 digits", "zero-padded to 4 digit", "zero-padded to 123 digits", "zero-padded to x digits"]) {
+      expect(parseLabelRule(text)).toBeNull();
+    }
   });
 
   it("learns nothing when no one spelling fits them all, or there is nothing to learn from", () => {
@@ -366,6 +443,53 @@ describe("buildUnitMap on the captured maps", () => {
     // The map's "213".
     expect(sidecar.units["0213"]).toMatchObject({ floor: 2, facing: "W" });
     expect(sidecar.units["213"]).toBeUndefined();
+  });
+
+  // The Sinclair lists nothing below floor 10 on a few days in a hundred: its
+  // 83 apartments on floors 2-9 have three-digit labels on the map ("213"),
+  // and the listings then fit both spellings of them.
+  const floor10Up = (f: Fixture) => {
+    f.payload.data.units = f.payload.data.units.filter((u) => Number(unitName(u)!.slice(0, 2)) >= 10);
+  };
+
+  it("The Sinclair, on a day it lists nothing below floor 10: the same keys as on any other day", () => {
+    const today = sidecarOf("the-sinclair").sidecar;
+    const below10 = Object.entries(today.units).filter(([, e]) => e.floor < 10);
+    expect(below10).toHaveLength(83);
+    expect(below10.every(([k]) => /^0\d{3}$/.test(k))).toBe(true);
+    const listed = fixture("the-sinclair").payload.data.units.filter((u) => Number(unitName(u)!.slice(0, 2)) >= 10).length;
+    expect(listed).toBeGreaterThan(0);
+    expect(listed).toBeLessThan(today.check.listedOnMap);
+    const undecided = (from: string) =>
+      new RegExp(`^None of the ${listed} listed apartments shows how the feed writes 83 of the map's labels, such as “(\\d{3})” \\((#0?\\1) or (#0?\\1)\\): ${from}$`);
+
+    // No previous map: padded to the length of every number listed, as on the days that settle it.
+    const fresh = sidecarOf("the-sinclair", floor10Up);
+    expect(fresh.sidecar.units).toEqual(today.units);
+    expect(fresh.sidecar.check).toEqual({
+      labels: "zero-padded to 4 digits",
+      undecided: expect.stringMatching(undecided("they are zero-padded to 4 digits, the length of every number the feed lists\\.")),
+      listedOnMap: listed,
+      listedNotOnMap: [],
+    });
+    expect(fresh.sidecar.check.undecided).toMatch(/\(#0(\d{3}) or #\1\)/);
+    expect(fresh.log).toContain(fresh.sidecar.check.undecided);
+
+    // The previous map's spelling is kept, whichever it was.
+    const kept = sidecarOf("the-sinclair", floor10Up, { kind: "zero-pad", width: 4 });
+    expect(kept.sidecar.units).toEqual(today.units);
+    expect(kept.sidecar.check.undecided).toMatch(undecided("they are spelled as the previous map spelled them, zero-padded to 4 digits\\."));
+    const unpadded = sidecarOf("the-sinclair", floor10Up, { kind: "as-is" });
+    expect(unpadded.sidecar.check.labels).toBe("as on the map");
+    expect(unpadded.sidecar.check.undecided).toMatch(undecided("they are spelled as the previous map spelled them, as on the map\\."));
+    expect(unpadded.sidecar.units["213"]).toEqual(today.units["0213"]);
+    expect(unpadded.sidecar.units["0213"]).toBeUndefined();
+
+    // A day that lists one of them settles it, whatever the previous map said.
+    const settled = sidecarOf("the-sinclair", undefined, { kind: "as-is" });
+    expect(settled.sidecar).toEqual(today);
+    expect(settled.sidecar.check.undecided).toBeUndefined();
+    expect(settled.log.some((line) => line.startsWith("None of the"))).toBe(false);
   });
 
   it("The Sinclair: the podium apartments beside the car ramp face the street, as their stacks do above", () => {
@@ -565,6 +689,65 @@ describe("generateUnitmaps (fixtures)", () => {
       expect(written(root, id)).toBe(`${JSON.stringify(sidecarOf(id).sidecar, null, 2)}\n`);
     }
     expect(existsSync(join(root, "data", "unitmaps", "the-leo.json"))).toBe(false);
+  });
+
+  it("keeps the spelling of the map on disk when the day's listings cannot settle it", async () => {
+    const root = checkout("kept");
+    // The Sinclair's feed on a day it lists nothing below floor 10.
+    const dir = join(root, "scraper", "fixtures", "the-sinclair");
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as ManifestEntry[];
+    const api = manifest.find((e) => /\/sightmaps\/\d+$/.test(e.match))!;
+    const feed = JSON.parse(readFileSync(join(dir, api.file), "utf8")) as SightmapPayload;
+    feed.data.units = feed.data.units.filter((u) => Number(unitName(u)!.slice(0, 2)) >= 10);
+    writeFileSync(join(dir, api.file), JSON.stringify(feed));
+    const path = join(root, "data", "unitmaps", "the-sinclair.json");
+    mkdirSync(join(root, "data", "unitmaps"), { recursive: true });
+
+    // On disk, a map that spelled the labels as the map does: kept.
+    const asOnTheMap = sidecarOf("the-sinclair", undefined, { kind: "as-is" }).sidecar;
+    writeFileSync(path, `${JSON.stringify({ ...asOnTheMap, check: { ...asOnTheMap.check, labels: "as on the map" } }, null, 2)}\n`);
+    await generateUnitmaps(root, { fixtures: true, buildings: ["the-sinclair"], now });
+    const kept = JSON.parse(written(root, "the-sinclair")) as UnitMapSidecar;
+    expect(kept.check.labels).toBe("as on the map");
+    expect(kept.check.undecided).toContain("they are spelled as the previous map spelled them, as on the map.");
+    expect(kept.units["213"]).toBeDefined();
+    expect(kept.units["0213"]).toBeUndefined();
+
+    // Then the committed one, padded: kept, and the keys are today's.
+    writeFileSync(path, `${JSON.stringify(sidecarOf("the-sinclair").sidecar, null, 2)}\n`);
+    await generateUnitmaps(root, { fixtures: true, buildings: ["the-sinclair"], now });
+    const padded = JSON.parse(written(root, "the-sinclair")) as UnitMapSidecar;
+    expect(padded.units).toEqual(sidecarOf("the-sinclair").sidecar.units);
+    expect(padded.check.undecided).toContain("they are spelled as the previous map spelled them, zero-padded to 4 digits.");
+
+    // No map on disk: padded too, for the length of the numbers listed.
+    rmSync(path);
+    await generateUnitmaps(root, { fixtures: true, buildings: ["the-sinclair"], now });
+    const fresh = JSON.parse(written(root, "the-sinclair")) as UnitMapSidecar;
+    expect(fresh.units).toEqual(padded.units);
+    expect(fresh.check.undecided).toContain("they are zero-padded to 4 digits, the length of every number the feed lists.");
+  });
+
+  it("reads the previous spelling only from a readable map of the same building", () => {
+    const dir = join(TMP, "previous");
+    mkdirSync(dir, { recursive: true });
+    const at = (name: string, text: string | null): string => {
+      const path = join(dir, name);
+      if (text !== null) writeFileSync(path, text);
+      return path;
+    };
+    const map = (buildingId: string, check: unknown) => JSON.stringify({ schemaVersion: 2, buildingId, check, units: {} });
+    expect(previousLabelRule(at("padded.json", map("the-sinclair", { labels: "zero-padded to 4 digits" })), "the-sinclair")).toEqual({
+      kind: "zero-pad",
+      width: 4,
+    });
+    expect(previousLabelRule(at("as-is.json", map("the-sinclair", { labels: "as on the map" })), "the-sinclair")).toEqual({ kind: "as-is" });
+    expect(previousLabelRule(at("missing.json", null), "the-sinclair")).toBeNull();
+    expect(previousLabelRule(at("other.json", map("1225-old-town", { labels: "as on the map" })), "the-sinclair")).toBeNull();
+    expect(previousLabelRule(at("broken.json", '{"buildingId": "the-sinc'), "the-sinclair")).toBeNull();
+    expect(previousLabelRule(at("no-check.json", map("the-sinclair", undefined)), "the-sinclair")).toBeNull();
+    expect(previousLabelRule(at("odd.json", map("the-sinclair", { labels: "padded somehow" })), "the-sinclair")).toBeNull();
+    expect(previousLabelRule(at("list.json", "[]"), "the-sinclair")).toBeNull();
   });
 
   it("writes only the buildings named", async () => {
