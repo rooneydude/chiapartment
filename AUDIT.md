@@ -1507,8 +1507,11 @@ in the browser:
     only when an apartment has no other; of two outer walls about as
     long, the one on the building's edge wins. Those 12 changed side on
     the three live maps. One more apartment moved: 1225's 0426, still
-    facing west, now sits 2.3 m along its west wall, at the middle of the
-    part that no floor above stands over. No other apartment changed.
+    facing west, is now marked at the middle of its main west wall. Its
+    old mark, the middle of both its west-facing stretches together, lay
+    2 m inside the apartment; the 2 m stretch that the floors above stand
+    over no longer counts. The mark moved 2.3 m, 1 m of it along the
+    wall. No other apartment changed.
   - The Sinclair's and Exhibit's bases were the whole OpenStreetMap lot,
     at 10 m and 11.2 m. Both are garage podiums under a sixth-floor pool
     deck: each is now drawn on its own outline (`geometry.baseOutline`)
@@ -1580,17 +1583,20 @@ in the browser:
   the 3D outlines and layout, the data and its wording, the docs),
   checked every fix above against the code and the data, and looked for
   new faults; for each part a second agent tried to refute every
-  finding. Of the 20 fixes, 19 held; The Sinclair's wording held only in
+  finding. They checked the fixes for the 18 findings above and two
+  changes made alongside them (the stand-in note and the floor filter's
+  count): 19 of those 20 held, and The Sinclair's wording held only in
   its notes. Eight new findings held, all minor. All nine are fixed.
 
   What changed.
 
   - The ground halo was 5 m out from the convex hull of the building's
-    tower and base. At The Sinclair the hull reached 30 m from the
-    building, across its neighbours. The halo is now a band 5 m wide
-    round the building's own outline, tower and base joined, rounded at
-    its outside corners. For every tracked building it reaches no more
-    than 5 m from the building.
+    tower and base. At The Sinclair the halo reached 30 m from the
+    building (the hull alone 28 m), across its neighbours. The halo is
+    now a band 5 m wide round the building's own outline, tower and base
+    joined, rounded at its outside corners. For every tracked building it
+    reached no more than 5 m from the building, but for up to 5 cm more at
+    The Sinclair (see the next round).
   - The Sinclair's site calls each rent it lists the lowest possible for
     the apartment, and says the move-in date and lease length change the
     cost. The row's detail, the building's card and the lease-start table
@@ -1612,16 +1618,100 @@ in the browser:
     rule moved, The Sinclair's wording, and the footprint fault. Stead
     220's absence from the city map is now given as what is known: its
     OpenStreetMap way is missing from the map generated on 4 Aug 2026,
-    though an earlier generation had it. Five comments on outlines, bases
-    and a missing city map were corrected.
+    though an earlier generation had it. Comments on outlines, bases and
+    a missing city map were corrected.
 
   Checked. The halo's and the floor filter's new tests, and the browser
   tests that look for The Sinclair's new wording, fail on the code before
-  each fix; the
-  outline test fails on a deliberately misplaced tower that the old test
-  passed. Typecheck, 643 unit tests, the build and 26 browser tests pass.
-  The halo was looked at in screenshots of The Sinclair, Exhibit and 1225,
-  before and after; the page logged no errors.
+  each fix; the outline test fails on a deliberately misplaced tower that
+  the old test passed. Typecheck, 643 unit tests, the build and 26
+  browser tests pass. The halo was looked at in screenshots of The
+  Sinclair, Exhibit and 1225, before and after; the page logged no
+  errors.
+
+- **11 Dec 2026 — a third check, and what it found, fixed.** Three
+  reviewers each took one part of the round above (the halo, The
+  Sinclair's wording and the floor filter, the docs), checked it against
+  the code, the data and the captured feeds, and looked for new faults;
+  for each part a second agent tried to refute every finding. Eighteen
+  findings held and none was refuted; all were minor (one was filed as
+  medium and judged low). All are fixed.
+
+  What changed.
+
+  - The halo's outline is the tower's and the base's outlines joined.
+    An outline that touched itself, ran back along itself or narrowed to
+    a needle was lost from the join: the halo fell back to the convex
+    hull, out over the neighbours, or, where a part was lost from a join
+    that still made one outline, rang the rest alone. A corner on its own
+    outline's edge now counts as on it, the join is used only where it
+    takes in the ground inside both parts, and otherwise the halo rings
+    their convex hull, never one part alone. `buildings.json` now
+    refuses an outline that touches or crosses itself. Every tracked
+    building's ground outline is as it was, and none of the 919
+    outlines on the city map touches itself.
+  - The band was joined from its pieces with a 25 cm snap, which bent
+    its edge between 4.73 m and 5.29 m out where a step in an outline
+    was about as deep as the band. With a 5 mm snap its edge lies
+    between 4.957 m and 5.004 m out, on every outline on the city map.
+    Where a neighbour stands within 5 m of the building, the band runs
+    under its edge, hidden by its block.
+  - No test checked that the halo reaches 5 m, so a halo with notches
+    passed the suite. The tests now follow the band's edge every 5 cm
+    and require the ground 4.7 m out from every wall and round every
+    outside corner to be in it. The test of a tower given only its own
+    outline now also requires it once among a scene's towers, and checks
+    its own scene without the city map's outline, to 1 µm rather than
+    0.5 m.
+  - The Sinclair's caveat. The lease-start note said another move-in
+    date or lease length "can cost more", as if the rent shown were that
+    date's; the site says only that each rent is the lowest possible. It
+    now says that the rent for a given move-in date and lease length, the
+    one shown included, can be higher, and says "the sites" where two
+    buildings' sites say it. The caveat now also goes with The Sinclair's
+    rents on the phone alert, on a "Cheapest" tile one of them wins, in
+    the title of each of them in its table, and in `brief.json`
+    (`rentIsLowest`, an added field).
+  - A feed whose small print disagreed with `publishes.rentIsLowest` was
+    reported only in the run's log. It is now kept in the snapshot
+    (`mismatches`), shown as a data warning on the building, and listed
+    in the run's summary. The check now reads every disclaimer the
+    SightMap feed carries, as plain words (markup, line breaks and
+    no-break spaces taken out), one sentence at a time, and does not
+    count a sentence that says the rent is not the lowest possible.
+  - A floor range between two floors (1.5 to 1.7) said its listings were
+    hidden "only because no floor is known". The count, and the band the
+    3D view draws round the floors chosen, now go by the whole floors a
+    range takes in. The band is no longer drawn for a range that takes
+    in no floor (it was a slab on the roof for one past the top floor),
+    nor above the roof.
+  - Three branches no test reached now have tests: the lease-start
+    note's cut-off at the six closest listings, the card's wording when
+    the feed gives no lease length, and the floor filter's lower bound.
+  - Docs. Three statements in the entries above were corrected: how
+    1225's 0426 moved, what reached 30 m at The Sinclair, and what the
+    second check counted; its "five comments" were six, and the count is
+    gone. A test name and a test comment said more than, or other than,
+    their tests showed. Two commit messages say more than their commits
+    did, and stay as they are: 6c929d7 says its tower was checked in its
+    own scene "with and without the OSM outline", but checked it only
+    with; 8f8a675's title says the caveat went "beside each" rent, though
+    it went to the three places its message names.
+
+  Checked. Each fix's new and changed tests fail on the code before it,
+  but for two checks that hold on both by design: that the join is kept
+  where its snap only moves a wall in, and that a run's summary says
+  nothing of a disagreement where there is none. Tests of what no test
+  checked before fail on copies of the code broken on purpose: the
+  halo's reach and the outline test on five (a band 1 m wide along
+  short walls, one 4.8 m wide, a tower listed twice, a tower moved in
+  its own scene, a neighbour moved 40 cm), the lease-start note's
+  cut-off and the card's wording on five more, and the floor filter's
+  tests on five broken versions of the whole-floor rule, one without its
+  lower bound. Typecheck, 655 unit tests, the build and 30 browser tests
+  pass. In screenshots of The Sinclair, 1225 and Exhibit before the
+  halo's fix and after, only The Sinclair's halo changed, in 14 pixels
+  at its edge; the page logged no errors.
 
 ---
 
