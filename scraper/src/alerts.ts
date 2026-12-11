@@ -132,6 +132,13 @@ function moveInSide(u: UnitListing | null, asOf: string): string {
   return text === "" ? "not given" : text.slice("move-in ".length);
 }
 
+/**
+ * Said after a rent whose site calls it the lowest possible for the apartment
+ * (publishes.rentIsLowest): the rent for a given move-in date and lease
+ * length, the one shown included, can be higher.
+ */
+const LOWEST = "the site's lowest possible rent for it";
+
 /** "18-mo lease; 12-mo $4,955" — whatever the site publishes about terms. */
 function leaseText(u: UnitListing, compareTerm: number): string {
   const bits: string[] = [];
@@ -199,6 +206,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
 
   for (const building of config.buildings) {
     const name = plain(nameOf.get(building.id) ?? building.id);
+    const lowest = building.publishes?.rentIsLowest ? ` · ${LOWEST}` : "";
     const latestBs = latest.buildings.find((b) => b.buildingId === building.id);
     // Not part of this run (single-building refresh): nothing new to say.
     if (!latestBs) continue;
@@ -267,7 +275,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
       // Measured from an earlier run when the unit was printed in another form in between.
       const since = c.since ? ` (since ${shortDay(c.since)})` : "";
       (concession ? concessionLines : dropLines).push(
-        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
+        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${lowest}${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
       );
     }
     if (concession && concessionLines.length > concessionLinesBefore) {
@@ -299,7 +307,7 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         verb = "back on the site at";
       }
       newLines.push(
-        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${tail.length ? ` · ${tail.join(" · ")}` : ""}${nearMark(building.id, u, pair.curr.timestamp)}`,
+        `- **${name}** ${labelOf(u)} (${detail.join(", ")}) ${verb} **${usd(u.price)}${range}**${was}${lowest}${tail.length ? ` · ${tail.join(" · ")}` : ""}${nearMark(building.id, u, pair.curr.timestamp)}`,
       );
     }
     for (const row of delta.newAlsoListed ?? []) {

@@ -63,6 +63,8 @@ export interface BriefBuildingInput {
   id: string;
   name: string;
   history: BuildingHistory;
+  /** The site calls each rent it lists the lowest possible for the apartment (publishes.rentIsLowest). */
+  rentIsLowest?: boolean;
 }
 
 /**
@@ -84,6 +86,7 @@ export function briefBuilding(
   );
   const notices = history.notices ?? [];
   const gaps = history.gaps && history.gaps.length > 0 ? { gaps: history.gaps } : {};
+  const lowest = input.rentIsLowest ? { rentIsLowest: true as const } : {};
   const listings = history.latest
     ? history.latest.units
         .filter((u) => inFocus(u.beds))
@@ -114,6 +117,7 @@ export function briefBuilding(
       alsoListed,
       notices,
       ...gaps,
+      ...lowest,
     };
   }
 
@@ -140,6 +144,7 @@ export function briefBuilding(
       alsoListed,
       notices,
       ...gaps,
+      ...lowest,
     };
   }
 
@@ -204,6 +209,7 @@ export function briefBuilding(
     alsoListed,
     notices,
     ...gaps,
+    ...lowest,
     ...(fd.newAlsoListed && fd.newAlsoListed.length > 0 ? { newUnpriced: fd.newAlsoListed } : {}),
   };
 }

@@ -45,7 +45,8 @@ const unit = (unitNumber: string, price: number) => ({
   availableDate: null,
 });
 
-function setup() {
+/** A fresh tracker with one building; `extra` adds to its config. */
+function setup(extra: object = {}) {
   rmSync(ROOT, { recursive: true, force: true });
   mkdirSync(join(ROOT, "data", "snapshots"), { recursive: true });
   writeFileSync(
@@ -62,6 +63,7 @@ function setup() {
           url: "https://example.com/",
           adapter: "generic",
           geometry: { floors: 10 },
+          ...extra,
         },
       ],
     }),
@@ -383,6 +385,15 @@ describe("buildData metrics and warnings", () => {
     expect(brief.buildings[0]!.status).toBe("ok");
     expect(brief.chicagoFrom).toBe("2026-09-07");
     expect(brief.chicagoTo).toBe("2026-09-08");
+    expect(brief.buildings[0]).not.toHaveProperty("rentIsLowest");
+
+    // A building whose site calls each rent it lists the lowest possible is marked so.
+    setup({ publishes: { rentIsLowest: true } });
+    writeSnapshot("2026-09-07T18:00:00Z", "ok", [unit("101", 2000)]);
+    writeSnapshot("2026-09-08T18:00:00Z", "ok", [unit("101", 1900), unit("202", 2500)]);
+    buildData(ROOT);
+    const marked = JSON.parse(readFileSync(join(ROOT, "web", "public", "data", "brief.json"), "utf8")) as WeekdayBrief;
+    expect(marked.buildings[0]!.rentIsLowest).toBe(true);
   });
 });
 

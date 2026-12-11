@@ -776,9 +776,16 @@ export default function AvailabilityTable({
                       <span
                         className={shown.termUnavailable ? "price-fallback" : undefined}
                         title={
-                          shown.termUnavailable
-                            ? `No ${leaseTerm}-month price is published for this listing — showing the advertised price`
-                            : undefined
+                          [
+                            shown.termUnavailable
+                              ? `No ${leaseTerm}-month price is published for this listing — showing the advertised price.`
+                              : "",
+                            publishes?.rentIsLowest
+                              ? "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher."
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined
                         }
                       >
                         {/* a range may break after its dash where the column is narrow */}

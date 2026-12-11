@@ -620,6 +620,33 @@ describe("the dashboard", () => {
     await context.close();
   });
 
+  it("says on a Cheapest tile when the rent that wins it is one its site calls the lowest possible", async () => {
+    // The Sinclair's studio is the cheapest studio; Exhibit's two-bedroom is the cheapest two-bedroom.
+    const twelve = { leaseTermMonths: 12, availableDate: "2026-12-15" };
+    const data = compileWorld("sinclair-cheapest", [
+      [
+        DAY3,
+        {
+          "the-sinclair": { units: [unit("0213", 0, 2412, twelve), unit("0905", 2, 5348, twelve)] },
+          "exhibit-on-superior": { units: [unit("0910", 0, 2475, twelve), unit("1001", 2, 3876, twelve)] },
+        },
+      ],
+    ]);
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data);
+    const tile = (beds: string) => page.locator(".stat-tile", { hasText: `Cheapest ${beds}` });
+    const studio = (await tile("Studio").innerText()).replace(/\s+/g, " ");
+    expect(studio).toContain("$2,412");
+    expect(studio).toContain("The Sinclair #0213 · the site’s lowest possible rent for it · move-in");
+    expect(await tile("Studio").locator("span[title]", { hasText: "lowest possible" }).getAttribute("title")).toBe(
+      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+    );
+    const twoBed = (await tile("2 BR").innerText()).replace(/\s+/g, " ");
+    expect(twoBed).toContain("Exhibit on Superior #1001");
+    expect(twoBed).not.toContain("lowest possible");
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("says on a building's card when its site calls each rent the lowest possible for the apartment", async () => {
     const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData);
     const card = (name: string) => page.locator(`.cards a.card:has(h2:text-is("${name}")) .card-movein`);
@@ -708,6 +735,12 @@ describe("a building's page", () => {
     expect(row).toContain("12 mo");
     expect(row).toContain("Now");
     expect(await say(sinclair.page, 'table.units tbody tr:has-text("0213")')).toContain("Dec 15"); // this year: no year written
+    // Each of its rents says, in its title, that the site calls it the lowest possible.
+    const rentTitle = (page: Page, n: string) =>
+      page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}") td.price-cell span`).first().getAttribute("title");
+    expect(await rentTitle(sinclair.page, "0905")).toBe(
+      "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.",
+    );
     await sinclair.page.locator('table.units tbody tr:has-text("0905")').first().click();
     let detail = await say(sinclair.page, ".unit-detail");
     expect(detail).toContain("Base rent $5,348 + required monthly fees $120–$220 = $5,468–$5,568 a month.");
@@ -732,6 +765,7 @@ describe("a building's page", () => {
       "$3,876 is the building's price for a 12-month lease, the lease length its pricing quotes; it publishes no prices for other lease lengths.",
     );
     expect(detail).not.toContain("lowest possible");
+    expect(await rentTitle(exhibit.page, "1001")).toBeNull();
     expect(detail).toContain("Base rent $3,876 + required monthly fees $245 = $4,121 a month. Usage-based utilities and insurance are extra.");
     expect(await say(exhibit.page, 'table.units tbody tr:has-text("0910")')).toContain("Jan 12, 2027");
     expect(await say(exhibit.page, ".data-notes")).toContain("each run also reads its Fees page");

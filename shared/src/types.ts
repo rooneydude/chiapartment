@@ -195,8 +195,10 @@ export const BuildingConfigSchema = z.object({
        * apartment: the move-in date and the lease length change the monthly
        * cost, and it gives prices by lease length and move-in date only in its
        * application portal. The dashboard says so on the building's card, in
-       * an apartment's row detail, and in the lease-start table (in its note,
-       * and in the title of each such rent).
+       * an apartment's row detail, in the lease-start table (in its note, and
+       * in the title of each such rent), in the title of each such rent in the
+       * building's table, and on a "Cheapest" tile such a rent wins; the phone
+       * alert says so after each such rent, and brief.json marks the building.
        */
       rentIsLowest: z.boolean().optional(),
     })
@@ -673,6 +675,12 @@ export interface WeekdayBriefBuilding {
    * removed or dropped today.
    */
   stale?: boolean;
+  /**
+   * The site calls each rent it lists the lowest possible for the apartment
+   * (publishes.rentIsLowest): the rent for a given move-in date and lease
+   * length, the one listed included, can be higher. Additive.
+   */
+  rentIsLowest?: true;
 }
 
 export interface WeekdayBrief {

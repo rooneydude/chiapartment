@@ -270,10 +270,15 @@ for the dashboard: an empty cell reads "the site does not publish this"
 only where the site really does not; otherwise it reads "not recorded in
 this snapshot" (an older snapshot, or a detail request that failed). Its
 `rentIsLowest` records a site that calls each rent it lists the lowest
-possible for the apartment (The Sinclair): the dashboard says so in the
-row's detail, on the building's card and under the lease-start table, and
-a SightMap run whose feed's small print no longer agrees with the config
-says so in its log; a test holds each captured feed to the config.
+possible for the apartment (The Sinclair): the rent for a given move-in
+date and lease length can be higher. The dashboard says so on the
+building's card, in a row's detail, in the title of each such rent in the
+building's table and in the lease-start table, under the lease-start
+table, and on a “Cheapest” tile such a rent wins; the phone alert says so
+after each such rent, and `brief.json` marks the building
+(`rentIsLowest: true`). A SightMap run whose feed's small print no longer
+agrees with the config says so in its log; a test holds each captured
+feed to the config.
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
 until refined per building (`unitMapping.stacks`). The three SightMap

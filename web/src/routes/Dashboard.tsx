@@ -40,6 +40,8 @@ interface Best {
   name: string;
   id: string;
   asOf: string;
+  /** The building's site calls each rent it lists the lowest possible for the apartment. */
+  lowest: boolean;
 }
 
 export default function Dashboard() {
@@ -145,7 +147,13 @@ export default function Dashboard() {
         if (u.beds !== beds) continue;
         if (regularOnly && isJunior(u)) continue;
         if (!best || u.price < best.unit.price) {
-          best = { unit: u, name: building.name, id: building.id, asOf: history.latest.timestamp };
+          best = {
+            unit: u,
+            name: building.name,
+            id: building.id,
+            asOf: history.latest.timestamp,
+            lowest: building.publishes?.rentIsLowest === true,
+          };
         }
       }
     }
@@ -291,6 +299,12 @@ export default function Dashboard() {
                 {u.planType ? `${u.planType} · ` : ""}
                 {best.name}
                 {u.unitNumber ? ` #${u.unitNumber}` : ""}
+                {best.lowest ? (
+                  <span title="The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.">
+                    {" "}
+                    · the site’s lowest possible rent for it
+                  </span>
+                ) : null}
                 {mi.kind === "now" ? " · move-in now" : mi.kind === "future" ? ` · move-in ${mi.label}` : ""}
                 {atCompare !== null ? ` · ${compareTerm}-mo ${money(atCompare)}` : ""}
                 {beds === 2 ? ` · ${money(Math.round(u.price / 2))}/person` : ""}

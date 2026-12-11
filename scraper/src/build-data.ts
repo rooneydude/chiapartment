@@ -262,7 +262,7 @@ export function buildData(root: string): void {
 
   const focusBeds = config.focus?.beds ?? null;
   const warningCounts: Record<string, number> = {};
-  const briefInputs: { id: string; name: string; history: BuildingHistory }[] = [];
+  const briefInputs: { id: string; name: string; history: BuildingHistory; rentIsLowest: boolean }[] = [];
 
   for (const building of config.buildings) {
     const history: BuildingHistory = {
@@ -411,7 +411,7 @@ export function buildData(root: string): void {
     }
     history.warnings = computeWarnings(lastAny, okRuns, latest?.omitted ?? []);
     warningCounts[building.id] = history.warnings.length;
-    briefInputs.push({ id: building.id, name: building.name, history });
+    briefInputs.push({ id: building.id, name: building.name, history, rentIsLowest: building.publishes?.rentIsLowest === true });
 
     writeFileSync(join(outDir, "buildings", `${building.id}.json`), JSON.stringify(history));
   }

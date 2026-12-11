@@ -166,6 +166,45 @@ describe("weekday brief", () => {
 });
 
 describe("weekday brief: what the building page says, the digest says too", () => {
+  it("marks a building whose site calls each rent it lists the lowest possible, failed or not run today too", () => {
+    const ok = (timestamp: string) =>
+      history({
+        latest: { timestamp, units: [unit("0213", 0, 2412)] },
+        lastAttempt: { timestamp, status: "ok" },
+        focusDelta: {
+          from: null,
+          to: timestamp,
+          chicagoFrom: null,
+          chicagoTo: timestamp.slice(0, 10),
+          focusBeds: [0, 2],
+          newUnits: [],
+          removedUnits: [],
+          priceChanges: [],
+        },
+      });
+    const failed = history({
+      latest: { timestamp: "2026-12-10T18:00:00Z", units: [unit("0213", 0, 2412)] },
+      lastAttempt: { timestamp: "2026-12-11T18:00:00Z", status: "error", error: "boom" },
+    });
+    expect(briefBuilding({ id: "s", name: "S", history: ok("2026-12-11T18:00:00Z"), rentIsLowest: true }, [0, 2]).rentIsLowest).toBe(true);
+    expect(briefBuilding({ id: "s", name: "S", history: failed, rentIsLowest: true }, [0, 2]).rentIsLowest).toBe(true);
+    expect(briefBuilding({ id: "e", name: "E", history: ok("2026-12-11T18:00:00Z") }, [0, 2])).not.toHaveProperty("rentIsLowest");
+    expect(briefBuilding({ id: "e", name: "E", history: ok("2026-12-11T18:00:00Z"), rentIsLowest: false }, [0, 2])).not.toHaveProperty(
+      "rentIsLowest",
+    );
+    // A building the newest run did not read keeps the mark with its listings.
+    const brief = assembleWeekdayBrief(
+      [
+        { id: "s", name: "S", history: ok("2026-12-10T18:00:00Z"), rentIsLowest: true },
+        { id: "e", name: "E", history: ok("2026-12-11T18:00:00Z") },
+      ],
+      [0, 2],
+      "2026-12-11T18:01:00Z",
+    );
+    expect(brief.buildings[0]).toMatchObject({ id: "s", stale: true, rentIsLowest: true });
+    expect(brief.buildings[1]).not.toHaveProperty("rentIsLowest");
+  });
+
   const gap = "The building’s own website refused the tracker this run (HTTP 403).";
   const studio = {
     ...unit("0812", 0, 2382),

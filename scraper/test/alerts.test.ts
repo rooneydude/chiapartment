@@ -216,6 +216,34 @@ describe("buildAlerts", () => {
     expect(r.markdown).toContain("#1503 (2 BR, 600 sqft) listed at **$5,007–$5,200** · move-in now");
   });
 
+  it("says after each of The Sinclair's rents that its site calls it the lowest possible, and after no other building's", () => {
+    const run = (timestamp: string, sinclair: UnitListing[], exhibit: UnitListing[]): Snapshot => ({
+      schemaVersion: 1,
+      timestamp,
+      buildings: [
+        { buildingId: "the-sinclair", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://sightmap.com/" }, units: sinclair },
+        { buildingId: "exhibit-on-superior", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://sightmap.com/" }, units: exhibit },
+      ],
+    });
+    const twelve = (u: UnitListing): UnitListing => ({ ...u, leaseTermMonths: 12 });
+    const prev = run("2026-12-10T18:00:00Z", [twelve(unit("0905", 2, 5348))], [twelve(unit("1001", 2, 3876))]);
+    const curr = run(
+      "2026-12-11T18:00:00Z",
+      [twelve(unit("0905", 2, 5300)), { ...twelve(unit("0213", 0, 2412)), availableDate: "2026-12-15" }],
+      [twelve(unit("1001", 2, 3800)), { ...twelve(unit("0910", 0, 2375)), availableDate: "2027-01-12" }],
+    );
+    const r = buildAlerts(ROOT, [prev, curr]);
+    expect(r.newUnits).toBe(2);
+    expect(r.drops).toBe(2);
+    expect(r.markdown).toContain(
+      "- **The Sinclair** #0213 (studio, 600 sqft) listed at **$2,412** · the site's lowest possible rent for it · 12-mo lease · move-in Dec 15, 2026",
+    );
+    expect(r.markdown).toMatch(/- \*\*The Sinclair\*\* #0905 \(.*\): \$5,348 → \*\*\$5,300\*\* \(▼\$48\) · the site's lowest possible rent for it$/m);
+    const exhibit = r.markdown!.split("\n").filter((line) => line.includes("**Exhibit on Superior**"));
+    expect(exhibit).toHaveLength(2);
+    for (const line of exhibit) expect(line).not.toContain("lowest possible");
+  });
+
   it("does not alert when Old Town Park flips between a range and a single price", () => {
     // Tower I #1715 (2 BR) 'dropped' $4,849 → $4,528 on 2026-08-31 and was
     // back at $4,903 the next day: the site alternating pricing states.
