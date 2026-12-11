@@ -103,9 +103,17 @@ export default function BuildingPage() {
 
   const asOf = history?.latest?.timestamp ?? null;
 
+  const buildingFloors = building?.geometry.floors ?? null;
+  // Whether the floor filter takes in a floor of the building: typed past the top floor, or
+  // with the lowest above the highest, it takes in none, and no listing could show.
+  const floorRangeTakesInAFloor =
+    buildingFloors === null || Math.max(floorMin ?? 1, 1) <= Math.min(floorMax ?? buildingFloors, buildingFloors);
   const { filteredUnits, hiddenWithoutFloor } = useMemo(() => {
     const units = history?.latest?.units ?? [];
-    /** Listings the other filters keep but a floor filter hides, because no floor is known for them. */
+    /**
+     * Listings the other filters keep but a floor filter hides only because no floor is known
+     * for them: had it been, they might have shown. Not counted when no floor could show.
+     */
     let hiddenWithoutFloor = 0;
     const filteredUnits = units.filter((u) => {
       if (bedsFilter !== null) {
@@ -121,7 +129,7 @@ export default function BuildingPage() {
       if (floorMin !== null || floorMax !== null) {
         const floor = parseUnitNumber(u.unitNumber, mapping).floor;
         if (floor === null) {
-          hiddenWithoutFloor++;
+          if (floorRangeTakesInAFloor) hiddenWithoutFloor++;
           return false;
         }
         if (floorMin !== null && floor < floorMin) return false;
@@ -130,7 +138,7 @@ export default function BuildingPage() {
       return true;
     });
     return { filteredUnits, hiddenWithoutFloor };
-  }, [history, asOf, bedsFilter, moveInWithin, floorMin, floorMax, mapping]);
+  }, [history, asOf, bedsFilter, moveInWithin, floorMin, floorMax, mapping, floorRangeTakesInAFloor]);
 
   // Lease lengths at least one listed unit publishes a price for.
   const leaseTermsAvailable = useMemo(() => {
@@ -307,11 +315,13 @@ export default function BuildingPage() {
                   : `${filteredUnits.length} of ${history.latest.units.length} — ${
                       history.latest.units.length - filteredUnits.length
                     } hidden by the filters above${
-                      hiddenWithoutFloor > 0
-                        ? ` (${hiddenWithoutFloor} of them only because no floor is known for ${
-                            hiddenWithoutFloor === 1 ? "it" : "them"
-                          })`
-                        : ""
+                      !floorRangeTakesInAFloor
+                        ? ` (none of the building's floors, 1 to ${buildingFloors}, is in that floor range)`
+                        : hiddenWithoutFloor > 0
+                          ? ` (${hiddenWithoutFloor} of them only because no floor is known for ${
+                              hiddenWithoutFloor === 1 ? "it" : "them"
+                            })`
+                          : ""
                     }`}{" "}
                 · click a row for lease terms and its place in 3D
               </span>

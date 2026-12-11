@@ -819,6 +819,14 @@ describe("a building's page", () => {
     expect(await say(page, ".panel-title .hint")).toContain(
       "0 of 3 — 3 hidden by the filters above (2 of them only because no floor is known for them)",
     );
+    // A range that takes in no floor of the building hides everything whatever its floor: it says that instead.
+    const noFloor = "0 of 3 — 3 hidden by the filters above (none of the building's floors, 1 to 29, is in that floor range)";
+    await page.getByLabel("Lowest floor").fill("30"); // above the top floor
+    expect(await say(page, ".panel-title .hint")).toContain(noFloor);
+    await page.getByLabel("Lowest floor").fill("25");
+    await page.getByLabel("Highest floor").fill("10"); // the lowest above the highest
+    expect(await say(page, ".panel-title .hint")).toContain(noFloor);
+    expect(await say(page, ".panel-title .hint")).not.toContain("only because");
     await context.close();
   });
 
