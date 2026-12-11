@@ -534,7 +534,8 @@
       "url": "https://www.rentatexhibit.com/available-units",
       "adapter": "sightmap",
       "adapterOptions": {
-        "sightmapApiUrl": "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401"
+        "sightmapApiUrl": "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401",
+        "feeTableUrl": "https://www.rentatexhibit.com/fees"
       },
       "geometry": {
         "floors": 34,
@@ -551,7 +552,7 @@
       "dataNotes": [
         "Per apartment, from the building's SightMap feed (the map behind its Available Units page): the rent, the move-in date, the floor plan and square footage.",
         "Every price is for a 12-month lease, the building's standard term: its feed sets one price per apartment for one lease length. Shorter leases are quoted case by case by the leasing office and are not published.",
-        "The Rent column here is base rent. The building's feed lists no monthly charges, but its own Fees page requires a Utility & Service Amenity fee ($95–$195 a month by floor plan) and Zentro internet ($75–$95 a month, no opt-out) on top of rent, plus ComEd electricity and renter's insurance."
+        "The Rent column here is base rent. The building's feed lists no monthly charges, so each run also reads its Fees page, which requires a Utility & Service Amenity fee ($95–$195 a month by floor plan) and Zentro internet ($75–$95 a month, no opt-out) on top of rent: a row's detail adds the two for its floor plan ($170–$290 a month). ComEd electricity and renter's insurance are extra."
       ],
       "publishes": {"leaseLength": true, "leaseTable": false, "moveInDate": true, "sqft": true}
     }

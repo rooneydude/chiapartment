@@ -3,5 +3,10 @@
     "match": "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401",
     "file": "00-app-api-v1-40vl6g8lvle-sightmaps-92401.json",
     "contentType": "application/json"
+  },
+  {
+    "match": "https://www.rentatexhibit.com/fees",
+    "file": "01-fees.html",
+    "contentType": "text/html"
   }
 ]

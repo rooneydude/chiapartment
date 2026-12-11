@@ -11,6 +11,18 @@ import {
 import { leaseTermsFrom, leo, isWafPage, parseLeoCards, parseLeoInventory, parseLeoPage } from "../src/adapters/leo";
 import { FEE_GUIDE_GAP, oldtownpark, parseOldTownParkPage } from "../src/adapters/oldtownpark";
 import {
+  describeFeeLabel,
+  feesForPlan,
+  feeTableGap,
+  feeTableUnmatchedGap,
+  feeTableUrl,
+  monthlyAmount,
+  parseFeeTable,
+  type FeeRow,
+  type PlanFacts,
+} from "../src/adapters/feeTable";
+import {
+  cleanPlanName,
   flatLeaseTerm,
   leasingUrlForDate,
   marketingPageUrl,
@@ -771,8 +783,9 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
   });
 
   it("Exhibit on Superior: every apartment, 2027 move-in dates included, for a 12-month lease", async () => {
-    const { listings, alsoListed, asked, gaps } = await scrapeCounting("exhibit-on-superior");
-    expect(asked).toEqual(["https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401"]);
+    const { listings, alsoListed, asked, gaps, logs } = await scrapeCounting("exhibit-on-superior");
+    // The feed, then the building's Fees page (the feed lists no monthly charges).
+    expect(asked).toEqual(["https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401", "https://www.rentatexhibit.com/fees"]);
     expect(gaps).toEqual([]);
     expect(alsoListed).toEqual([]);
     expect(listings).toHaveLength(18);
@@ -798,10 +811,245 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       sqft: 821,
       price: 3450,
     });
-    // A plan name longer than the feed's usual labels falls back to the bed count.
-    expect(listings.find((l) => l.unitNumber === "0208")?.floorplanName).toBe("2 BR");
+    // Plan names: an internal code ("ex2bd05a") or a very long name gives way
+    // to the feed's own label for the plan; a note on the photos is dropped.
+    expect(Object.fromEntries(listings.map((l) => [l.unitNumber, l.floorplanName]))).toMatchObject({
+      "0205": "2Bd/1Ba",
+      "0208": "2Bd/2Ba",
+      "0403": "1Bd/1Ba",
+      "0804": "2 Bed 2 Bath plus Den SE",
+      "0809": "2 bedroom 1 bathroom",
+      "0910": "10 Convertible N",
+      "1001": "2 bedroom 2 bathroom",
+      "1007": "07 1 Bed Park View W",
+      "2703": "03 Studio East City View",
+      "3203": "Junior Convertible",
+    });
     // "Junior Convertible" plans, filed as studios, keep the convertible label.
     expect(listings.filter((l) => l.planType === "Convertible").map((l) => l.unitNumber)).toEqual(["0910", "3203"]);
+    // The required monthly charges (utility bundle + Zentro internet) from the
+    // Fees page, by floor plan. 0910 is "10 Convertible N" by name, but the
+    // feed files it as a Junior Convertible, and at 478 sq ft it is one.
+    expect(Object.fromEntries(listings.map((l) => [l.unitNumber, l.monthlyFees]))).toEqual({
+      "0205": { min: 220, max: 220 },
+      "0208": { min: 245, max: 245 },
+      "0403": { min: 200, max: 200 },
+      "0804": { min: 260, max: 260 },
+      "0809": { min: 220, max: 220 },
+      "0910": { min: 170, max: 170 },
+      "1001": { min: 245, max: 245 },
+      "1007": { min: 200, max: 200 },
+      "1304": { min: 260, max: 260 },
+      "1307": { min: 200, max: 200 },
+      "1401": { min: 245, max: 245 },
+      "1404": { min: 260, max: 260 },
+      "1509": { min: 220, max: 220 },
+      "1901": { min: 245, max: 245 },
+      "2401": { min: 245, max: 245 },
+      "2703": { min: 170, max: 170 },
+      "2904": { min: 260, max: 260 },
+      "3203": { min: 170, max: 170 },
+    });
+    expect(listings.every((l) => l.monthlyFeesUnpriced === undefined)).toBe(true);
+    expect(logs.some((m) => m.startsWith("fee page: 8 floor-plan rows"))).toBe(true);
+  });
+});
+
+describe("fee table (a building's own page of the charges it requires every month)", () => {
+  const FEES_URL = "https://www.rentatexhibit.com/fees";
+  const API = "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401";
+  const DIR = join(ROOT, "scraper", "fixtures", "exhibit-on-superior");
+  /** Exhibit's Fees page as it was on 11 Dec 2026. */
+  const FEES_HTML = readFileSync(join(DIR, "01-fees.html"), "utf8");
+  const DEC11 = new Date("2026-12-11T10:42:38Z");
+  /** The den row of the utility + internet table (the first table to list one). */
+  const DEN_ROW = /<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?2 Bedroom \+ Den(?:(?!<tr\b)[\s\S])*?<\/tr>/;
+  type Page = string | { status: number; body?: string } | Error;
+  type Feed = { data: { units: { unit_number: string; total_additional_expenses?: unknown }[] } };
+
+  /** Exhibit's feed (optionally edited), with its fee page answered by `page`. */
+  const scrapeExhibit = async (page: Page, editFeed?: (feed: Feed) => void) => {
+    const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+    const gaps: string[] = [];
+    const base = makeFixtureFetch(DIR);
+    const ctx: AdapterContext = {
+      ...ctxFor("exhibit-on-superior", out, DEC11),
+      fetch: (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === API && editFeed) {
+          const feed = (await (await base(input)).json()) as Feed;
+          editFeed(feed);
+          return new Response(JSON.stringify(feed));
+        }
+        if (url !== FEES_URL) return base(input);
+        if (page instanceof Error) throw page;
+        if (typeof page === "string") return new Response(page, { headers: { "content-type": "text/html" } });
+        return new Response(page.body ?? "", { status: page.status });
+      }) as typeof fetch,
+      reportGap: (t) => gaps.push(t),
+    };
+    out.listings = await sightmap.scrape(buildingById("exhibit-on-superior"), ctx);
+    for (const l of out.listings) UnitListingSchema.parse(l);
+    const fees = Object.fromEntries(out.listings.map((l) => [l.unitNumber, l.monthlyFees]));
+    return { ...out, gaps, fees };
+  };
+  const rowsOf = (html: string): FeeRow[] => {
+    const reading = parseFeeTable(html);
+    if (!("rows" in reading)) throw new Error(`not read: ${reading.problem}`);
+    return reading.rows;
+  };
+
+  it("reads the real page: eight floor-plan rows, each the sum of its two charges", () => {
+    expect(rowsOf(FEES_HTML).map((r) => [r.label, r.beds, r.baths, r.den, r.kind, r.total])).toEqual([
+      ["Studio", 0, null, false, "studio", 170],
+      ["Jr. Convertible", 0, null, false, "junior convertible", 170],
+      ["Convertible", 0, null, false, "convertible", 180],
+      ["1 Bedroom", 1, null, false, null, 200],
+      ["2 Bedroom / 1 Bath", 2, 1, false, null, 220],
+      ["2 Bedroom / 2 Bath", 2, 2, false, null, 245],
+      ["2 Bedroom + Den", 2, null, true, null, 260],
+      ["3 Bedroom / 3 Bath", 3, 3, false, null, 290],
+    ]);
+    // A table whose header is in its body (no <thead>) is read the same way.
+    const noThead = FEES_HTML.replace(/<thead>([\s\S]*?)<\/thead><tbody>/g, "<tbody>$1");
+    expect(rowsOf(noThead)).toEqual(rowsOf(FEES_HTML));
+  });
+
+  it("a page that changed is not read: a row that does not add up, a cell that is no amount, a renamed header", () => {
+    const sumOff = FEES_HTML.replace("$<!-- -->260<!-- -->/month", "$<!-- -->275<!-- -->/month");
+    expect(parseFeeTable(sumOff)).toEqual({
+      problem: "the table of monthly charges by floor plan changed: its row “2 Bedroom + Den” does not add up ($165 + $95 is not $275)",
+    });
+    const words = FEES_HTML.replace("$<!-- -->165<!-- -->/month", "Included");
+    expect(parseFeeTable(words)).toEqual({
+      problem: "the table of monthly charges by floor plan changed: its row “2 Bedroom + Den” is not a label followed by 3 monthly amounts",
+    });
+    const renamed = FEES_HTML.replace(">Floor plan</th>", ">Apartment type</th>");
+    expect(parseFeeTable(renamed)).toEqual({ problem: "no table of monthly charges by floor plan on the page" });
+    expect(parseFeeTable("<html><body><p>Fees coming soon</p></body></html>")).toEqual({
+      problem: "no table of monthly charges by floor plan on the page",
+    });
+  });
+
+  it("a page that changed: every apartment still listed at base rent, and the building's page says the charges are missing", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace("$<!-- -->260<!-- -->/month", "$<!-- -->275<!-- -->/month"));
+    expect(run.listings).toHaveLength(18);
+    expect(run.listings.every((l) => l.monthlyFees === undefined)).toBe(true);
+    expect(run.gaps).toEqual([feeTableGap("changed", "")]);
+    expect(run.gaps[0]).toBe(
+      "The building’s fee page answered this run, but its table of monthly charges by floor plan has changed. The charges the building requires on top of rent every month come from that table, so they are missing from this snapshot: the rents shown are base rent only.",
+    );
+    expect(run.logs.some((m) => m.includes("does not add up") && m.endsWith("required monthly charges skipped"))).toBe(true);
+  });
+
+  it("a fee page that could not be read: said in plain words, refusals as refusals; prices unaffected", async () => {
+    const cases: [Page, string][] = [
+      [{ status: 404 }, "could not be read this run (HTTP 404)"],
+      [{ status: 403 }, "refused the tracker this run (HTTP 403)"],
+      [{ status: 429 }, "refused the tracker this run (HTTP 429)"],
+      ["<html><title>Just a moment...</title><body>Checking your browser</body></html>", "refused the tracker this run (HTTP 200)"],
+      [new Error("socket hang up"), "could not be read this run (the request failed)"],
+    ];
+    const reference = await scrapeExhibit(FEES_HTML);
+    for (const [page, says] of cases) {
+      const run = await scrapeExhibit(page);
+      expect(run.gaps, says).toHaveLength(1);
+      expect(run.gaps[0], says).toContain(`The building’s fee page ${says}.`);
+      expect(run.gaps[0], says).toContain("the rents shown are base rent only");
+      expect(run.listings.every((l) => l.monthlyFees === undefined), says).toBe(true);
+      expect(run.listings.map((l) => [l.unitNumber, l.price, l.availableDate]), says).toEqual(
+        reference.listings.map((l) => [l.unitNumber, l.price, l.availableDate]),
+      );
+    }
+  });
+
+  it("a floor plan the page has no row for: only those apartments go without, and they are named", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace(DEN_ROW, ""));
+    expect(run.gaps).toEqual([
+      "The building’s fee page has no row for one floor plan listed this run: 2BdDen/2Ba (#0804, #1304, #1404, #2904). The charges the building requires on top of rent every month are missing for those apartments: their rents are shown as base rent only.",
+    ]);
+    for (const unit of ["0804", "1304", "1404", "2904"]) expect(run.fees[unit], unit).toBeUndefined();
+    expect(run.listings.filter((l) => l.monthlyFees !== undefined)).toHaveLength(14);
+    expect(run.fees["1001"]).toEqual({ min: 245, max: 245 });
+    expect(feeTableUnmatchedGap([{ label: "Penthouse", units: ["3501"] }])).toBe(
+      "The building’s fee page has no row for one floor plan listed this run: Penthouse (#3501). The charges the building requires on top of rent every month are missing for that apartment: its rent is shown as base rent only.",
+    );
+  });
+
+  it("a feed that lists its own charges: the fee page's row is shown, never added to the feed's; without a row, the feed's figure stands", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace(DEN_ROW, ""), (feed) => {
+      for (const u of feed.data.units) {
+        if (u.unit_number === "0205") u.total_additional_expenses = [100, 100];
+        if (u.unit_number === "0804") u.total_additional_expenses = [50, 60];
+      }
+    });
+    expect(run.fees["0205"]).toEqual({ min: 220, max: 220 });
+    expect(run.fees["0804"]).toEqual({ min: 50, max: 60 });
+    expect(run.logs).toContain(
+      "the fee page and the feed disagree on the monthly charges for #0205 (feed $100–$100, fee page $220–$220) — the fee page's figure is shown",
+    );
+    // 0804 has the feed's figure; the other three den apartments have none.
+    expect(run.gaps).toHaveLength(1);
+    expect(run.gaps[0]).toContain("2BdDen/2Ba (#1304, #1404, #2904)");
+  });
+
+  it("matching a plan to a row: the feed's own label decides; the plan's name only when there is no label", () => {
+    const rows = rowsOf(FEES_HTML);
+    const plan = (over: Partial<PlanFacts>): PlanFacts => ({ bedroom_count: 0, bathroom_count: 1, ...over });
+    // Exhibit's 0910: "10 Convertible N" by name, a Junior Convertible by label (and by size).
+    expect(feesForPlan(rows, plan({ filter_label: "Junior Convertible", name: "10 Convertible N" }))).toEqual({ min: 170, max: 170 });
+    expect(feesForPlan(rows, plan({ filter_label: null, name: "10 Convertible N" }))).toEqual({ min: 180, max: 180 });
+    expect(feesForPlan(rows, plan({ filter_label: "Studio", name: "03 Studio East City View" }))).toEqual({ min: 170, max: 170 });
+    // A studio of no stated kind, or one that names two: the range over the studio rows.
+    expect(feesForPlan(rows, plan({ filter_label: "0 Bed", name: "S1" }))).toEqual({ min: 170, max: 180 });
+    expect(feesForPlan(rows, plan({ filter_label: "", name: "Studio/Convertible" }))).toEqual({ min: 170, max: 180 });
+    const two = { bedroom_count: 2, bathroom_count: 2 };
+    expect(feesForPlan(rows, { ...two, filter_label: "2BdDen/2Ba", name: "2 Bed 2 Bath plus Den SE" })).toEqual({ min: 260, max: 260 });
+    expect(feesForPlan(rows, { ...two, filter_label: null, name: "2 Bed 2 Bath plus Den SE" })).toEqual({ min: 260, max: 260 });
+    expect(feesForPlan(rows, { ...two, filter_label: "2Bd/2Ba", name: "2 Bed plus Den" })).toEqual({ min: 245, max: 245 });
+    expect(feesForPlan(rows, { ...two, filter_label: "Garden 2Bd/2Ba" })).toEqual({ min: 245, max: 245 });
+    expect(feesForPlan(rows, { bedroom_count: 2, bathroom_count: 1, filter_label: "2Bd/1Ba" })).toEqual({ min: 220, max: 220 });
+    expect(feesForPlan(rows, { bedroom_count: 1, bathroom_count: 1, filter_label: "1Bd/1Ba" })).toEqual({ min: 200, max: 200 });
+    // Types the table does not list: no row, no figure.
+    expect(feesForPlan(rows, { bedroom_count: 3, bathroom_count: 2, filter_label: "3Bd/2Ba" })).toBeNull();
+    expect(feesForPlan(rows, { bedroom_count: 1, bathroom_count: 1, filter_label: "1BdDen/1Ba" })).toBeNull();
+    expect(feesForPlan(rows, { bedroom_count: 4, bathroom_count: 3, filter_label: "4Bd/3Ba" })).toBeNull();
+  });
+
+  it("amounts and row labels", () => {
+    expect(monthlyAmount("$95/month")).toBe(95);
+    expect(monthlyAmount("$ 1,050 / mo.")).toBe(1050);
+    expect(monthlyAmount("$170")).toBe(170);
+    expect(monthlyAmount("$12.50/month")).toBe(12.5);
+    for (const no of ["95", "$95–$195", "Included", "$1,05", "", "$95/year", "From $95/month"]) {
+      expect(monthlyAmount(no), no).toBeNull();
+    }
+    expect(describeFeeLabel("2 Bed/2 Bath & Den")).toEqual({ beds: 2, baths: 2, den: true, kind: null });
+    expect(describeFeeLabel("Junior Convertible")).toEqual({ beds: 0, baths: null, den: false, kind: "junior convertible" });
+    expect(describeFeeLabel("Penthouse")).toEqual({ beds: null, baths: null, den: false, kind: null });
+  });
+
+  it("the page is named in the config, as an https URL; a building that names none is not asked", () => {
+    const exhibit = buildingById("exhibit-on-superior");
+    expect(feeTableUrl(exhibit)).toBe(FEES_URL);
+    expect(feeTableUrl(buildingById("the-sinclair"))).toBeNull();
+    expect(feeTableUrl(buildingById("1225-old-town"))).toBeNull();
+    for (const bad of ["http://www.rentatexhibit.com/fees", "fees", 42]) {
+      expect(() => feeTableUrl({ ...exhibit, adapterOptions: { sightmapApiUrl: API, feeTableUrl: bad } })).toThrow(
+        /feeTableUrl must be an https URL/,
+      );
+    }
+  });
+
+  it("plan names: an internal code or a note on the photos is not shown", () => {
+    expect(cleanPlanName({ name: "ex2bd05a", bedroom_count: 2, filter_label: "2Bd/1Ba" })).toBe("2Bd/1Ba");
+    expect(cleanPlanName({ name: "excnv03c", bedroom_count: 0, filter_label: "Junior Convertible" })).toBe("Junior Convertible");
+    expect(cleanPlanName({ name: "ex2bd05a", bedroom_count: 2 })).toBe("2 BR");
+    expect(cleanPlanName({ name: "2 bedroom 2 bathroom (pics of 2801)", bedroom_count: 2 })).toBe("2 bedroom 2 bathroom");
+    for (const kept of ["A1", "S1", "PH1", "Studio-S1", "Penthouse1", "bhra11.1 1 BR, 1 BTH"]) {
+      expect(cleanPlanName({ name: kept, bedroom_count: 1, filter_label: "1Bd/1Ba" }), kept).toBe(kept);
+    }
+    expect(cleanPlanName({ name: '{"name":"bhre3.1 Studio ","provider_id":"30"}', bedroom_count: 0 })).toBe("bhre3.1 Studio");
   });
 });
 

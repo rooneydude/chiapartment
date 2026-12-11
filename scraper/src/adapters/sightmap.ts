@@ -2,6 +2,7 @@ import { parseLeaseTermMonths } from "../../../shared/src/parse";
 import { chicagoDate, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, LeaseTermPrice, UnitListing } from "../../../shared/src/types";
 import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
+import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
 
@@ -9,7 +10,17 @@ import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
  * SightMap (Engrain) — the interactive floorplate map many leasing sites
  * embed. Its pricing API carries every available unit with real unit number,
  * price, sqft, availability date, and specials; a per-unit leasing API adds
- * the full lease-term price table. Used by 1225 Old Town.
+ * the full lease-term price table. Used by 1225 Old Town, The Sinclair and
+ * Exhibit on Superior.
+ *
+ * Two kinds of feed are read. 1225's prices every apartment for each lease
+ * length (revenue management), and the per-unit leasing API returns that
+ * table. The Sinclair's and Exhibit's price each apartment for one 12-month
+ * lease (flat pricing) and offer no other length, so there is no table to
+ * ask for. A building's own pages fill what its feed leaves out: 1225's
+ * floor-plan page (specials, "vacant since" dates; adapterOptions
+ * .marketingPageUrl) and Exhibit's fee page (the charges it requires every
+ * month; adapterOptions.feeTableUrl, read by ./feeTable).
  *
  * Every unit the API lists is recorded — at the price and lease term the site
  * itself headlines, with the whole lease-term table attached. Nothing is
@@ -168,7 +179,7 @@ export function flatLeaseTerm(data: Pick<SightmapPayload["data"], "pricing_strat
 
 /** Plan names are sometimes serialized JSON junk — clean or fall back. */
 export function cleanPlanName(
-  plan: { name: string; bedroom_count: number },
+  plan: { name: string; bedroom_count: number; filter_label?: string | null },
 ): string {
   let name = plan.name?.trim() ?? "";
   if (name.startsWith("{")) {
@@ -180,7 +191,16 @@ export function cleanPlanName(
     }
   }
   name = name.replace(/\s+/g, " ").trim();
-  if (name.length === 0 || name.length > 40) {
+  // A leasing office's note on where a plan's photos come from is not part
+  // of its name: Exhibit's "2 bedroom 2 bathroom (pics of 2801)".
+  name = name.replace(/\s*\((?:pics?|photos?)\b[^)]*\)/gi, "").trim();
+  // An all-lowercase internal code is no name to show (Exhibit's "ex2bd05a",
+  // "excnv03c"); nor is an empty or very long one. The feed's own label for
+  // the plan ("2Bd/1Ba", "Junior Convertible") stands in, else the bed count.
+  const internalCode = /^[a-z]{2,}\d[a-z\d]{2,}$/.test(name);
+  if (name.length === 0 || name.length > 40 || internalCode) {
+    const label = plan.filter_label?.replace(/\s+/g, " ").trim() ?? "";
+    if (label.length > 0 && label.length <= 40) return label;
     return plan.bedroom_count === 0 ? "Studio" : `${plan.bedroom_count} BR`;
   }
   return name;
@@ -568,6 +588,13 @@ export const sightmap: Adapter = {
 
     const extras = await fetchMarketingExtras(building, ctx);
     for (const notice of extras?.notices ?? []) ctx.reportNotice?.(notice);
+    // The building's own table of required monthly charges, for a feed that
+    // lists none (null when the config names no such page, or it was not read).
+    const feeRows = await fetchFeeTable(building, ctx);
+    /** Plans the fee page has no row for → the units listed under each. */
+    const feeUnmatched = new Map<string, string[]>();
+    /** Units whose feed figure for the charges differs from the fee page's. */
+    const feeDisagree: string[] = [];
 
     // A flat-pricing feed that offers no choice of lease length answers every
     // unit's lease-table request with one row whose lease length is empty —
@@ -664,13 +691,33 @@ export const sightmap: Adapter = {
       const applyUrl = term !== null ? table?.applyUrls.get(term) : undefined;
 
       const fees = u.total_additional_expenses;
-      const monthlyFees =
+      const feedFees =
         Array.isArray(fees) &&
         fees.length === 2 &&
         fees.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0) &&
         fees[1] > 0
           ? { min: Math.min(fees[0], fees[1]), max: Math.max(fees[0], fees[1]) }
           : undefined;
+      // Where the config names a fee page, its row for the plan is the
+      // source: the page is configured because it holds every required
+      // charge. The feed's own figure stands only for a plan the page has no
+      // row for; with neither, the building's page says the charges are
+      // missing. The two are never added together.
+      let monthlyFees = feedFees;
+      if (feeRows) {
+        const fromPage = feesForPlan(feeRows, plan);
+        if (fromPage) {
+          if (feedFees && (feedFees.min !== fromPage.min || feedFees.max !== fromPage.max)) {
+            feeDisagree.push(
+              `#${unitNumber} (feed $${feedFees.min}–$${feedFees.max}, fee page $${fromPage.min}–$${fromPage.max})`,
+            );
+          }
+          monthlyFees = fromPage;
+        } else if (!feedFees) {
+          const label = plan.filter_label?.trim() || cleanPlanName(plan);
+          feeUnmatched.set(label, [...(feeUnmatched.get(label) ?? []), unitNumber]);
+        }
+      }
       const unpriced = unpricedMonthlyCharges(u);
       // "Convertible" plans are filed as studios by the site; keep the label.
       const planType = /convertible/i.test(`${plan.filter_label ?? ""} ${plan.name}`)
@@ -705,6 +752,18 @@ export const sightmap: Adapter = {
     if (data.units.length > 0 && unnamed === data.units.length) {
       throw new Error(
         `the SightMap API lists ${data.units.length} units but none carries a unit number — its format may have changed`,
+      );
+    }
+    if (feeUnmatched.size > 0) {
+      const missing = [...feeUnmatched].map(([label, units]) => ({ label, units }));
+      ctx.log(
+        `fee page: no row for ${missing.map((p) => `“${p.label}”`).join(", ")} — those apartments are shown at base rent only`,
+      );
+      ctx.reportGap?.(feeTableUnmatchedGap(missing));
+    }
+    if (feeDisagree.length > 0) {
+      ctx.log(
+        `the fee page and the feed disagree on the monthly charges for ${feeDisagree.join(", ")} — the fee page's figure is shown`,
       );
     }
     const unique = dedupeListings(listings);
