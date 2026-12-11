@@ -53,6 +53,12 @@ const TABLE = [
   { months: 18, price: 2382 },
 ];
 const UNPRICED = ["Utility Billing Bundle: Varies", "Renters Liability Insurance - Third Party: Varies"];
+/** The Sinclair's feed: one 12-month price per apartment, a range of required charges, and two it gives no number for. */
+const SINCLAIR = {
+  leaseTermMonths: 12,
+  monthlyFees: { min: 120, max: 220 },
+  monthlyFeesUnpriced: ["Renter Provided Liability Insurance: Varies", "Utility - Electric Service: 3rd Party"],
+};
 
 // ---- an ordinary three days -------------------------------------------------
 const ordinary: [string, Run][] = [
@@ -132,6 +138,27 @@ const ordinary: [string, Run][] = [
           nowUnit(TODAY, "2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809", sqft: null }),
         ],
         alsoListed: [{ unitNumber: null, floorplanName: "Medium Studio - Unit 05", beds: 0, note: "Contact for Pricing" }],
+      },
+      // Read for the first time today, as their feeds give them: one 12-month price per apartment.
+      "the-sinclair": {
+        units: [
+          nowUnit(TODAY, "0905", 2, 5348, { ...SINCLAIR, baths: 2, sqft: 1205, floorplanName: "2 Bed/2 Bath-2D-2" }),
+          unit("0213", 0, 2412, { ...SINCLAIR, sqft: 505, floorplanName: "Studio-S1", availableDate: "2026-12-15" }),
+        ],
+      },
+      // Its charges come from its Fees page: one figure for each floor plan.
+      "exhibit-on-superior": {
+        units: [
+          nowUnit(TODAY, "1001", 2, 3876, { baths: 2, sqft: 899, floorplanName: "2 bedroom 2 bathroom", leaseTermMonths: 12, monthlyFees: { min: 245, max: 245 } }),
+          unit("0910", 0, 2375, {
+            sqft: 478,
+            floorplanName: "10 Convertible N",
+            planType: "Convertible",
+            leaseTermMonths: 12,
+            availableDate: "2027-01-12",
+            monthlyFees: { min: 170, max: 170 },
+          }),
+        ],
       },
     },
   ],
@@ -604,6 +631,37 @@ describe("a building's page", () => {
     expect(await say(page, 'table.units tbody tr:has-text("0509")')).toContain("NEW");
     expect(errors).toEqual([]);
     await context.close();
+  });
+
+  it("shows a building that prices one 12-month lease per apartment, with the charges it requires every month added", async () => {
+    // The Sinclair: its feed gives the required charges as a range, and names two it gives no number for.
+    const sinclair = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/the-sinclair" });
+    await sinclair.page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await sinclair.page.locator("table.units tbody tr:not(.detail-row)").count()).toBe(2);
+    const row = await say(sinclair.page, 'table.units tbody tr:has-text("0905")');
+    expect(row).toContain("$5,348");
+    expect(row).toContain("12 mo");
+    expect(row).toContain("Now");
+    expect(await say(sinclair.page, 'table.units tbody tr:has-text("0213")')).toContain("Dec 15"); // this year: no year written
+    await sinclair.page.locator('table.units tbody tr:has-text("0905")').first().click();
+    let detail = await say(sinclair.page, ".unit-detail");
+    expect(detail).toContain("Base rent $5,348 + required monthly fees $120–$220 = $5,468–$5,568 a month.");
+    expect(detail).toContain(
+      "Also required every month, and not in that sum: Renter Provided Liability Insurance: Varies; Utility - Electric Service: 3rd Party.",
+    );
+    expect(sinclair.errors).toEqual([]);
+    await sinclair.context.close();
+
+    // Exhibit on Superior: one figure for each floor plan, read from its Fees page, which the page says.
+    const exhibit = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/exhibit-on-superior" });
+    await exhibit.page.locator(".chip", { hasText: "All beds" }).click();
+    await exhibit.page.locator('table.units tbody tr:has-text("1001")').first().click();
+    detail = await say(exhibit.page, ".unit-detail");
+    expect(detail).toContain("Base rent $3,876 + required monthly fees $245 = $4,121 a month. Usage-based utilities and insurance are extra.");
+    expect(await say(exhibit.page, 'table.units tbody tr:has-text("0910")')).toContain("Jan 12, 2027");
+    expect(await say(exhibit.page, ".data-notes")).toContain("each run also reads its Fees page");
+    expect(exhibit.errors).toEqual([]);
+    await exhibit.context.close();
   });
 
   it("says when a lease of each length would end, and names the day it counts from for what it is", async () => {
