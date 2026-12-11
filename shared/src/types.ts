@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSimpleRing, normalizeRing } from "./placement";
 import { isIsoDay } from "./time";
 
 // ---------------------------------------------------------------------------
@@ -204,14 +205,27 @@ export const BuildingConfigSchema = z.object({
   // An outline pasted as [lat, lon] pairs — the order most map tools copy —
   // is still in range as [lon, lat], and would put the tower thousands of
   // kilometres away. Every corner must lie near the building's address.
+  // An outline that lies near it and has area must not touch or cross
+  // itself either: corners out of order would draw a twisted tower and lose
+  // its ground.
   for (const key of ["footprint", "baseOutline"] as const) {
     const ring = b.geometry[key];
-    const far = ring?.findIndex(([lon, lat]) => Math.hypot(...metresFrom(b.lon, b.lat, lon, lat)) > OUTLINE_REACH_M) ?? -1;
+    if (!ring) continue;
+    const far = ring.findIndex(([lon, lat]) => Math.hypot(...metresFrom(b.lon, b.lat, lon, lat)) > OUTLINE_REACH_M);
     if (far >= 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["geometry", key, far],
         message: `point ${far} of ${key} lies more than ${OUTLINE_REACH_M} m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?`,
+      });
+    } else if (
+      outlineAreaM2(ring) >= MIN_OUTLINE_AREA_M2 &&
+      !isSimpleRing(normalizeRing(ring.map(([lon, lat]) => metresFrom(b.lon, b.lat, lon, lat))))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["geometry", key],
+        message: `${key} touches or crosses itself: its corners must go round the outline once, in order, none on another edge`,
       });
     }
   }

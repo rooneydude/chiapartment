@@ -128,18 +128,25 @@ function crossingOf(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { point: Vec2; t: numbe
 /**
  * The outlines of the ground a set of plan outlines covers together (each
  * counter-clockwise and not closed, the largest first): one outline for each
- * group of outlines that overlap or touch. Holes they close round (a
- * courtyard) are left out.
+ * group of outlines that overlap or share a stretch of edge. Outlines that
+ * meet only at a point come back as one outline each, as do the two sides of
+ * an outline pinched to a point. Holes they close round (a courtyard) are
+ * left out. An outline that touches itself, or runs back along itself, is
+ * taken as the ground it closes round.
  *
  * Outlines drawn to abut, such as a tower and the podium beside it, seldom
  * meet exactly. So a corner within `snapM` of an earlier outline's corner is
  * taken to be that corner, and a corner within `snapM` of another outline's
  * edge is taken to lie on that edge. A gap or an overlap of a few centimetres
  * between two outlines then leaves no slit or sliver in their joined outline.
+ * A part narrower than about twice `snapM` has no ground left in it.
  */
 export function unionOutlines(rings: readonly (readonly Vec2[])[], snapM = 0.25): Vec2[][] {
   return traceUnion(rings, snapM).outlines;
 }
+
+/** How near its own edge an outline's corner is taken to lie on it: rounding, not a gap. */
+const ON_EDGE_M = 1e-6;
 
 /** unionOutlines, and the holes its outlines close round (clockwise, the largest first). */
 function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outlines: Vec2[][]; holes: Vec2[][] } {
@@ -172,17 +179,18 @@ function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outli
         return [a, ...inside.filter((k, j) => k !== inside[j - 1])];
       }),
     );
-  // 2. A corner near another outline's edge lies on that edge.
+  // 2. A corner near another outline's edge lies on that edge. A corner on its own outline's edge (an outline
+  //    that touches itself, or runs back along itself) lies on it too: only there, not near it, so that a
+  //    narrow waist in one outline is not pinched shut.
   cycles = cyclesOf(
     split((ci, a, b) =>
-      cycles.flatMap((other, oi) =>
-        oi === ci
-          ? []
-          : other.flatMap((k) => {
-              const near = nearestOnSegment(points[k]!, points[a]!, points[b]!);
-              return near.distance <= snapM && near.t > 0 && near.t < 1 ? [{ k, t: near.t }] : [];
-            }),
-      ),
+      cycles.flatMap((other, oi) => {
+        const within = oi === ci ? ON_EDGE_M : snapM;
+        return other.flatMap((k) => {
+          const near = nearestOnSegment(points[k]!, points[a]!, points[b]!);
+          return near.distance <= within && near.t > 0 && near.t < 1 ? [{ k, t: near.t }] : [];
+        });
+      }),
     ),
   );
   // 3. Where two edges cross (of two outlines, or of one that crosses itself), both pass through the crossing.
@@ -203,29 +211,42 @@ function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outli
   });
   cycles = cyclesOf(split((ci, a, b) => crossings.get(`${ci}:${a}:${b}`) ?? []));
 
-  // 4. The edges with the covered ground on one side only, turned to keep it on their left.
+  // 4. The edges with the covered ground on one side only, turned to keep it on their left. Each side is
+  //    tried a millimetre out from the edge's middle, or half as far out as the nearest other edge passes,
+  //    where one passes nearer than that (a needle or a waist under 2 mm across).
   const outlines = cycles.map((c) => c.map((k) => points[k]!));
   const covered = (p: Vec2) => outlines.some((ring) => pointInRing(p, ring));
-  const seen = new Set<string>();
-  const outgoing = new Map<number, number[]>();
+  const unique = new Map<string, [number, number]>();
   for (const cycle of cycles) {
     cycle.forEach((a, i) => {
       const b = cycle[(i + 1) % cycle.length]!;
       const key = a < b ? `${a}:${b}` : `${b}:${a}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      const [pa, pb] = [points[a]!, points[b]!];
-      const length = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
-      const step = Math.min(1e-3, length / 4);
-      const n: Vec2 = [(-(pb[1] - pa[1]) / length) * step, ((pb[0] - pa[0]) / length) * step];
-      const mid: Vec2 = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
-      const left = covered([mid[0] + n[0], mid[1] + n[1]]);
-      const right = covered([mid[0] - n[0], mid[1] - n[1]]);
-      if (left === right) return;
-      const [from, to] = left ? [a, b] : [b, a];
-      outgoing.set(from, [...(outgoing.get(from) ?? []), to]);
+      if (!unique.has(key)) unique.set(key, [a, b]);
     });
   }
+  const edgeList = [...unique.values()];
+  const outgoing = new Map<number, number[]>();
+  edgeList.forEach(([a, b], x) => {
+    const [pa, pb] = [points[a]!, points[b]!];
+    const length = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    const mid: Vec2 = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
+    let step = Math.min(1e-3, length / 4);
+    edgeList.forEach(([c, d], y) => {
+      if (y === x) return;
+      const [pc, pd] = [points[c]!, points[d]!];
+      const reach = 2 * step;
+      if (Math.min(pc[0], pd[0]) > mid[0] + reach || Math.max(pc[0], pd[0]) < mid[0] - reach) return;
+      if (Math.min(pc[1], pd[1]) > mid[1] + reach || Math.max(pc[1], pd[1]) < mid[1] - reach) return;
+      const gap = nearestOnSegment(mid, pc, pd).distance;
+      if (gap > 1e-9) step = Math.min(step, gap / 2);
+    });
+    const n: Vec2 = [(-(pb[1] - pa[1]) / length) * step, ((pb[0] - pa[0]) / length) * step];
+    const left = covered([mid[0] + n[0], mid[1] + n[1]]);
+    const right = covered([mid[0] - n[0], mid[1] - n[1]]);
+    if (left === right) return;
+    const [from, to] = left ? [a, b] : [b, a];
+    outgoing.set(from, [...(outgoing.get(from) ?? []), to]);
+  });
 
   // 5. Walk them into closed loops, turning as far left as possible where two meet at a corner.
   const loops: Vec2[][] = [];
@@ -339,8 +360,10 @@ export function isSimpleRing(ring: readonly Vec2[]): boolean {
  * the outline it rings (`inner`), and any ground the band closes round
  * without covering (`gaps`: a courtyard more than twice the width across).
  * The band keeps `widthM` from the outline all the way round, on an arc round
- * each outside corner. Should it not come out as one ring round the outline,
- * it rings the outline's convex hull instead.
+ * each outside corner, to within a few centimetres: each arc is drawn in
+ * straight steps of 15° (at 5 m, their chords cut 4 cm inside it), and its
+ * pieces are joined with a 5 mm snap. Should it not come out as one ring
+ * round the outline, it rings the outline's convex hull instead.
  */
 export function bandRound(ring: Vec2[], widthM: number): { outer: Vec2[]; inner: Vec2[]; gaps: Vec2[][] } {
   const inner = normalizeRing(ring);
@@ -369,7 +392,11 @@ export function bandRound(ring: Vec2[], widthM: number): { outer: Vec2[]; inner:
     fan.push(out(b, nbc));
     pieces.push(fan);
   });
-  const { outlines, holes } = traceUnion(pieces, 0.25);
+  // The pieces share their corners exactly, but where the outline runs straight on through a corner, the strips
+  // either side put their outer corners a hair apart, too nearly in line to cross: a 5 mm snap takes the two as one.
+  // Snapped as far as 25 cm, a strip's outer corner could be moved onto one of the outline's own corners, bending
+  // the band in or out by up to 30 cm.
+  const { outlines, holes } = traceUnion(pieces, 0.005);
   const outer = outlines[0];
   if (outlines.length === 1 && outer && isSimpleRing(outer) && inner.every((p) => pointInRing(p, outer))) {
     return { outer, inner, gaps: holes };

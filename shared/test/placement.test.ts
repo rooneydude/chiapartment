@@ -283,6 +283,29 @@ describe("outlines joined, and a band round an outline", () => {
     expect(unionOutlines([bowTie]).map((r) => ringSignedArea(r))).toEqual([1, 1]);
   });
 
+  it("joins an outline that touches itself, runs back along itself, or narrows to a needle", () => {
+    // A corner (15, 20) on the outline's own top edge: the notch it cuts is left out.
+    const touch: Vec2[] = [[0, 0], [20, 0], [20, 20], [10, 20], [10, 10], [15, 20], [0, 20]];
+    // The bottom edge runs to 20, back to 15, then on to 25.
+    const back: Vec2[] = [[0, 0], [20, 0], [15, 0], [25, 0], [25, 30], [0, 30]];
+    // A spike whose corner (5, 0.0015) lies 1.5 mm from the outline's own bottom edge, and a notch whose tip stops 0.5 mm short of it.
+    const needle: Vec2[] = [[20, 0], [5, 0.0015], [5, 10], [0, 10], [0, 0]];
+    const waist: Vec2[] = [[0, 0], [20, 0], [20, 20], [15, 20], [10, 0.0005], [5, 20], [0, 20]];
+    for (const [name, ring, area] of [
+      ["touch", touch, 375],
+      ["back", back, 750],
+      ["needle", needle, 50 + (15 * 0.0015) / 2],
+      ["waist", waist, 400 - (10 * 19.9995) / 2],
+    ] as const) {
+      const joined = unionOutlines([ring]);
+      expect(joined, name).toHaveLength(1);
+      expect(ringSignedArea(joined[0]!), name).toBeCloseTo(area, 6);
+    }
+    // A notch whose tip reaches the bottom edge: an outline either side of it, the two meeting at the tip.
+    const pinched: Vec2[] = [[0, 0], [20, 0], [20, 20], [15, 20], [10, 0], [5, 20], [0, 20]];
+    expect(unionOutlines([pinched]).map((r) => ringSignedArea(r))).toEqual([150, 150]);
+  });
+
   it("tells a simple ring from one that crosses or touches itself", () => {
     expect(isSimpleRing(box(0, 0, 1, 1))).toBe(true);
     expect(
@@ -345,6 +368,33 @@ describe("outlines joined, and a band round an outline", () => {
     expect(band.inner).toEqual(normalizeRing(stepped));
     expect(isSimpleRing(band.outer)).toBe(true);
     expect(Math.max(...bandPoints(band, 0.5).map((p) => fromEdge(p, stepped)))).toBeLessThan(5 + 1e-9);
+  });
+
+  it("keeps the band's edge 5 m out to within a few centimetres where a step is about as deep as the band", () => {
+    // Two OSM outlines from the skyline (plan metres) where the band's edge strayed furthest from 5 m when its pieces
+    // were snapped 25 cm together: out to 5.29 m past the first's 5 m step, in to 4.73 m along the second's short jogs.
+    const stepped: Vec2[] = [
+      [-859.3, -2148.8], [-859.7, -2133.6], [-860, -2121.6], [-783.2, -2120.5], [-783.1, -2152.6], [-820.6, -2153.2], [-820.8, -2148],
+    ];
+    const jogged: Vec2[] = [
+      [-533.4, 27.8], [-524.5, 33.2], [-525, 34.3], [-485.2, 58.1], [-477.7, 45.7], [-479.4, 44.7], [-460.3, 14.2], [-458.3, 15.5],
+      [-393.9, -87.9], [-343.3, -169.5], [-340.4, -261.1], [-339.4, -294], [-384.3, -295.3], [-396.8, -226.6], [-467, -125.9],
+      [-494.7, -79], [-504.1, -63.2], [-521.5, -24.3], [-521, -24], [-516, -20.7], [-520.1, -14], [-518, -12.6], [-528.1, 14.1],
+      [-526.5, 15.2], [-527.9, 17.7], [-529.4, 16.9],
+    ];
+    for (const [name, ring] of [["stepped", stepped], ["jogged", jogged]] as const) {
+      const band = bandRound(ring, 5);
+      expect(band.inner, name).toEqual(normalizeRing(ring));
+      expect(isSimpleRing(band.outer), name).toBe(true);
+      // Every point of the band's edge, every 5 cm: 5 m from the outline, less a chord's sag round a corner's arc.
+      const along = band.outer.flatMap((a, i) => {
+        const b = band.outer[(i + 1) % band.outer.length]!;
+        const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.05));
+        return Array.from({ length: steps }, (_, k) => fromEdge([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps], ring));
+      });
+      expect(Math.max(...along), name).toBeLessThan(5.01);
+      expect(Math.min(...along), name).toBeGreaterThan(4.95);
+    }
   });
 
   it("leaves out a courtyard the band closes round without covering it", () => {
