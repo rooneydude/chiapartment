@@ -437,6 +437,14 @@ export const BuildingSnapshotSchema = z.object({
    * be read is not mistaken for one the building withdrew.
    */
   gaps: z.array(z.string()).optional(),
+  /**
+   * Where the site, as read this run, disagrees with what buildings.json
+   * records about it (its `publishes` facts), in plain words. The dashboard
+   * words those facts from buildings.json, so each is shown on the building's
+   * page as a data warning, and listed in the run's summary, until the two
+   * agree again.
+   */
+  mismatches: z.array(z.string()).optional(),
 });
 export type BuildingSnapshot = z.infer<typeof BuildingSnapshotSchema>;
 
@@ -714,7 +722,9 @@ export interface DataWarning {
     | "count-drop"
     | "partial-data"
     /** Every unit moved by the same ratio at once — a concession, not base rent. */
-    | "uniform-reprice";
+    | "uniform-reprice"
+    /** The site, as last read, disagrees with what buildings.json records about it (BuildingSnapshot.mismatches). */
+    | "config-mismatch";
   message: string;
 }
 

@@ -329,6 +329,22 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.markdown).toContain("| b | refused by the site |");
     // A pipe or line break in an error must not break the table.
     expect(run.markdown).toContain("| c | FAILED | no unit data \\| found on the page | ? |");
+    expect(run.markdown).not.toContain("disagrees with buildings.json");
+  });
+
+  it("lists under the table where a site, as read, disagrees with buildings.json", () => {
+    const said = "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that.";
+    const run = describeRun(
+      snap([
+        { buildingId: "a", ...ok([unit("101", 2000)]), mismatches: [said] },
+        { buildingId: "b", ...ok([unit("201", 3000)]) },
+      ]),
+    );
+    expect(run.markdown).toContain("| a | ok | 1 listed |");
+    expect(run.markdown).toContain(
+      `Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n- a: ${said}\n`,
+    );
+    expect(run.markdown).not.toContain("- b:");
   });
 
   it("reports a run in which nothing could be read", () => {
@@ -403,6 +419,8 @@ describe("what a run records besides its units", () => {
         ctx.reportNotice?.("One month free");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
+        ctx.reportMismatch?.("The site's small print says otherwise.");
+        ctx.reportMismatch?.("The site's small print says otherwise.");
         return [unit("101", 2000)];
       },
     });
@@ -410,10 +428,12 @@ describe("what a run records besides its units", () => {
     expect(result.units).toHaveLength(1);
     expect(result.notices).toEqual(["One month free"]);
     expect(result.gaps).toEqual(["The building’s own website refused the tracker this run (HTTP 403)."]);
+    expect(result.mismatches).toEqual(["The site's small print says otherwise."]);
 
     const quiet = await scrapeOne(ROOT, building, opts, { id: "fake", scrape: async () => [unit("101", 2000)] });
     expect(quiet).not.toHaveProperty("gaps");
     expect(quiet).not.toHaveProperty("notices");
+    expect(quiet).not.toHaveProperty("mismatches");
     expect(quiet.alsoListed).toEqual([]);
   });
 });

@@ -799,28 +799,59 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       expect(feedSaysRentIsLowest(capturedFeed(id).data), id).toBe(buildingById(id).publishes?.rentIsLowest === true);
     }
     expect(buildingById("the-sinclair").publishes?.rentIsLowest).toBe(true);
-    // The words, wherever the feed's small print puts them; and only those words.
-    expect(feedSaysRentIsLowest({ calculator_disclaimer: "Base Rent shown is the lowest possible rental price." })).toBe(true);
+    // The words, however the small print is set: hard-wrapped, with no-break spaces, markup or Markdown…
+    const says = (calculator_disclaimer: string) => feedSaysRentIsLowest({ calculator_disclaimer });
+    for (const text of [
+      "Base Rent shown is the lowest possible rental price.",
+      "*Base Rent shown is the lowest\r\npossible rental price for the selected apartment home.",
+      "Base Rent shown is the lowest\u00a0possible rental price.",
+      "Base Rent shown is the lowest&nbsp;possible rental price.",
+      "Base Rent shown is the lowest <b>possible</b> rental price.",
+      "Base Rent shown is the **lowest possible** rental price.",
+      "Prices shown are the lowest-possible rates.",
+    ]) {
+      expect(says(text), JSON.stringify(text)).toBe(true);
+    }
+    // …and only where a sentence says it of a rent or a price, and does not deny it.
+    for (const text of [
+      "the lowest rent possible",
+      "Rents shown are not the lowest possible.",
+      "Prices shown aren't necessarily the lowest possible.",
+      "We keep fees at the lowest possible level; prices vary.",
+      "lowest possible",
+    ]) {
+      expect(says(text), JSON.stringify(text)).toBe(false);
+    }
+    // In every field of small print a feed has.
+    const sentence = "Rent shown is the lowest possible.";
     expect(feedSaysRentIsLowest({ pricing_disclaimer: { pricing_disclaimer: { long_description: "the Lowest Possible price" } } })).toBe(true);
-    expect(feedSaysRentIsLowest({ pricing_disclaimer: { pricing_disclaimer: { short_description: "lowest possible" } } })).toBe(true);
+    expect(feedSaysRentIsLowest({ pricing_disclaimer: { pricing_disclaimer: { short_description: sentence } } })).toBe(true);
+    expect(feedSaysRentIsLowest({ disclaimer: sentence })).toBe(true);
+    expect(feedSaysRentIsLowest({ disclaimer_short: sentence })).toBe(true);
+    expect(feedSaysRentIsLowest({ unit_disclaimers: [sentence] })).toBe(true);
+    expect(feedSaysRentIsLowest({ unit_disclaimers: [{ id: 1, text: sentence }] })).toBe(true);
     expect(feedSaysRentIsLowest({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toBe(false);
-    expect(feedSaysRentIsLowest({ calculator_disclaimer: "the lowest rent possible", pricing_disclaimer: null })).toBe(false);
     expect(feedSaysRentIsLowest({})).toBe(false);
 
-    // A run whose feed and config disagree says so in its log, either way round; one where they agree says nothing.
-    const scrapeLogs = async (id: string, rentIsLowest: boolean | undefined) => {
+    // A run whose feed and config disagree reports it, either way round, and says it in its log; one where they agree says nothing.
+    const mismatchesOf = async (id: string, rentIsLowest: boolean | undefined) => {
       const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+      const reported: string[] = [];
       const b = buildingById(id);
-      await sightmap.scrape({ ...b, publishes: { ...b.publishes, rentIsLowest } }, { ...ctxFor(id, out, DEC11), reportGap: () => {} });
-      return out.logs.filter((m) => m.includes("publishes.rentIsLowest"));
+      await sightmap.scrape(
+        { ...b, publishes: { ...b.publishes, rentIsLowest } },
+        { ...ctxFor(id, out, DEC11), reportGap: () => {}, reportMismatch: (text) => reported.push(text) },
+      );
+      expect(out.logs.filter((m) => m.includes("publishes.rentIsLowest")), id).toEqual(reported);
+      return reported;
     };
-    expect(await scrapeLogs("the-sinclair", true)).toEqual([]);
-    expect(await scrapeLogs("the-sinclair", undefined)).toEqual([
-      "the feed's small print calls each rent the lowest possible for the apartment, but buildings.json does not record that (publishes.rentIsLowest), so the dashboard does not say it",
+    expect(await mismatchesOf("the-sinclair", true)).toEqual([]);
+    expect(await mismatchesOf("the-sinclair", undefined)).toEqual([
+      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.",
     ]);
-    expect(await scrapeLogs("exhibit-on-superior", undefined)).toEqual([]);
-    expect(await scrapeLogs("exhibit-on-superior", true)).toEqual([
-      "buildings.json records that this site calls each rent the lowest possible (publishes.rentIsLowest), but the feed's small print no longer says so; the dashboard still does",
+    expect(await mismatchesOf("exhibit-on-superior", undefined)).toEqual([]);
+    expect(await mismatchesOf("exhibit-on-superior", true)).toEqual([
+      "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so this run; the dashboard still says it.",
     ]);
   });
 

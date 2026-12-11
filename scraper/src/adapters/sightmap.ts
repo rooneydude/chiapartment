@@ -172,23 +172,67 @@ export interface SightmapPayload {
     pricing_disclaimer?: {
       pricing_disclaimer?: { short_description?: string | null; long_description?: string | null } | null;
     } | null;
+    /** The map's own small print (Exhibit's: "Pricing, deposits, square footage … may vary."). */
+    disclaimer?: string | null;
+    disclaimer_short?: string | null;
+    /** Small print for particular apartments: null in every feed seen so far, so read for any text it holds. */
+    unit_disclaimers?: unknown;
   };
+}
+
+/** The parts of a feed that hold its small print. */
+type SmallPrint = Pick<
+  SightmapPayload["data"],
+  "calculator_disclaimer" | "pricing_disclaimer" | "disclaimer" | "disclaimer_short" | "unit_disclaimers"
+>;
+
+/** Every text in the feed's small print. */
+function smallPrintTexts(data: SmallPrint): string[] {
+  const print = data.pricing_disclaimer?.pricing_disclaimer;
+  const texts: string[] = [];
+  const collect = (value: unknown, depth: number): void => {
+    if (typeof value === "string") texts.push(value);
+    else if (depth > 0 && Array.isArray(value)) for (const v of value) collect(v, depth - 1);
+    else if (depth > 0 && value !== null && typeof value === "object") for (const v of Object.values(value)) collect(v, depth - 1);
+  };
+  for (const text of [data.calculator_disclaimer, data.disclaimer, data.disclaimer_short, print?.long_description, print?.short_description]) {
+    collect(text, 0);
+  }
+  collect(data.unit_disclaimers, 3);
+  return texts;
+}
+
+/** Small print as plain words: tags, entities and Markdown marks out, and every run of space (a line break, a no-break space) one space. */
+function plainWords(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, " ")
+    .replace(/[*_#`~>]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
  * Whether the feed's small print calls the rent it lists the lowest possible
  * for the apartment, as The Sinclair's does: "Base Rent shown is the lowest
  * possible rental price for the selected apartment home ... Monthly cost
- * varies based on Move-In Date and Lease Term." The building's config records
- * it (publishes.rentIsLowest, whose doc says where the dashboard repeats it);
- * a run whose feed no longer agrees with the config says so in its log.
+ * varies based on Move-In Date and Lease Term." It counts where a sentence
+ * of it, in any of its fields and however it is set (hard-wrapped, with
+ * markup), says "lowest possible" of a rent or a price, and does not deny
+ * it ("not the lowest possible"). The building's config records it
+ * (publishes.rentIsLowest, whose doc says where the dashboard repeats it);
+ * a run whose feed does not agree with the config reports the mismatch.
  */
-export function feedSaysRentIsLowest(
-  data: Pick<SightmapPayload["data"], "calculator_disclaimer" | "pricing_disclaimer">,
-): boolean {
-  const print = data.pricing_disclaimer?.pricing_disclaimer;
-  return [data.calculator_disclaimer, print?.long_description, print?.short_description].some(
-    (text) => typeof text === "string" && /\blowest possible\b/i.test(text),
+export function feedSaysRentIsLowest(data: SmallPrint): boolean {
+  return smallPrintTexts(data).some((text) =>
+    plainWords(text)
+      .split(/(?<=[.!?;])\s+/)
+      .some(
+        (sentence) =>
+          /\blowest[\s-]+possible\b/i.test(sentence) &&
+          /\b(rents?|rental|prices?|pricing|rates?)\b/i.test(sentence) &&
+          !/(\bnot|\bnever|\bno longer|n['’]t)\s+(\S+\s+){0,3}lowest[\s-]+possible\b/i.test(sentence),
+      ),
   );
 }
 
@@ -614,14 +658,15 @@ export const sightmap: Adapter = {
     const plans = new Map(data.floor_plans.map((p) => [p.id, p]));
     const today = chicagoDate(ctx.now?.() ?? new Date());
     // The dashboard words a rent the site calls its lowest possible from the
-    // config; a feed whose small print has changed since is said here.
+    // config; a feed whose small print says otherwise is reported, so the
+    // building's page and the run's summary show it until the two agree.
     const saysLowest = feedSaysRentIsLowest(data);
     if (saysLowest !== (building.publishes?.rentIsLowest === true)) {
-      ctx.log(
-        saysLowest
-          ? "the feed's small print calls each rent the lowest possible for the apartment, but buildings.json does not record that (publishes.rentIsLowest), so the dashboard does not say it"
-          : "buildings.json records that this site calls each rent the lowest possible (publishes.rentIsLowest), but the feed's small print no longer says so; the dashboard still does",
-      );
+      const mismatch = saysLowest
+        ? "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it."
+        : "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so this run; the dashboard still says it.";
+      ctx.log(mismatch);
+      ctx.reportMismatch?.(mismatch);
     }
 
     const extras = await fetchMarketingExtras(building, ctx);

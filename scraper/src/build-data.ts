@@ -44,6 +44,8 @@ export interface OkRun {
   notices?: string[];
   /** What the run could not read although it succeeded. */
   gaps?: string[];
+  /** Where the site, as read that run, disagreed with buildings.json. */
+  mismatches?: string[];
   /** How the run was read (`source.adapter`): see LeadRun in shared/src/leaseStart.ts. */
   adapter?: string;
 }
@@ -93,6 +95,9 @@ export function computeWarnings(
     });
   }
   const latest = okRuns[okRuns.length - 1];
+  // Where the site, as last read, disagrees with what buildings.json records
+  // about it: the page words those facts from buildings.json until it is updated.
+  for (const text of latest?.mismatches ?? []) warnings.push({ code: "config-mismatch", message: text });
   // Judged against the same baseline the daily brief uses — the last run of
   // an earlier Chicago day — so a second run on the same day does not erase
   // a warning the morning run raised. (No earlier day yet: the previous run.)
@@ -301,6 +306,7 @@ export function buildData(root: string): void {
         alsoListed: bs.alsoListed,
         notices: bs.notices ?? [],
         gaps: bs.gaps ?? [],
+        mismatches: bs.mismatches ?? [],
         adapter: bs.source.adapter,
       });
     }

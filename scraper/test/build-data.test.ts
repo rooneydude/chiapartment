@@ -580,6 +580,23 @@ describe("buildData: warnings and notes that must not vanish", () => {
     expect(readHistory()).not.toHaveProperty("gaps");
   });
 
+  it("warns on the building's page where the site, as last read, disagrees with buildings.json — until they agree", () => {
+    setup();
+    const said = "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that.";
+    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], mismatches: [said] });
+    buildData(ROOT);
+    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: said }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: said }]);
+    // A failed run after it: the warning stands with the last reading of the site.
+    write("2026-12-11T18:00:00Z", { status: "error", error: "timeout", units: [] });
+    buildData(ROOT);
+    expect(readHistory().warnings.map((w) => w.code)).toEqual(["scrape-error", "config-mismatch"]);
+    // The next run reads them agreeing: the warning is gone.
+    write("2026-12-12T18:00:00Z", { units: [unit("101", 2000)] });
+    buildData(ROOT);
+    expect(readHistory().warnings).toEqual([]);
+  });
+
   it("keeps a warning through a second run on the same day (judged against yesterday, like the brief)", () => {
     setup();
     write("2026-11-10T18:00:00Z", { units: [unit("705", 3275), unit("602", 2790)] });

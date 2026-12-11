@@ -31,6 +31,13 @@ export interface AdapterContext {
    * It is shown on the building's page next to the data it explains.
    */
   reportGap?: (text: string) => void;
+  /**
+   * Record, in plain words, where the site as read this run disagrees with
+   * what buildings.json records about it (its `publishes` facts), which the
+   * dashboard words from. Shown on the building's page and in the run's
+   * summary.
+   */
+  reportMismatch?: (text: string) => void;
 }
 
 /**

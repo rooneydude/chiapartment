@@ -118,6 +118,7 @@ export async function scrapeOne(
   const alsoListed: AlsoListed[] = [];
   const notices: string[] = [];
   const gaps: string[] = [];
+  const mismatches: string[] = [];
   // What was actually requested, so a snapshot says where its numbers came from.
   const requested: string[] = [];
   const baseFetch = opts.fixtures ? makeFixtureFetch(fixtureDir) : httpFetch;
@@ -143,6 +144,9 @@ export async function scrapeOne(
     reportGap: (text) => {
       if (!gaps.includes(text)) gaps.push(text);
     },
+    reportMismatch: (text) => {
+      if (!mismatches.includes(text)) mismatches.push(text);
+    },
   };
   console.log(`Scraping ${building.name} (${adapter.id})...`);
   try {
@@ -160,6 +164,7 @@ export async function scrapeOne(
       alsoListed: clean.alsoListed,
       ...(notices.length > 0 ? { notices } : {}),
       ...(gaps.length > 0 ? { gaps } : {}),
+      ...(mismatches.length > 0 ? { mismatches } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -299,6 +304,7 @@ export function flagGroupOutages(
       e.error = `all ${members.length} "${group}" pages listed nothing in the same run — the site's availability feed is probably down (one empty tower alone would be recorded as fully leased)`;
       delete e.notices;
       delete e.gaps;
+      delete e.mismatches;
       flagged.push(e.buildingId);
     }
   }
@@ -322,6 +328,9 @@ export function describeRun(snap: Snapshot): {
       ? `| ${b.buildingId} | ok | ${b.units.length} listed${b.alsoListed?.length ? `, ${b.alsoListed.length} without a price` : ""} | ${b.source.requests ?? "?"} |`
       : `| ${b.buildingId} | ${b.blocked ? "refused by the site" : "FAILED"} | ${cell(b.error ?? "unknown error")} | ${b.source.requests ?? "?"} |`,
   );
+  const mismatched = snap.buildings.flatMap((b) =>
+    b.status === "ok" ? (b.mismatches ?? []).map((text) => `- ${b.buildingId}: ${text.replace(/\s+/g, " ").trim()}`) : [],
+  );
   const markdown = [
     `### Scrape ${snap.timestamp}: ${okCount}/${snap.buildings.length} buildings ok`,
     "",
@@ -329,6 +338,14 @@ export function describeRun(snap: Snapshot): {
     "| --- | --- | --- | --- |",
     ...rows,
     "",
+    ...(mismatched.length > 0
+      ? [
+          "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):",
+          "",
+          ...mismatched,
+          "",
+        ]
+      : []),
     "",
   ].join("\n");
   return { ok: okCount, total: snap.buildings.length, failed, markdown };
