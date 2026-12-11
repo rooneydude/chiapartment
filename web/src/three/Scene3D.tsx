@@ -477,6 +477,8 @@ export default function Scene3D({
   units?: UnitListing[];
 }) {
   const [skyline, setSkyline] = useState<SkylineCollection | null | undefined>(undefined);
+  /** Why the city map did not load, when it failed (not when none is published). */
+  const [cityFailure, setCityFailure] = useState<string | null>(null);
   const [unitMap, setUnitMap] = useState<UnitMapSidecar | null>(null);
   const [tuneClick, setTuneClick] = useState<TuneClick | null>(null);
   const discRef = useRef<HTMLDivElement | null>(null);
@@ -497,7 +499,21 @@ export default function Scene3D({
   const hours = hourChoice ?? parseHourOfDay(query.get("t")) ?? theme.defaultHour;
 
   useEffect(() => {
-    void loadSkyline().then(setSkyline);
+    let current = true;
+    loadSkyline().then(
+      (city) => {
+        if (current) setSkyline(city);
+      },
+      (err: unknown) => {
+        if (!current) return;
+        // The towers stand alone, as with no city map, and the panel says why.
+        setCityFailure(err instanceof Error ? err.message : String(err));
+        setSkyline(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
   }, []);
   useEffect(() => {
     // A slow answer for the building shown before must not land on this one.
@@ -646,6 +662,18 @@ export default function Scene3D({
     );
   }
 
+  // Where the picture is not the building as it stands: said once, in words.
+  const g = building.geometry;
+  const standIn =
+    site.outline.source === "box" ? `drawn as a ${g.fallbackWidthM} × ${g.fallbackDepthM} m box at its address` : null;
+  const cityNote = cityFailure
+    ? `the city map did not load${standIn ? `, so ${building.name} is ${standIn}` : ""}`
+    : skyline === null
+      ? `no city map is published${standIn ? `, so ${building.name} is ${standIn}` : ": the tower stands alone"}`
+      : standIn
+        ? `${building.name} is not on the city map, so it is ${standIn}`
+        : null;
+
   const note = !selectedUnit
     ? selectedPlan
       ? `plan "${selectedPlan}" — stack band, all floors`
@@ -730,6 +758,11 @@ export default function Scene3D({
         )}
         {cameraMode === "unit-view" && (
           <span className="scene-note">approximate view — massing only</span>
+        )}
+        {cityNote && (
+          <span className="scene-note scene-standin" {...(cityFailure ? { title: cityFailure } : {})}>
+            {cityNote}
+          </span>
         )}
         <div className="scene-note">{note}</div>
       </div>

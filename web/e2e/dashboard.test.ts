@@ -962,4 +962,37 @@ describe("the 3D view", () => {
       await webgl.close();
     }
   });
+
+  it("says when a tower stands on a stand-in box, and when the city map did not load", async () => {
+    const webgl = await launch(true);
+    const standIn = async (route: string, overrides?: Record<string, { status: number; body: string }>): Promise<string> => {
+      const { page, context, errors } = await openApp(webgl, site.origin, ordinaryData, { route, ...(overrides ? { overrides } : {}) });
+      await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
+      // the controls row is drawn once the city map has loaded, or failed to
+      await expect.poll(() => page.locator(".scene-overlay .scene-time").count(), { timeout: 60_000 }).toBe(1);
+      const said = await say(page, ".scene-standin");
+      expect(errors).toEqual([]);
+      await context.close();
+      return said;
+    };
+    try {
+      // Stead 220 is not on the city map (its OSM outline is newer than the map).
+      expect(await standIn("/b/stead-220")).toBe("Stead 220 is not on the city map, so it is drawn as a 35 × 25 m box at its address");
+      // A tower on its own footprint needs no note while the city is there…
+      expect(await standIn("/b/the-sinclair")).toBe("");
+      // …and says so when the city map fails to load, rather than passing it off as one that is not there.
+      const failed = { "skyline.geojson": { status: 500, body: "{}" } };
+      expect(await standIn("/b/the-sinclair", failed)).toBe("the city map did not load");
+      expect(await standIn("/b/the-leo", failed)).toBe("the city map did not load, so The Leo is drawn as a 35 × 25 m box at its address");
+      // A file that is not a city map is a failure too; no file at all is a city map not published.
+      expect(await standIn("/b/the-leo", { "skyline.geojson": { status: 200, body: "{\"features\": []}" } })).toBe(
+        "the city map did not load, so The Leo is drawn as a 35 × 25 m box at its address",
+      );
+      expect(await standIn("/b/the-sinclair", { "skyline.geojson": { status: 404, body: "not found" } })).toBe(
+        "no city map is published: the tower stands alone",
+      );
+    } finally {
+      await webgl.close();
+    }
+  });
 });

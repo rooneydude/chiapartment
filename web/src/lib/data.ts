@@ -18,6 +18,16 @@ const isObject = (x: unknown): x is Record<string, unknown> =>
 /** Why a fetched file cannot be used, or null when it has the expected shape. */
 type ShapeCheck = (body: unknown) => string | null;
 
+/** A data file the server answered with an HTTP error. */
+class DataFileError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 const configShape: ShapeCheck = (x) =>
   isObject(x) && Array.isArray(x["buildings"]) ? null : "it has no list of buildings";
 
@@ -36,7 +46,7 @@ function fetchJson<T>(path: string, shape?: ShapeCheck, prepare?: (body: T) => T
     // changes once a day and a tab can stay open for days.
     const request: Promise<unknown> = fetch(`${BASE}data/${path}`, { cache: "no-cache" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`Failed to load ${path} (HTTP ${res.status})`);
+        if (!res.ok) throw new DataFileError(`Failed to load ${path} (HTTP ${res.status})`, res.status);
         let body: unknown;
         try {
           body = await res.json();
@@ -77,11 +87,27 @@ function listEveryUnit(h: BuildingHistory): BuildingHistory {
 export const loadHistory = (buildingId: string): Promise<BuildingHistory> =>
   fetchJson<BuildingHistory>(`buildings/${buildingId}.json`, historyShape, listEveryUnit);
 
+const skylineShape: ShapeCheck = (x) => {
+  if (!isObject(x) || !Array.isArray(x["features"])) return "it has no list of buildings";
+  const origin = isObject(x["meta"]) ? x["meta"]["origin"] : undefined;
+  if (!isObject(origin) || typeof origin["lat"] !== "number" || typeof origin["lon"] !== "number") {
+    return "it does not say where it is";
+  }
+  return null;
+};
+
+/**
+ * The city the towers stand in, or null when none is published (the server
+ * has no such file): each tower then stands alone. Any other failure (an
+ * HTTP error, no answer, a file that is not a city map) is thrown, so the 3D
+ * view can say the city did not load instead of passing it off as absent.
+ */
 export async function loadSkyline(): Promise<SkylineCollection | null> {
   try {
-    return await fetchJson<SkylineCollection>("skyline.geojson");
-  } catch {
-    return null; // not generated yet — 3D falls back to boxes
+    return await fetchJson<SkylineCollection>("skyline.geojson", skylineShape);
+  } catch (err) {
+    if (err instanceof DataFileError && err.status === 404) return null;
+    throw err;
   }
 }
 
