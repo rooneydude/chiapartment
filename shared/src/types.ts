@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSimpleRing, normalizeRing } from "./placement";
 import { isIsoDay } from "./time";
 
 // ---------------------------------------------------------------------------
@@ -27,6 +28,21 @@ export const UnitMappingSchema = z.object({
   stackFromPlanRegex: z.string().optional(),
   /** Added to the parsed floor (e.g. numbering starts above a podium). */
   floorOffset: z.number().int().default(0),
+  /**
+   * floor-prefix scheme: floors the building names with letters, as its unit
+   * numbers write them before the stack digits (without leading zeros) → the
+   * floor of the model they are, counted up like the others (floorOffset is
+   * not added). Exhibit on Superior's mezzanine: { "4M": 5 }, for 04M01–04M04.
+   * The building's own name is kept, for display.
+   */
+  namedFloors: z
+    .record(
+      z.string().regex(/^(?:[1-9]\d*)?[A-Z][A-Z0-9]*$/, {
+        message: "a named floor is written in capitals, as in the unit numbers, without leading zeros (e.g. 4M, PH)",
+      }),
+      z.number().int().positive(),
+    )
+    .optional(),
   stacks: z
     .record(z.object({ facing: FacingSchema, u: z.number().min(0).max(1) }))
     .default({}),
@@ -34,19 +50,118 @@ export const UnitMappingSchema = z.object({
 });
 export type UnitMapping = z.infer<typeof UnitMappingSchema>;
 
-export const BuildingGeometrySchema = z.object({
-  floors: z.number().int().positive(),
-  floorHeightM: z.number().positive().default(3.2),
-  /** Extra height of lobby/retail podium below floor 1 residences. */
-  groundFloorOffsetM: z.number().min(0).default(0),
-  /** OSM way id whose footprint (from skyline.geojson) is this building. */
-  osmWayId: z.number().int().optional(),
-  /** Fallback footprint ring as [lon, lat] pairs when no OSM match. */
-  footprint: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
-  /** Fallback box dimensions when neither osmWayId nor footprint exist. */
-  fallbackWidthM: z.number().positive().default(35),
-  fallbackDepthM: z.number().positive().default(25),
-});
+/** Metres east and north of (lon0, lat0): near enough over the few hundred metres of a lot. */
+const metresFrom = (lon0: number, lat0: number, lon: number, lat: number): [number, number] => [
+  (lon - lon0) * 111_320 * Math.cos((lat0 * Math.PI) / 180),
+  (lat - lat0) * 110_574,
+];
+
+/** The area an outline of [lon, lat] pairs encloses, in square metres. */
+function outlineAreaM2(ring: readonly (readonly [number, number])[]): number {
+  const [lon0, lat0] = ring[0]!;
+  const pts = ring.map(([lon, lat]) => metresFrom(lon0, lat0, lon, lat));
+  let twice = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]!;
+    const [x2, y2] = pts[(i + 1) % pts.length]!;
+    twice += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(twice) / 2;
+}
+
+/**
+ * Two corners of an outline nearer than this are one corner written twice: copied with other rounding, say. At the
+ * seven decimals buildings.json is written to, one unit of the last decimal is 8.3 mm of longitude and 11.1 mm of
+ * latitude here, so a corner copied two units off on a diagonal lies 2.8 cm from itself.
+ */
+const REPEAT_M = 0.03;
+/** A distance between two corners in millimetres, rounded down, so a corner refused never reads as at the limit. */
+const millimetres = (m: number): string => {
+  const tenths = Math.floor(m * 1e4) / 10;
+  return tenths < 0.1 ? "under 0.1 mm" : `${tenths.toFixed(1)} mm`;
+};
+/** Less than this is not a building: points repeated, or in a line. */
+const MIN_OUTLINE_AREA_M2 = 10;
+/** A drawn outline's corners lie this close to the building's own lat/lon. */
+export const OUTLINE_REACH_M = 300;
+
+export const BuildingGeometrySchema = z
+  .object({
+    floors: z.number().int().positive(),
+    floorHeightM: z.number().positive().default(3.2),
+    /** Extra height of lobby/retail podium below floor 1 residences. */
+    groundFloorOffsetM: z.number().min(0).default(0),
+    /** OSM way id whose footprint (from skyline.geojson) is this building. */
+    osmWayId: z.number().int().optional(),
+    /**
+     * The tower's own outline, as [lon, lat] pairs. It is drawn, and the
+     * apartments placed, on this outline instead of the OSM one. With
+     * osmWayId too, the OSM outline is the whole lot the tower stands on (a
+     * podium, a garage, a low wing): it is drawn as the tower's base, up to
+     * baseHeightM, unless baseOutline is set and drawn in its place. Without
+     * osmWayId, it is the building's only outline.
+     */
+    footprint: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
+    /**
+     * With footprint and osmWayId: how tall the base (baseOutline, else the
+     * OSM outline) is drawn. Required then — OSM's own height for a lot outline is often the
+     * tower's (1225 Old Town's lot is tagged 49 m), and a base drawn that
+     * tall would hide the tower.
+     */
+    baseHeightM: z.number().positive().optional(),
+    /**
+     * With footprint, osmWayId and baseHeightM: the base's own outline, as
+     * [lon, lat] pairs, when only part of the OSM lot is the base (a garage
+     * podium beside the tower, under a pool deck). It is drawn in the lot's
+     * place, so the rest of the lot (a driveway, a strip along the tower's
+     * other faces) is left open. Without it, the whole lot is the base.
+     */
+    baseOutline: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
+    /** Fallback box dimensions when neither osmWayId nor footprint exist. */
+    fallbackWidthM: z.number().positive().default(35),
+    fallbackDepthM: z.number().positive().default(25),
+  })
+  .superRefine((g, ctx) => {
+    if (g.footprint && g.osmWayId !== undefined && g.baseHeightM === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: "a building with both footprint and osmWayId must say how tall its base is (baseHeightM)",
+      });
+    }
+    if (g.baseHeightM !== undefined && !(g.footprint && g.osmWayId !== undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: "baseHeightM is the height of the OSM outline under a tower drawn on its own footprint: it needs both footprint and osmWayId",
+      });
+    }
+    if (g.baseOutline && g.baseHeightM === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseOutline"],
+        message: "baseOutline is drawn in place of the OSM lot under a tower drawn on its own footprint: it needs footprint, osmWayId and baseHeightM",
+      });
+    }
+    const roof = g.groundFloorOffsetM + g.floors * g.floorHeightM;
+    if (g.baseHeightM !== undefined && g.baseHeightM >= roof) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseHeightM"],
+        message: `a base ${g.baseHeightM} m tall would stand as high as the tower's roof (${Math.round(roof * 10) / 10} m) and hide it`,
+      });
+    }
+    for (const key of ["footprint", "baseOutline"] as const) {
+      const ring = g[key];
+      if (ring && outlineAreaM2(ring) < MIN_OUTLINE_AREA_M2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${key} encloses almost no area (under ${MIN_OUTLINE_AREA_M2} m²): its points repeat, or lie in a line`,
+        });
+      }
+    }
+  });
 export type BuildingGeometry = z.infer<typeof BuildingGeometrySchema>;
 
 export const BuildingConfigSchema = z.object({
@@ -74,7 +189,9 @@ export const BuildingConfigSchema = z.object({
    * What this building's leasing site publishes per apartment — audited
    * facts, kept next to dataNotes. The dashboard uses it to word an empty
    * cell: "the site does not publish this" (false) versus "not recorded in
-   * this snapshot" (true, or not stated). Never used to hide anything.
+   * this snapshot" (true, or not stated), and to say when the site itself
+   * qualifies the rent it advertises (rentIsLowest). Never used to hide
+   * anything.
    */
   publishes: z
     .object({
@@ -85,10 +202,103 @@ export const BuildingConfigSchema = z.object({
       /** A move-in date, or "available now", per apartment. */
       moveInDate: z.boolean().optional(),
       sqft: z.boolean().optional(),
+      /**
+       * The site calls the rent it advertises for each apartment the lowest
+       * possible for it: the move-in date and the lease length change the
+       * monthly cost, and it gives prices by lease length and move-in date
+       * only in its application portal. The dashboard says so on the
+       * building's card, in an apartment's row detail, in the lease-start
+       * table (in its note, and in the title of each such rent), in the
+       * building's table (in the title of each such rent and of the lease
+       * length it is quoted for; a price from a lease table names the
+       * advertised rent instead), and on a "Cheapest" tile such a rent wins
+       * (on its "regular" line too); the phone alert says so after each such
+       * rent (after a drop to a price from a lease table, it names the
+       * advertised rent instead), and brief.json marks the building (and such
+       * a drop, advertised: false). Set only with the site's sentence saying
+       * so recorded below, for each run to hold the site to: the config is
+       * refused otherwise.
+       */
+      rentIsLowest: z.boolean().optional(),
+      /**
+       * The sentences of the site's small print that speak of the lowest
+       * possible rent, as a person last read them there: none, where it has
+       * none. Each SightMap run reads the ones the site has (observed,
+       * below), and where any of these is gone or another is new, the
+       * building's page and the run's summary quote them, for a person to
+       * check the site and bring this and rentIsLowest into line. Copied as
+       * the warning quotes them (one a run cut short, past 2,000 characters,
+       * may be copied as quoted, "…" and all, or in full); case, spacing,
+       * figures, quotation marks and closing stops do not matter
+       * (sameSentence in scraper/src/adapters/smallPrint.ts). Recorded only
+       * for a building read through SightMap, the one feed whose small print
+       * the tracker reads, at most 20, and each one sentence a run reads as
+       * it is written: loading buildings.json refuses any other
+       * (recordedSmallPrintProblems in scraper/src/observed.ts), as no run
+       * would ever read it.
+       */
+      lowestPossibleSentences: z.array(z.string().trim().min(1)).optional(),
     })
     .optional(),
   geometry: BuildingGeometrySchema,
   unitMapping: UnitMappingSchema.optional(),
+}).superRefine((b, ctx) => {
+  // The dashboard repeats the site's claim to the lowest possible rent only where the site's sentence making it is
+  // recorded, for each run to hold the site to: without one, nothing would say when the site stops making it.
+  if (b.publishes?.rentIsLowest === true && (b.publishes.lowestPossibleSentences ?? []).length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["publishes", "rentIsLowest"],
+      message:
+        "publishes.rentIsLowest is set, but publishes.lowestPossibleSentences records no sentence of the site's saying so: record the sentence as its small print has it, so each run can check the site still says it",
+    });
+  }
+  // An outline pasted as [lat, lon] pairs — the order most map tools copy —
+  // is still in range as [lon, lat], and would put the tower thousands of
+  // kilometres away. Every corner must lie near the building's address.
+  // An outline that lies near it and has area must not touch or cross
+  // itself either: corners out of order would draw a twisted tower and lose
+  // its ground.
+  for (const key of ["footprint", "baseOutline"] as const) {
+    const ring = b.geometry[key];
+    if (!ring) continue;
+    const far = ring.findIndex(([lon, lat]) => Math.hypot(...metresFrom(b.lon, b.lat, lon, lat)) > OUTLINE_REACH_M);
+    if (far >= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["geometry", key, far],
+        message: `point ${far} of ${key} lies more than ${OUTLINE_REACH_M} m from the building's lat/lon; outlines are [lon, lat] pairs — is it written [lat, lon]?`,
+      });
+    } else if (outlineAreaM2(ring) >= MIN_OUTLINE_AREA_M2) {
+      const metres = ring.map(([lon, lat]) => metresFrom(b.lon, b.lat, lon, lat));
+      const apart = (i: number, j: number) => Math.hypot(metres[i]![0] - metres[j]![0], metres[i]![1] - metres[j]![1]);
+      // A corner written twice in a row (the closing point twice, say), or twice under 3 cm apart (copied with other
+      // rounding), is an edge of next to no length in a direction of its own, which throws the floor band and the
+      // parapet drawn round the outline off by up to a metre: the repeat is named. The closing point is the first
+      // written again exactly.
+      const repeat = metres.findIndex((_, i) => i > 0 && apart(i, i - 1) < REPEAT_M);
+      const last = metres.length - 1;
+      if (repeat > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["geometry", key, repeat],
+          message: `point ${repeat} of ${key} repeats point ${repeat - 1}${apart(repeat, repeat - 1) > 0 ? ` (${millimetres(apart(repeat, repeat - 1))} from it)` : ""}: write each corner once (the first may be written again at the end)`,
+        });
+      } else if (last > 0 && apart(last, 0) > 0 && apart(last, 0) < REPEAT_M) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["geometry", key, last],
+          message: `the last point of ${key} lies ${millimetres(apart(last, 0))} from the first: to close the outline, write the first point again exactly, or leave it out`,
+        });
+      } else if (!isSimpleRing(normalizeRing(metres))) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["geometry", key],
+          message: `${key} touches or crosses itself: its corners must go round the outline once, in order, none on another edge`,
+        });
+      }
+    }
+  }
 });
 export type BuildingConfig = z.infer<typeof BuildingConfigSchema>;
 
@@ -293,6 +503,36 @@ export const BuildingSnapshotSchema = z.object({
    * be read is not mistaken for one the building withdrew.
    */
   gaps: z.array(z.string()).optional(),
+  /**
+   * What the site, as read this run, has of what buildings.json records
+   * under `publishes`: today, a SightMap feed's small print on the lowest
+   * possible rent (publishes.lowestPossibleSentences). Absent where the run
+   * read none. Not a verdict: the dashboard words those facts from
+   * buildings.json, and where the latest reading and the config differ, the
+   * building's page warns and the run's summary lists it. That is worked
+   * out against the config whenever it is shown (siteDisagreements in
+   * scraper/src/observed.ts), so the warning goes once the two agree,
+   * whichever is brought into line.
+   */
+  observed: z
+    .object({
+      /**
+       * The sentences of the site's small print that speak of the lowest
+       * possible rent, as plain words (readSmallPrint in
+       * scraper/src/adapters/smallPrint.ts): none, where it has none. Each
+       * whole, up to 2,000 characters.
+       */
+      lowestPossibleSentences: z.array(z.string()).optional(),
+      /**
+       * Which of those the run cut short, by their place in
+       * lowestPossibleSentences: a sentence longer than 2,000 characters is
+       * read to there, cut at a word. Absent where it cut none, as it
+       * mostly does. One cut short matches one that starts with its words
+       * (sameSentence), and a warning quotes it with "…" after it.
+       */
+      cutSentences: z.array(z.number().int().nonnegative()).optional(),
+    })
+    .optional(),
 });
 export type BuildingSnapshot = z.infer<typeof BuildingSnapshotSchema>;
 
@@ -356,6 +596,13 @@ export interface PriceChange {
    */
   fromTerm?: number;
   toTerm?: number;
+  /**
+   * Set when `to` is not the rent the site advertises for the apartment but
+   * its lease table's price for `toTerm`, compared like for like with an
+   * earlier quote at that length (comparePrices, case 3). What a site says
+   * of its advertised rent (publishes.rentIsLowest) is not said of it.
+   */
+  toAdvertised?: false;
   /**
    * Set when `from` and `to` are not like for like, so this is NOT a real
    * price move and must never be alerted on:
@@ -467,6 +714,14 @@ export interface BriefDrop {
   to: number;
   /** Lease term both prices are quoted for, when known. */
   leaseTermMonths?: number;
+  /**
+   * Set where `to` is not the rent the site advertises for the apartment
+   * (which `listings` has) but its lease table's price for
+   * `leaseTermMonths`, compared like for like with an earlier quote at that
+   * length. Where the building is marked `rentIsLowest`, the site's claim is
+   * made of the advertised rent, not of this price.
+   */
+  advertised?: false;
   /** Set when `from` is an earlier run's price, not the prior day's (see PriceChange.since). */
   since?: string;
   /**
@@ -531,6 +786,14 @@ export interface WeekdayBriefBuilding {
    * removed or dropped today.
    */
   stale?: boolean;
+  /**
+   * The site calls the rent it advertises for each apartment (a listing's
+   * `price`) the lowest possible for it (publishes.rentIsLowest): the rent
+   * for a given move-in date and lease length, the one listed included, can
+   * be higher. It says so of no price from a lease table, nor of a drop
+   * marked `advertised: false`. Additive.
+   */
+  rentIsLowest?: true;
 }
 
 export interface WeekdayBrief {
@@ -564,7 +827,9 @@ export interface DataWarning {
     | "count-drop"
     | "partial-data"
     /** Every unit moved by the same ratio at once — a concession, not base rent. */
-    | "uniform-reprice";
+    | "uniform-reprice"
+    /** The site, as last read (BuildingSnapshot.observed), disagrees with what buildings.json records about it now. */
+    | "config-mismatch";
   message: string;
 }
 
@@ -747,33 +1012,58 @@ export interface SkylineCollection {
 }
 
 // ---------------------------------------------------------------------------
-// Unit-position sidecar (data/unitmaps/<id>.json) — exact unit locations
-// derived from a georeferenced floorplate source (e.g. SightMap).
-// Coordinates are WGS84 lon/lat so the file survives skyline-origin changes;
-// the web projects them with makeProjector(skyline.meta.origin) at load.
+// Unit map (data/unitmaps/<id>.json): where each apartment is, read from the
+// building's own floor map on SightMap (scraper/src/unitmap.ts), which draws
+// every apartment, listed or not. Coordinates are WGS84 lon/lat, so the file
+// does not depend on the skyline's origin: the web projects them with
+// makeProjector(skyline.meta.origin). Read back with readUnitMap (unitMap.ts).
 // ---------------------------------------------------------------------------
 
 export interface UnitPositionEntry {
+  /**
+   * The middle of the outer wall the apartment's windows are on, facing
+   * `facing`. Its outer walls are the stretches of its outline that nothing
+   * else on its floor lies beyond; the one taken is its longest, not
+   * counting any stretch the floors above stand over (a garage, ramp or
+   * core beyond it; such a wall is taken only when the apartment has no
+   * other), and of two about as long, the one on the building's edge
+   * (scraper/src/unitmap.ts). With no outer wall on the map, the middle of
+   * the apartment.
+   */
   lon: number;
   lat: number;
+  /** Which way that wall faces. Absent when the map gives the apartment no outer wall. */
   facing?: Facing;
-  levelIndex?: number;
+  /**
+   * The floor it is on, counted as the tracker's tower model counts them
+   * (floor N spans groundFloorOffsetM + (N − 1) · floorHeightM upward): the
+   * map's lowest numbered floor plus the storeys above it.
+   */
+  floor: number;
+  /** The building's own name for that floor, where it is not the number (Exhibit's "4M"). */
+  floorLabel?: string;
 }
 
 export interface UnitMapSidecar {
-  schemaVersion: 1;
+  schemaVersion: 2;
   buildingId: string;
-  source: { sightmapId: string; assetUrl: string; capturedAt: string };
-  fit: {
-    metersPerPixel: number;
-    bearingDeg: number;
-    /** Where the pixel scale came from — SightMap's zoom is not always honest. */
-    scaleSource: "georeference" | "footprint-fit";
-    /** Translation snap applied to align with the OSM footprint (meters E/N). */
-    translationCorrectionM: [number, number];
-    /** Worst distance of any unit centroid outside the footprint ring. */
-    residualM: number;
+  source: { sightmapId: string; geojsonUrl: string; capturedAt: string };
+  /** How the map's labels were matched to the apartment numbers the feed lists. */
+  check: {
+    /** "as on the map", or "zero-padded to N digits" (The Sinclair's map says "213" for the feed's "0213"). */
+    labels: string;
+    /**
+     * Set when no listed apartment showed which of two spellings the feed
+     * uses for some of the map's labels — The Sinclair, on a day it lists
+     * nothing below floor 10 — saying how many, and where the spelling used
+     * came from: the previous map, else the length of every listed number.
+     */
+    undecided?: string;
+    /** Listed apartments found on the map, every one under the number the feed gives it. */
+    listedOnMap: number;
+    /** Listed apartments the map does not draw. */
+    listedNotOnMap: string[];
   };
-  /** unitNumber → position. Accumulates across runs (merge, never overwrite). */
+  /** Apartment number, as the building's feed writes it → where it is. Every apartment on the map. */
   units: Record<string, UnitPositionEntry>;
 }

@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { listingKey } from "../../../shared/src/delta";
 import { startInForce } from "../../../shared/src/leaseStart";
 import { leaseTermTable, omittedAsListings } from "../../../shared/src/listing";
-import { parseUnitNumber } from "../../../shared/src/parse";
+import { floorsInRange, parseUnitNumber } from "../../../shared/src/parse";
 import { chicagoDate } from "../../../shared/src/time";
 import {
   UnitMappingSchema,
@@ -103,9 +103,19 @@ export default function BuildingPage() {
 
   const asOf = history?.latest?.timestamp ?? null;
 
-  const filteredUnits = useMemo(() => {
+  const buildingFloors = building?.geometry.floors ?? null;
+  // Whether the floor filter takes in a floor of the building: typed past the top floor, below
+  // the first, between two floors (1.5 to 1.7) or with the lowest above the highest, it takes in
+  // none, and no listing could show.
+  const floorRangeTakesInAFloor = buildingFloors === null || floorsInRange(floorMin, floorMax, buildingFloors) !== null;
+  const { filteredUnits, hiddenWithoutFloor } = useMemo(() => {
     const units = history?.latest?.units ?? [];
-    return units.filter((u) => {
+    /**
+     * Listings the other filters keep but a floor filter hides only because no floor is known
+     * for them: had it been, they might have shown. Not counted when no floor could show.
+     */
+    let hiddenWithoutFloor = 0;
+    const filteredUnits = units.filter((u) => {
       if (bedsFilter !== null) {
         const bucket = Math.min(u.beds, 3);
         if (!bedsFilter.includes(bucket)) return false;
@@ -118,13 +128,17 @@ export default function BuildingPage() {
       }
       if (floorMin !== null || floorMax !== null) {
         const floor = parseUnitNumber(u.unitNumber, mapping).floor;
-        if (floor === null) return false;
+        if (floor === null) {
+          if (floorRangeTakesInAFloor) hiddenWithoutFloor++;
+          return false;
+        }
         if (floorMin !== null && floor < floorMin) return false;
         if (floorMax !== null && floor > floorMax) return false;
       }
       return true;
     });
-  }, [history, asOf, bedsFilter, moveInWithin, floorMin, floorMax, mapping]);
+    return { filteredUnits, hiddenWithoutFloor };
+  }, [history, asOf, bedsFilter, moveInWithin, floorMin, floorMax, mapping, floorRangeTakesInAFloor]);
 
   // Lease lengths at least one listed unit publishes a price for.
   const leaseTermsAvailable = useMemo(() => {
@@ -287,6 +301,7 @@ export default function BuildingPage() {
           maxFloor={building.geometry.floors}
           leaseTerms={leaseTermsAvailable}
           focusBeds={config.focus?.beds ?? null}
+          namedFloors={building.unitMapping?.namedFloors}
         />
       )}
       <div className="bldg-grid">
@@ -299,7 +314,15 @@ export default function BuildingPage() {
                   ? `all ${filteredUnits.length}`
                   : `${filteredUnits.length} of ${history.latest.units.length} — ${
                       history.latest.units.length - filteredUnits.length
-                    } hidden by the filters above`}{" "}
+                    } hidden by the filters above${
+                      !floorRangeTakesInAFloor
+                        ? ` (none of the building's floors, 1 to ${buildingFloors}, is in that floor range)`
+                        : hiddenWithoutFloor > 0
+                          ? ` (${hiddenWithoutFloor} of them only because no floor is known for ${
+                              hiddenWithoutFloor === 1 ? "it" : "them"
+                            })`
+                          : ""
+                    }`}{" "}
                 · click a row for lease terms and its place in 3D
               </span>
             )}

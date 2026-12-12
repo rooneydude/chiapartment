@@ -286,8 +286,8 @@ describe("the refresh job's commit step", { timeout: 60_000 }, () => {
     it("keeps what both runs learned when another refresh run lands first", () => {
       // Every run rewrites the unit map (it carries the time it was captured),
       // so two runs that overlap always change the same line of the same file.
-      // And a unit map accumulates: a unit's position can only be learned while
-      // the unit is listed, so each run adds what it saw to what it was handed.
+      // And where the building's floor map changed between the two runs, each
+      // has positions the other lacks: the merge keeps what each changed.
       // What both runs were checked out with: yesterday's unit map.
       const { origin, runner, other } = world("two-runs", {
         unitMap: unitMap("2026-11-18T22:00:13Z", { "1014": "N", "2203": "E", "0704": "S" }),

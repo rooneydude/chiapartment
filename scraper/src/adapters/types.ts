@@ -1,4 +1,5 @@
 import type { AlsoListed, BuildingConfig, UnitListing } from "../../../shared/src/types";
+import type { Observed } from "../observed";
 
 export interface AdapterContext {
   /** HTTP client — browser-like in live mode, fixture-backed in --fixtures. */
@@ -31,6 +32,14 @@ export interface AdapterContext {
    * It is shown on the building's page next to the data it explains.
    */
   reportGap?: (text: string) => void;
+  /**
+   * Record what the site, as read this run, has of what buildings.json
+   * records under `publishes` (BuildingSnapshot.observed): its words, not a
+   * verdict. Where they differ from the config, the building's page and the
+   * run's summary say so, worked out against the config whenever they are
+   * made (siteDisagreements in ../observed.ts).
+   */
+  reportObserved?: (facts: Observed) => void;
 }
 
 /**
@@ -48,5 +57,13 @@ export class SiteBlockedError extends Error {
 
 export interface Adapter {
   id: string;
+  /**
+   * Each run reads the site's small print on the lowest possible rent and
+   * records it (AdapterContext.reportObserved). Only at a building whose
+   * adapter does may buildings.json record those sentences, and so say the
+   * site makes the claim (publishes.lowestPossibleSentences, rentIsLowest):
+   * elsewhere nothing would check them.
+   */
+  readsSmallPrint?: true;
   scrape(building: BuildingConfig, ctx: AdapterContext): Promise<UnitListing[]>;
 }

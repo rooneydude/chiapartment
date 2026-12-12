@@ -15,6 +15,7 @@ import {
   SnapshotSchema,
   type AlsoListed,
   type AlsoListedCompiled,
+  type BuildingConfig,
   type BuildingHistory,
   type BuildingSnapshot,
   type CompiledConfig,
@@ -25,6 +26,7 @@ import {
   type Snapshot,
   type UnitListing,
 } from "../../shared/src/types";
+import { siteDisagreements, type Observed } from "./observed";
 import { loadConfig } from "./run";
 
 function median(values: number[]): number {
@@ -44,6 +46,8 @@ export interface OkRun {
   notices?: string[];
   /** What the run could not read although it succeeded. */
   gaps?: string[];
+  /** What the site, as read that run, said of the facts buildings.json records under `publishes`. */
+  observed?: Observed;
   /** How the run was read (`source.adapter`): see LeadRun in shared/src/leaseStart.ts. */
   adapter?: string;
 }
@@ -73,11 +77,16 @@ export function withLastPrices(rows: AlsoListed[], okRuns: OkRun[]): AlsoListedC
   });
 }
 
-/** Data-sanity alarms so a broken scrape never masquerades as market truth. */
+/**
+ * Data-sanity alarms so a broken scrape never masquerades as market truth.
+ * `publishes` is what buildings.json records about the building now, which
+ * the latest reading of the site is held to.
+ */
 export function computeWarnings(
   lastAny: BuildingSnapshot | null,
   okRuns: OkRun[],
   latestOmitted: OmittedListing[] = [],
+  publishes: BuildingConfig["publishes"] = undefined,
 ): DataWarning[] {
   const warnings: DataWarning[] = [];
   if (lastAny?.status === "error") {
@@ -93,6 +102,12 @@ export function computeWarnings(
     });
   }
   const latest = okRuns[okRuns.length - 1];
+  // Where the site, as last read, disagrees with what buildings.json records
+  // about it now: the page words those facts from buildings.json. Held to the
+  // config this build compiles, so bringing either into line clears it.
+  for (const text of siteDisagreements(latest?.observed, publishes)) {
+    warnings.push({ code: "config-mismatch", message: text });
+  }
   // Judged against the same baseline the daily brief uses — the last run of
   // an earlier Chicago day — so a second run on the same day does not erase
   // a warning the morning run raised. (No earlier day yet: the previous run.)
@@ -262,7 +277,7 @@ export function buildData(root: string): void {
 
   const focusBeds = config.focus?.beds ?? null;
   const warningCounts: Record<string, number> = {};
-  const briefInputs: { id: string; name: string; history: BuildingHistory }[] = [];
+  const briefInputs: { id: string; name: string; history: BuildingHistory; rentIsLowest: boolean }[] = [];
 
   for (const building of config.buildings) {
     const history: BuildingHistory = {
@@ -301,6 +316,7 @@ export function buildData(root: string): void {
         alsoListed: bs.alsoListed,
         notices: bs.notices ?? [],
         gaps: bs.gaps ?? [],
+        ...(bs.observed ? { observed: bs.observed } : {}),
         adapter: bs.source.adapter,
       });
     }
@@ -409,9 +425,9 @@ export function buildData(root: string): void {
       if (latest.gaps && latest.gaps.length > 0) history.gaps = latest.gaps;
       history.focusDelta = focusDeltaFromRuns(okRuns, focusBeds);
     }
-    history.warnings = computeWarnings(lastAny, okRuns, latest?.omitted ?? []);
+    history.warnings = computeWarnings(lastAny, okRuns, latest?.omitted ?? [], building.publishes);
     warningCounts[building.id] = history.warnings.length;
-    briefInputs.push({ id: building.id, name: building.name, history });
+    briefInputs.push({ id: building.id, name: building.name, history, rentIsLowest: building.publishes?.rentIsLowest === true });
 
     writeFileSync(join(outDir, "buildings", `${building.id}.json`), JSON.stringify(history));
   }

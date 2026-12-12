@@ -14,6 +14,8 @@ skyline, with an approximate view from the unit's window.
 | Old Town Park I–III | 1140/1130 N Wells St, 168 W Oak St | 32/40/41 |
 | The Leo | 741 N Wells St | 21 |
 | Stead 220 | 220 N Ada St | 29 |
+| The Sinclair | 1201 N LaSalle St | 35 |
+| Exhibit on Superior | 165 W Superior St | 34 |
 
 Configured in [`buildings.json`](buildings.json) — add a building by adding an
 entry there.
@@ -111,8 +113,11 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   advertised term, the 12-month price next to it
   (`focus.compareLeaseTermMonths`), the whole table when a row is opened,
   and can re-price the table at any lease length. Choosing a lease length
-  is a view setting — it never changes what is stored. See *Data status*
-  for what each building does and does not publish.
+  is a view setting — it never changes what is stored. The Sinclair and
+  Exhibit on Superior price each apartment for one 12-month lease and
+  publish no other length, so their prices carry that length and no
+  table. See *Data status* for what each building does and does not
+  publish.
 - **Move-in dates.** `availableDate` is the earliest move-in day as a
   Chicago calendar date; `availableNow` marks units the site says can be
   moved into today, and `vacantSince` says how long they have sat empty
@@ -158,9 +163,22 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   issues as phone notifications:** install the GitHub mobile app and Watch
   this repository (Custom → Issues, or All Activity).
 - **3D.** Building footprints come from OpenStreetMap (`npm run skyline`),
-  extruded to their tagged heights. Every listed unit is marked on its
-  tower, coloured by bed type; a legend counts them and says how sure each
-  position is: **exact** (1225 only — from the building's own unit map),
+  extruded to their tagged heights; a tower with a configured
+  `geometry.footprint` stands on that outline, with its base drawn on
+  `geometry.baseOutline` at `geometry.baseHeightM` where those are set
+  (The Sinclair's and Exhibit's garage podiums, up to their sixth-floor
+  pool decks at 20.5 m), else on the OpenStreetMap lot around it. A band
+  5 m wide on the ground rings the building, tower and base together. A
+  tower that is not on the city map (Stead 220: its OpenStreetMap way,
+  210269979, is missing from the map generated on 4 Aug 2026, and a fresh
+  `npm run skyline` may bring it back) stands as a box at its address, and
+  the panel says so, as it does when the city map fails to load. Every
+  listed unit is marked on its tower, coloured by bed type; a legend counts them and says how sure each
+  position is: **exact** (1225 Old Town, The Sinclair and Exhibit on
+  Superior — from the building's own floor map on SightMap, which gives
+  every apartment's floor and the way its windows look; the mark goes on
+  the face of the drawn tower, or of its base, that looks that way, and
+  its label says so when the apartment's wall is set well back from it),
   **side estimated** (the floor is parsed from the unit number, the side
   comes from the hand-made `unitMapping.stacks` table, which is mostly
   unverified), **side unknown** (a band round the floor) or **floor
@@ -182,6 +200,7 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
 | `npm run refresh -- --fixtures` | Offline run against `scraper/fixtures/` |
 | `npm run refresh -- --capture` | Live run that saves raw responses as fixtures |
 | `npm run skyline` | Regenerate `data/skyline.geojson` from Overpass |
+| `npm run unitmap` | Rewrite `data/unitmaps/` from each SightMap building's floor map (`-- --buildings=a,b` for some; `-- --fixtures` offline) |
 | `npm run dev` | Compile data + start the dashboard dev server |
 | `npm run build` | Production build (what Pages deploys) |
 | `npm test` / `npm run typecheck` | Vitest / tsc across workspaces |
@@ -234,7 +253,8 @@ that takes the call and says nothing.
 ## Data status
 
 What each leasing site publishes — and therefore what the tracker can show.
-Verified against the live sites on 15 Nov 2026.
+Verified against the live sites on 15 Nov 2026; The Sinclair and Exhibit on
+Superior, added on 11 Dec 2026, against theirs that day.
 
 | Building | Adapter | Units | Lease terms | Move-in dates | Notes |
 |---|---|---|---|---|---|
@@ -242,16 +262,93 @@ Verified against the live sites on 15 Nov 2026.
 | Old Town Park I–III | `oldtownpark` | every unit; interior + outdoor sqft | ❌ not published — only a rent **range** per unit (cheapest–dearest option). Per-term prices are in the leasing portal behind a bot challenge the tracker does not go around; every row deep-links there. | ✅ "Available" or a date per unit | "Jr. 2 Bed" / "1 Bed + Flex" / "Convertible" kept as `planType`. Penthouse / townhome rows have no published bed count → `alsoListed`. The site alternates between two pricing states for a few plans; the runner takes a second look and the pipeline never treats a range↔single flip as a price move. Rent is base rent: the page's own fee guide adds required monthly charges, recorded since 23 Nov 2026 — a $12 liability waiver as `monthlyFees`, allocated utilities and electricity named in `monthlyFeesUnpriced`. A guide row that names its towers is read on those towers' pages only, and one for a kind of suite is named, not summed; if the guide cannot be read the page says so. A unit the site has not priced yet prints “$-1”; it is listed without a price and said to have none. |
 | The Leo | `leo` | every unit, with sqft | ❌ not published (one "starting at" price, which the site says may already include concessions) | ✅ "Available Now" (+ vacant since) or a date | Read from the page's embedded inventory in one request. A "JR 1 Bedroom" is filed as the site files it (0 bedrooms) under its own name. The site special is recorded as a notice. A page with an empty inventory is an empty building, not an error. When the site's bot protection refuses the request, that is recorded (`blocked`) and left alone — no browser, no retry; the next scheduled run asks again. |
 | Stead 220 | `stead220` | **floorplans/stacks, not units** (penthouse plans are real units); no sqft | ❌ not published | ⚠️ hardly any — an active plan says "Available now" (recorded as available now), now and then a date (kept), and the penthouses "Contact for availability" (nothing recorded) | The page is a **1–5 day delayed copy** of the building's price list; each price carries the day the building last edited it (`sourceUpdatedAt`). "Contact for Pricing" and switched-off plans → `alsoListed` (with the price they last carried). Live and per-floor prices exist only behind `/api/`, which the site's `robots.txt` disallows — the tracker does not fetch it. Real per-unit inventory is in RentCafe behind a bot wall. Whatever the bar across the top of the page says is recorded as a notice (“6 WEEKS FREE on select apartments”, 23 Nov 2026), unless it is only an invitation (“Now leasing in Fulton Market”, 15 Nov), which is logged and left out. |
+| The Sinclair | `sightmap` | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease: the lease length the feed's flat pricing quotes (the site prints none beside the price). The site calls it the lowest possible rent and says the move-in date and lease length change the cost; it gives prices by lease length and move-in date only in its application portal, so there is no table to show | ✅ date per unit | Read from the SightMap feed behind the building's floor-plans page (bozzuto.com). Rent is base rent. Required monthly charges: the utility bundle, which the feed prices ($120–$220), as `monthlyFees`; electricity billed by a third party and renter's insurance, which it does not, named in `monthlyFeesUnpriced`. |
+| Exhibit on Superior | `sightmap` + the building's Fees page | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease, the building's standard term; shorter leases are quoted case by case by the leasing office and not published | ✅ date per unit | Rent is base rent. The feed lists no monthly charges, so each run also reads the building's Fees page: a Utility & Service Amenity fee ($95–$195 by floor plan) and Zentro internet ($75–$95, no opt-out) are required, and recorded per floor plan as `monthlyFees` ($170–$290 together). That table is used only when every row adds up; otherwise the apartments stay at base rent and the page says the charges are missing. ComEd electricity and renter's insurance are extra. The building's floor “4M” (apartments 04M01–04M04) is where a fifth floor would be: the table shows it as 4M, and the floor filter and the 3D view count it as floor 5 (`unitMapping.namedFloors`). |
 
 Each building's `publishes` block in `buildings.json` records these facts
 for the dashboard: an empty cell reads "the site does not publish this"
 only where the site really does not; otherwise it reads "not recorded in
-this snapshot" (an older snapshot, or a detail request that failed).
+this snapshot" (an older snapshot, or a detail request that failed). Its
+`rentIsLowest` records a site that calls the rent it advertises for each
+apartment the lowest possible for it (The Sinclair): the rent for a given
+move-in date and lease length can be higher. The dashboard says so on the
+building's card, in a row's detail, in the building's table (in the title
+of each such rent and of the lease length it is quoted for), in the
+lease-start table (in the title of each such rent, and under the table),
+and on a “Cheapest” tile such a rent wins or names as the cheapest
+regular one; the phone alert says so after each such rent (after a drop
+to a price from a lease table, it names the advertised rent instead), and
+`brief.json` marks the building (`rentIsLowest: true`) and any such drop
+(`advertised: false`). Where a lease
+length is picked and the site's lease table prices it, the price shown is
+not the rent the claim is made of, so its title names the advertised rent
+instead.
+
+Whether a site makes that claim is for a person to judge, from its own
+words: `lowestPossibleSentences` records the sentences of its small print
+that speak of the lowest possible rent, as a person last read them there.
+`rentIsLowest` is set only with such a sentence recorded, and sentences are
+recorded only for a SightMap building, at most 20 (the most a run reads
+from a site), each one sentence with the claim's words as a run reads it:
+loading `buildings.json` refuses any other, and says why, as no run would
+ever read it or see the claim go. Nothing reads what a sentence means:
+with the site's sentence recorded, the flag taken out while the site still
+makes the claim, or left in where the sentence recorded denies it, is not
+seen. Whether a sentence makes the claim, and so whether the flag is set,
+is for the person who records it.
+Each SightMap run reads its feed's small print (the calculator, map and
+pricing disclaimers and any unit disclaimers; not its fees' own notes nor
+its pictures' captions), as a page shows it (not its comments, scripts,
+styles or struck-out text, though words a style hides are still read; and
+each paragraph as one, however its lines are wrapped), for the first 20
+different sentences with the claim's words in them: "lowest possible", or "least",
+"minimum" or "cheapest possible", run together or set apart by spaces,
+hyphens, commas, brackets or quotation marks, with up to three words
+between, figures and signs among them ("lowest rent possible", "lowest
+12-month rent possible"), whatever the sentence says of them, a denial
+included. A sentence that points back ("It is the lowest possible.") is
+read with the one before it. Each is read whole, up to 2,000 characters; a
+longer one is read to there, cut at a word. The run records them in its
+snapshot (`observed.lowestPossibleSentences`, and any it cut short in
+`observed.cutSentences`). Where one recorded is gone or
+another is new, the building's page, its card and `brief.json` carry a
+data warning that quotes every one and says what the dashboard says, and
+the run's summary lists it (each sentence set as code, as it is written),
+for a person to check the site and bring
+`lowestPossibleSentences` (and `rentIsLowest`, if the claim has changed)
+into line. Sentences are compared word for word, whatever their case,
+spacing, quotation marks, closing stop (a sentence's own "…" among them)
+or figures (a date or an amount may change from day to day); one the run
+cut short matches one that starts with its words, and the warning quotes
+it as far as it was read, with "…" after it. So any rewording of one of
+the first 20 different sentences with the claim's words, in its first 2,000
+characters, raises the warning, whatever it means; a sentence after the
+20th, or a claim made in other words ("lowest available", "starting
+price"), is not seen. The warning is worked out
+against `buildings.json` each time the data is compiled, so it goes as
+soon as the two agree, whichever is brought into line.
+`scraper/src/adapters/smallPrint.ts` sets out how the small print is
+read, and `scraper/test/small-print.test.ts` the texts it is held to; a
+test holds each captured feed to the config.
 
 The stack→facade maps in `buildings.json` are placeholder quadrant guesses
-until refined per building (`unitMapping.stacks`), except 1225 which also
-has a SightMap-derived `data/unitmaps/` sidecar (exact positions for every
-unit the site has listed since August).
+until refined per building (`unitMapping.stacks`). The three SightMap
+buildings do not need them: `data/unitmaps/<id>.json` places every
+apartment of the building, listed or not, from the floor map SightMap
+draws for it — its floor (counted by storey, so Exhibit's “4M” is the
+fifth) and the middle of the outer wall its windows are on, with the way
+that wall faces. That is its longest outer wall, not counting any stretch
+the floors above stand over (a garage, ramp or core beyond it; such a
+wall is taken only when the apartment has no other), and of two about as
+long, the one on the building's edge. The refresh job rewrites these
+files each day (`npm run unitmap`); a map whose labels cannot be matched
+to the feed's apartment numbers in one consistent way is not written, and
+the file stays as it was. Where
+the day's listings fit two spellings of the labels (The Sinclair's map
+writes “213” for apartment 0213; on a day it lists nothing below floor 10
+both “213” and “0213” fit), the file keeps the spelling it had, so that
+its apartment numbers do not change with what happens to be listed, and
+`check.undecided` says so.
 
 **Price history is sacred.** `data/snapshots/` is append-only. Never delete,
 rewrite, squash, or rebase those files away. Failed scrapes are recorded as
@@ -263,7 +360,12 @@ rewrite, squash, or rebase those files away. Failed scrapes are recorded as
    `npm run refresh -- --capture` from a network that can reach the sites).
    Raw HTML/JSON payloads land in `scraper/fixtures/<building-id>/`; a
    re-capture replaces the previous one (older captures worth keeping as
-   regression cases live under `scraper/fixtures/legacy-2026-09/`).
+   regression cases live under `scraper/fixtures/legacy-2026-09/`). A
+   SightMap building's floor map (the GeoJSON file its feed names, which a
+   scrape does not fetch) is added to the manifest by hand; a re-capture
+   keeps that entry while the feed it records still names the map, and
+   otherwise leaves it out of the manifest and says so in the run's log, so
+   that the tests never check a map the feed no longer draws.
 2. Write an adapter in `scraper/src/adapters/` against those fixtures
    (`npm run refresh -- --fixtures` + tests to iterate offline), register it
    in `adapters/index.ts`, and point the building's `"adapter"` field at it.

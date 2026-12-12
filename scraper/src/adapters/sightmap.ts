@@ -2,14 +2,27 @@ import { parseLeaseTermMonths } from "../../../shared/src/parse";
 import { chicagoDate, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, LeaseTermPrice, UnitListing } from "../../../shared/src/types";
 import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
+import { siteDisagreements } from "../observed";
+import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
+import { readSmallPrint, type SmallPrintReading } from "./smallPrint";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
 
 /**
  * SightMap (Engrain) — the interactive floorplate map many leasing sites
  * embed. Its pricing API carries every available unit with real unit number,
  * price, sqft, availability date, and specials; a per-unit leasing API adds
- * the full lease-term price table. Used by 1225 Old Town.
+ * the full lease-term price table. Used by 1225 Old Town, The Sinclair and
+ * Exhibit on Superior.
+ *
+ * Two kinds of feed are read. 1225's prices every apartment for each lease
+ * length (revenue management), and the per-unit leasing API returns that
+ * table. The Sinclair's and Exhibit's price each apartment for one 12-month
+ * lease (flat pricing) and offer no other length, so there is no table to
+ * ask for. A building's own pages fill what its feed leaves out: 1225's
+ * floor-plan page (specials, "vacant since" dates; adapterOptions
+ * .marketingPageUrl) and Exhibit's fee page (the charges it requires every
+ * month; adapterOptions.feeTableUrl, read by ./feeTable).
  *
  * Every unit the API lists is recorded — at the price and lease term the site
  * itself headlines, with the whole lease-term table attached. Nothing is
@@ -138,13 +151,97 @@ export interface SightmapPayload {
     floors: { id: string; filter_short_label: string }[];
     floor_plans: SightmapPlan[];
     units: SightmapUnit[];
-    unit_map?: { url?: string };
+    /** The floor map: `geojson_url` draws every apartment (scraper/src/unitmap.ts); `url` is an older picture format. */
+    unit_map?: { url?: string; geojson_url?: string };
+    /**
+     * How the property prices its apartments. "revenue_management" (1225 Old
+     * Town): every apartment has its own price for each lease length, and the
+     * per-unit leasing API returns that table. "flat_pricing": ONE price per
+     * apartment, for the one lease length in flat_pricing_lease_term_months.
+     */
+    pricing_strategy?: string | null;
+    /** With flat pricing: the lease length (months) every price is quoted for. */
+    flat_pricing_lease_term_months?: number | null;
+    /**
+     * show_term_selector false: the site shows no lease-length picker. (The
+     * Sinclair's site still says the lease length and move-in date change the
+     * cost, and prices them only in its application portal.)
+     */
+    leasing?: { show_term_selector?: boolean | null } | null;
+    /** The cost calculator's small print. */
+    calculator_disclaimer?: string | null;
+    /** The property's pricing small print, where it has one. */
+    pricing_disclaimer?: {
+      pricing_disclaimer?: { short_description?: string | null; long_description?: string | null } | null;
+    } | null;
+    /** The map's own small print (Exhibit's: "Pricing, deposits, square footage … may vary."). */
+    disclaimer?: string | null;
+    disclaimer_short?: string | null;
+    /** Small print for particular apartments: null in every feed seen so far, so read for any text it holds. */
+    unit_disclaimers?: unknown;
   };
+}
+
+/** The parts of a feed that hold its small print. */
+type SmallPrint = Pick<
+  SightmapPayload["data"],
+  "calculator_disclaimer" | "pricing_disclaimer" | "disclaimer" | "disclaimer_short" | "unit_disclaimers"
+>;
+
+/**
+ * The feed's small print that is read for what it says of the rents: its
+ * calculator and map disclaimers (calculator_disclaimer, disclaimer,
+ * disclaimer_short), its pricing disclaimer (long and short) and any unit
+ * disclaimers. Not its fees' own notes (expenses.*.disclaimer, a unit's
+ * static_expenses: "Price varies based on pet type") nor its pictures'
+ * captions (image_alteration_disclaimer): they speak of a fee or a picture,
+ * not of the rent.
+ */
+function smallPrintTexts(data: SmallPrint): string[] {
+  const print = data.pricing_disclaimer?.pricing_disclaimer;
+  const texts: string[] = [];
+  const collect = (value: unknown, depth: number): void => {
+    if (typeof value === "string") texts.push(value);
+    else if (depth > 0 && Array.isArray(value)) for (const v of value) collect(v, depth - 1);
+    else if (depth > 0 && value !== null && typeof value === "object") for (const v of Object.values(value)) collect(v, depth - 1);
+  };
+  for (const text of [data.calculator_disclaimer, data.disclaimer, data.disclaimer_short, print?.long_description, print?.short_description]) {
+    collect(text, 0);
+  }
+  collect(data.unit_disclaimers, 3);
+  return texts;
+}
+
+/**
+ * The sentences of the feed's small print that speak of the lowest possible
+ * rent, as The Sinclair's does, and which of them the run cut short
+ * (readSmallPrint). The building's config records the ones a person last
+ * read (publishes.lowestPossibleSentences), and whether the dashboard
+ * repeats the claim (publishes.rentIsLowest, whose doc says where); each run
+ * records the ones its feed has (BuildingSnapshot.observed), and the
+ * building's page and the run's summary say where the two differ, quoting
+ * them.
+ */
+export function feedSmallPrint(data: SmallPrint): SmallPrintReading {
+  return readSmallPrint(smallPrintTexts(data));
+}
+
+/**
+ * The lease length a flat-pricing feed quotes every apartment's price for —
+ * null unless the feed says it prices that way and names a plausible length.
+ * The site does not print this length next to each price (its feed has
+ * show_lease_term_with_flat_pricing off), but the feed's own setting is what
+ * the price applies to, so it is recorded rather than left as "unknown".
+ */
+export function flatLeaseTerm(data: Pick<SightmapPayload["data"], "pricing_strategy" | "flat_pricing_lease_term_months">): number | null {
+  if (data.pricing_strategy !== "flat_pricing") return null;
+  const months = data.flat_pricing_lease_term_months;
+  return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= 36 ? months : null;
 }
 
 /** Plan names are sometimes serialized JSON junk — clean or fall back. */
 export function cleanPlanName(
-  plan: { name: string; bedroom_count: number },
+  plan: { name: string; bedroom_count: number; filter_label?: string | null },
 ): string {
   let name = plan.name?.trim() ?? "";
   if (name.startsWith("{")) {
@@ -156,7 +253,16 @@ export function cleanPlanName(
     }
   }
   name = name.replace(/\s+/g, " ").trim();
-  if (name.length === 0 || name.length > 40) {
+  // A leasing office's note on where a plan's photos come from is not part
+  // of its name: Exhibit's "2 bedroom 2 bathroom (pics of 2801)".
+  name = name.replace(/\s*\((?:pics?|photos?)\b[^)]*\)/gi, "").trim();
+  // An all-lowercase internal code is no name to show (Exhibit's "ex2bd05a",
+  // "excnv03c"); nor is an empty or very long one. The feed's own label for
+  // the plan ("2Bd/1Ba", "Junior Convertible") stands in, else the bed count.
+  const internalCode = /^[a-z]{2,}\d[a-z\d]{2,}$/.test(name);
+  if (name.length === 0 || name.length > 40 || internalCode) {
+    const label = plan.filter_label?.replace(/\s+/g, " ").trim() ?? "";
+    if (label.length > 0 && label.length <= 40) return label;
     return plan.bedroom_count === 0 ? "Studio" : `${plan.bedroom_count} BR`;
   }
   return name;
@@ -431,11 +537,37 @@ export function parseMarketingPage(html: string): MarketingExtras {
   return { notices, vacantSince, recognised };
 }
 
+/**
+ * The building's own floor-plan page, read for its specials and "vacant
+ * since" dates — only where adapterOptions.marketingPageUrl names one. The
+ * reader understands one kind of page (a Jonah Digital floor-plan page, as on
+ * 1225 Old Town's site); other SightMap buildings' websites are built
+ * differently, and guessing a ".../floorplans/" page there would fetch a 404
+ * and put "the building's own website could not be read" on a building whose
+ * website was never meant to be read. A value that is not an https URL is a
+ * configuration error, said as one.
+ */
+export function marketingPageUrl(building: BuildingConfig): string | null {
+  const value = building.adapterOptions?.["marketingPageUrl"];
+  if (value === undefined) return null;
+  let url: URL | null = null;
+  try {
+    url = typeof value === "string" ? new URL(value) : null;
+  } catch {
+    url = null;
+  }
+  if (!url || url.protocol !== "https:") {
+    throw new Error(`${building.id}: adapterOptions.marketingPageUrl must be an https URL`);
+  }
+  return url.href;
+}
+
 async function fetchMarketingExtras(
   building: BuildingConfig,
   ctx: AdapterContext,
 ): Promise<MarketingExtras | null> {
-  const pageUrl = new URL("floorplans/", building.url).href;
+  const pageUrl = marketingPageUrl(building);
+  if (pageUrl === null) return null;
   try {
     const res = await ctx.fetch(pageUrl);
     if (!res.ok) {
@@ -496,7 +628,7 @@ function bedroomCount(v: unknown): number | null {
 }
 
 /** The unit's name: unit_number, else one of its other spellings. */
-function unitName(u: SightmapUnit): string | null {
+export function unitName(u: SightmapUnit): string | null {
   for (const v of [u.unit_number, u.label, u.display_unit_number]) {
     if (typeof v !== "string" && typeof v !== "number") continue;
     const name = String(v).replace(/^(apt|unit|#)\.?\s*/i, "").trim();
@@ -507,6 +639,7 @@ function unitName(u: SightmapUnit): string | null {
 
 export const sightmap: Adapter = {
   id: "sightmap",
+  readsSmallPrint: true,
   async scrape(building, ctx) {
     const payload = await fetchSightmapPayload(building, ctx);
     const data = payload?.data;
@@ -515,9 +648,36 @@ export const sightmap: Adapter = {
     }
     const plans = new Map(data.floor_plans.map((p) => [p.id, p]));
     const today = chicagoDate(ctx.now?.() ?? new Date());
+    // The dashboard words a rent the site calls its lowest possible from the
+    // config. The small print's sentences on it are recorded with the run;
+    // the building's page and the run's summary say where they and the
+    // config differ, worked out against the config whenever they are made.
+    const reading = feedSmallPrint(data);
+    const observed = { lowestPossibleSentences: reading.sentences, ...(reading.cut.length > 0 ? { cutSentences: reading.cut } : {}) };
+    ctx.reportObserved?.(observed);
+    for (const text of siteDisagreements(observed, building.publishes)) ctx.log(text);
 
     const extras = await fetchMarketingExtras(building, ctx);
     for (const notice of extras?.notices ?? []) ctx.reportNotice?.(notice);
+    // The building's own table of required monthly charges, for a feed that
+    // lists none (null when the config names no such page, or it was not read).
+    const feeRows = await fetchFeeTable(building, ctx);
+    /** Plans the fee page has no row for → the units listed under each. */
+    const feeUnmatched = new Map<string, string[]>();
+    /** Units whose feed figure for the charges differs from the fee page's. */
+    const feeDisagree: string[] = [];
+
+    // A flat-pricing feed with no lease-length picker answers every unit's
+    // lease-table request with one row whose lease length is empty — the
+    // headline price again — so the table is not asked for at all. A
+    // flat-pricing feed that does show a picker is asked, like any other.
+    const flatTerm = flatLeaseTerm(data);
+    const noTermChoice = flatTerm !== null && data.leasing?.show_term_selector === false;
+    if (noTermChoice) {
+      ctx.log(
+        `the feed prices each apartment for one ${flatTerm}-month lease (flat pricing) and shows no lease-length picker — no per-unit lease tables to ask for`,
+      );
+    }
 
     const listings: UnitListing[] = [];
     let withTerms = 0;
@@ -574,10 +734,11 @@ export const sightmap: Adapter = {
 
       // The lease-term table is quoted for the unit's own earliest move-in
       // day — the feed's date for it; asking without a date returns nothing
-      // for units not yet vacant.
-      const term = parseLeaseTermMonths(u.display_lease_term);
+      // for units not yet vacant. The unit's own lease length wins over the
+      // feed-wide flat-pricing one.
+      const term = parseLeaseTermMonths(u.display_lease_term) ?? flatTerm;
       let table: LeaseTable | null = null;
-      if (!leaseApiRefused) {
+      if (!noTermChoice && !leaseApiRefused) {
         await ctx.pause?.(250);
         try {
           table = await fetchLeaseTable({ ...u, unit_number: unitNumber }, availableOn ?? availableDate, ctx);
@@ -601,17 +762,44 @@ export const sightmap: Adapter = {
       const applyUrl = term !== null ? table?.applyUrls.get(term) : undefined;
 
       const fees = u.total_additional_expenses;
-      const monthlyFees =
+      const feedFees =
         Array.isArray(fees) &&
         fees.length === 2 &&
         fees.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0) &&
         fees[1] > 0
           ? { min: Math.min(fees[0], fees[1]), max: Math.max(fees[0], fees[1]) }
           : undefined;
+      // Where the config names a fee page, its row for the plan is the
+      // source: the page is configured because it holds every required
+      // charge. The feed's own figure stands only for a plan the page has no
+      // row for; with neither, the building's page says the charges are
+      // missing. The two are never added together.
+      let monthlyFees = feedFees;
+      if (feeRows) {
+        const fromPage = feesForPlan(feeRows, plan);
+        if (fromPage) {
+          if (feedFees && (feedFees.min !== fromPage.min || feedFees.max !== fromPage.max)) {
+            feeDisagree.push(
+              `#${unitNumber} (feed $${feedFees.min}–$${feedFees.max}, fee page $${fromPage.min}–$${fromPage.max})`,
+            );
+          }
+          monthlyFees = fromPage;
+        } else if (!feedFees) {
+          const label = plan.filter_label?.trim() || cleanPlanName(plan);
+          feeUnmatched.set(label, [...(feeUnmatched.get(label) ?? []), unitNumber]);
+        }
+      }
       const unpriced = unpricedMonthlyCharges(u);
-      // "Convertible" plans are filed as studios by the site; keep the label.
-      const planType = /convertible/i.test(`${plan.filter_label ?? ""} ${plan.name}`)
-        ? "Convertible"
+      // "Convertible" plans are filed as studios by the site; keep the label,
+      // and the junior kind as such: Exhibit files its smaller convertibles
+      // under "Junior Convertible", a plan of their own with a lower fee on
+      // its Fees page than its one "Convertible". (1225's "bhre1.1
+      // Convertible" is a plain one.)
+      const kindText = `${plan.filter_label ?? ""} ${plan.name}`;
+      const planType = /convertible/i.test(kindText)
+        ? /\b(?:junior|jr\.?)\s*convertible/i.test(kindText)
+          ? "Junior Convertible"
+          : "Convertible"
         : undefined;
       const since = availableNow ? extras?.vacantSince.get(u.id) : undefined;
       const baths = typeof plan.bathroom_count === "number" && plan.bathroom_count > 0 ? plan.bathroom_count : null;
@@ -642,6 +830,18 @@ export const sightmap: Adapter = {
     if (data.units.length > 0 && unnamed === data.units.length) {
       throw new Error(
         `the SightMap API lists ${data.units.length} units but none carries a unit number — its format may have changed`,
+      );
+    }
+    if (feeUnmatched.size > 0) {
+      const missing = [...feeUnmatched].map(([label, units]) => ({ label, units }));
+      ctx.log(
+        `fee page: no row for ${missing.map((p) => `“${p.label}”`).join(", ")} — those apartments are shown at base rent only`,
+      );
+      ctx.reportGap?.(feeTableUnmatchedGap(missing));
+    }
+    if (feeDisagree.length > 0) {
+      ctx.log(
+        `the fee page and the feed disagree on the monthly charges for ${feeDisagree.join(", ")} — the fee page's figure is shown`,
       );
     }
     const unique = dedupeListings(listings);

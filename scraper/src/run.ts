@@ -15,10 +15,11 @@ import {
   type Snapshot,
   type UnitListing,
 } from "../../shared/src/types";
-import { resolveAdapter } from "./adapters/index";
+import { adapters, resolveAdapter } from "./adapters/index";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./adapters/types";
 import { makeFixtureFetch, makeRecorder } from "./fixtures";
 import { httpFetch, sleep } from "./http";
+import { recordedSmallPrintProblems, siteDisagreements, type Observed } from "./observed";
 
 export interface RefreshOptions {
   fixtures: boolean;
@@ -33,12 +34,21 @@ const STABILITY_RECHECK_MS = 75_000;
 /** How many of the newest snapshot files to search for a building's last ok run. */
 const PREVIOUS_LOOKBACK_FILES = 12;
 
+/**
+ * buildings.json, checked: its schema (BuildingsConfigSchema), and the small
+ * print it records for each building against what a run can read of it
+ * (recordedSmallPrintProblems in ./observed.ts), so a sentence no run could
+ * read is refused where it is written, not warned of on every run.
+ */
 export function loadConfig(root: string): BuildingsConfig {
   const path = join(root, "buildings.json");
   if (!existsSync(path)) {
     throw new Error(`buildings.json not found at ${path} — run from the repo root`);
   }
-  return BuildingsConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const config = BuildingsConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const problems = config.buildings.flatMap((b) => recordedSmallPrintProblems(b, adapters[b.adapter]?.readsSmallPrint === true));
+  if (problems.length > 0) throw new Error(`buildings.json: ${problems.join("; ")}`);
+  return config;
 }
 
 export type ScrapeResult = Omit<BuildingSnapshot, "buildingId">;
@@ -118,6 +128,7 @@ export async function scrapeOne(
   const alsoListed: AlsoListed[] = [];
   const notices: string[] = [];
   const gaps: string[] = [];
+  let observed: Observed | undefined;
   // What was actually requested, so a snapshot says where its numbers came from.
   const requested: string[] = [];
   const baseFetch = opts.fixtures ? makeFixtureFetch(fixtureDir) : httpFetch;
@@ -143,6 +154,9 @@ export async function scrapeOne(
     reportGap: (text) => {
       if (!gaps.includes(text)) gaps.push(text);
     },
+    reportObserved: (facts) => {
+      observed = { ...observed, ...facts };
+    },
   };
   console.log(`Scraping ${building.name} (${adapter.id})...`);
   try {
@@ -160,6 +174,7 @@ export async function scrapeOne(
       alsoListed: clean.alsoListed,
       ...(notices.length > 0 ? { notices } : {}),
       ...(gaps.length > 0 ? { gaps } : {}),
+      ...(observed ? { observed } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -173,7 +188,7 @@ export async function scrapeOne(
       units: [],
     };
   } finally {
-    recorder?.flush();
+    for (const line of recorder?.flush() ?? []) console.warn(`  [${building.id}] WARNING: ${line}`);
   }
 }
 
@@ -299,14 +314,41 @@ export function flagGroupOutages(
       e.error = `all ${members.length} "${group}" pages listed nothing in the same run — the site's availability feed is probably down (one empty tower alone would be recorded as fully leased)`;
       delete e.notices;
       delete e.gaps;
+      delete e.observed;
       flagged.push(e.buildingId);
     }
   }
   return flagged;
 }
 
-/** What one run achieved, for the CI summary page and the workflow's health check. */
-export function describeRun(snap: Snapshot): {
+/**
+ * Words as a Markdown code span, shown as they are written: no link,
+ * address, picture, tag, emphasis, maths, emoji or mention in them works.
+ * Its fence is one backtick more than the longest run of them in the words,
+ * and a space pads the words where they start or end with a backtick or a
+ * space (Markdown takes one off each end again). Each run of space in them,
+ * a line break among them, is one space: after a line break, the words could
+ * start a list, a heading or a quotation of their own, and break the span.
+ */
+function codeSpan(words: string): string {
+  const flat = words.replace(/\s+/g, " ");
+  let longest = 0;
+  for (const run of flat.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
+  const fence = "`".repeat(longest + 1);
+  const pad = /^[ `]|[ `]$/.test(flat) ? " " : "";
+  return `${fence}${pad}${flat}${pad}${fence}`;
+}
+
+/**
+ * What one run achieved, for the CI summary page and the workflow's health
+ * check. `buildings` is the config the run read (buildings.json): where a
+ * site, as read this run, disagrees with it, the summary says so, quoting
+ * the site's words and the config's each as code (codeSpan).
+ */
+export function describeRun(
+  snap: Snapshot,
+  buildings: readonly Pick<BuildingConfig, "id" | "publishes">[],
+): {
   ok: number;
   total: number;
   /** Ids of the buildings that could not be read. */
@@ -317,11 +359,25 @@ export function describeRun(snap: Snapshot): {
   const failed = snap.buildings.filter((b) => b.status !== "ok").map((b) => b.buildingId);
   const cell = (text: string): string =>
     text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim().slice(0, 300);
+  // The tracker's own words, as text: each mark that would work in Markdown escaped.
+  const asText = (text: string): string => text.replace(/\s+/g, " ").replace(/[\\`*_{}[\]()#+!|<>~]/g, (c) => `\\${c}`);
   const rows = snap.buildings.map((b) =>
     b.status === "ok"
       ? `| ${b.buildingId} | ok | ${b.units.length} listed${b.alsoListed?.length ? `, ${b.alsoListed.length} without a price` : ""} | ${b.source.requests ?? "?"} |`
       : `| ${b.buildingId} | ${b.blocked ? "refused by the site" : "FAILED"} | ${cell(b.error ?? "unknown error")} | ${b.source.requests ?? "?"} |`,
   );
+  // Where a site differs from buildings.json: the warning's words as text, and each sentence it quotes, the site's or
+  // the config's, as code, so it shows as written and nothing in it works in the summary. Each quote is held out by
+  // its place among them (between two NULs, which nothing escapes) while the words around it are escaped.
+  const mismatched = snap.buildings.flatMap((b) => {
+    if (b.status !== "ok") return [];
+    const quotes: string[] = [];
+    const held = (sentence: string): string => `\u0000${quotes.push(sentence) - 1}\u0000`;
+    return siteDisagreements(b.observed, buildings.find((c) => c.id === b.buildingId)?.publishes, held).map((text) => {
+      const quoted = asText(text).replace(/\u0000(\d+)\u0000/g, (_, i: string) => `“${codeSpan(quotes[Number(i)]!)}”`);
+      return `- ${b.buildingId}: ${quoted}`;
+    });
+  });
   const markdown = [
     `### Scrape ${snap.timestamp}: ${okCount}/${snap.buildings.length} buildings ok`,
     "",
@@ -329,6 +385,14 @@ export function describeRun(snap: Snapshot): {
     "| --- | --- | --- | --- |",
     ...rows,
     "",
+    ...(mismatched.length > 0
+      ? [
+          "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):",
+          "",
+          ...mismatched,
+          "",
+        ]
+      : []),
     "",
   ].join("\n");
   return { ok: okCount, total: snap.buildings.length, failed, markdown };

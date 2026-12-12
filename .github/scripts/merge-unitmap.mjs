@@ -9,18 +9,18 @@
 //   landed  what is on the branch now — the result is written back to this file
 //   mine    what this run wrote
 //
-// A unit map is not regenerated each run: it accumulates. A unit's position
-// can only be learned while that unit is listed, so every run keeps the
-// positions it was handed and adds what it saw (scraper/src/unitmap.ts). Two
-// runs that overlap have each added to the same starting file, and the
-// result has to hold what both learned:
+// Every run writes the whole map anew, from the building's own floor map on
+// SightMap (scraper/src/unitmap.ts), so two runs that overlap have nearly
+// always written the same positions. Where that floor map changed between
+// them, the result keeps what each side changed from the file both started
+// from:
 //
 //   - a unit only one side added or changed: that side's entry;
 //   - a unit both changed: this run's (it is the later capture);
-//   - a unit one side removed and the other left alone: removed — no run
-//     does that, so it was done on purpose;
+//   - a unit one side removed and the other left alone: removed — the floor
+//     map no longer draws it;
 //   - everything else in the file (when and from what it was captured, the
-//     fit): this run's.
+//     check of its labels): this run's.
 //
 // Where the two cannot be merged — one of them is not a readable unit map,
 // they are for different buildings, or in different versions of the format —

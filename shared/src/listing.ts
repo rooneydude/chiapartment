@@ -43,10 +43,35 @@ export function leaseTermTable(u: Priced): LeaseTermPrice[] {
  * price for that length. Never interpolates.
  */
 export function priceAtTerm(u: Priced, months: number): number | null {
+  return priceRangeAtTerm(u, months)?.price ?? null;
+}
+
+/**
+ * priceAtTerm's price as the site gives it. Where it is the advertised rent
+ * itself (the advertised length, which the lease table does not price on
+ * its own), an advertised range (`priceMax`) is kept, as it is where no
+ * length is chosen; a price from the lease table is one figure.
+ */
+export function priceRangeAtTerm(
+  u: Priced & Pick<UnitListing, "priceMax">,
+  months: number,
+): { price: number; priceMax?: number } | null {
   const hit = u.leaseTerms?.find((t) => t.months === months);
-  if (hit) return hit.price;
-  if (u.leaseTermMonths === months) return u.price;
+  if (hit) return { price: hit.price };
+  if (u.leaseTermMonths === months) return u.priceMax !== undefined ? { price: u.price, priceMax: u.priceMax } : { price: u.price };
   return null;
+}
+
+/**
+ * Is `price`, quoted for a lease of `months` months (or for none: null and
+ * undefined alike), the rent the site advertises for the apartment, its
+ * `price` at the length it quotes that for? A price from its lease table at
+ * another length is not, nor one at the advertised length that the table
+ * prices otherwise. What a site says of its advertised rent
+ * (publishes.rentIsLowest) is said of no other price.
+ */
+export function isAdvertisedRent(u: Pick<UnitListing, "price" | "leaseTermMonths">, price: number, months: number | null | undefined): boolean {
+  return price === u.price && (months ?? null) === (u.leaseTermMonths ?? null);
 }
 
 /** Cheapest row of the lease-term table (shortest term wins ties), or null. */

@@ -18,6 +18,7 @@ import {
   dateTime,
   isStale,
   longDate,
+  LOWEST_POSSIBLE_RENT,
   money,
   moveIn,
   priceLabel,
@@ -40,6 +41,8 @@ interface Best {
   name: string;
   id: string;
   asOf: string;
+  /** The building's site calls the rent it advertises for each apartment the lowest possible for it. */
+  lowest: boolean;
 }
 
 export default function Dashboard() {
@@ -145,7 +148,13 @@ export default function Dashboard() {
         if (u.beds !== beds) continue;
         if (regularOnly && isJunior(u)) continue;
         if (!best || u.price < best.unit.price) {
-          best = { unit: u, name: building.name, id: building.id, asOf: history.latest.timestamp };
+          best = {
+            unit: u,
+            name: building.name,
+            id: building.id,
+            asOf: history.latest.timestamp,
+            lowest: building.publishes?.rentIsLowest === true,
+          };
         }
       }
     }
@@ -291,14 +300,24 @@ export default function Dashboard() {
                 {u.planType ? `${u.planType} · ` : ""}
                 {best.name}
                 {u.unitNumber ? ` #${u.unitNumber}` : ""}
+                {best.lowest ? (
+                  <span title={LOWEST_POSSIBLE_RENT}>
+                    {" "}
+                    · the site’s lowest possible rent for it
+                  </span>
+                ) : null}
                 {mi.kind === "now" ? " · move-in now" : mi.kind === "future" ? ` · move-in ${mi.label}` : ""}
                 {atCompare !== null ? ` · ${compareTerm}-mo ${money(atCompare)}` : ""}
                 {beds === 2 ? ` · ${money(Math.round(u.price / 2))}/person` : ""}
-                {regular
-                  ? ` · regular ${bedsLabel(beds)} from ${money(regular.unit.price)} (${regular.name}${
+                {regular ? (
+                  <>
+                    {` · regular ${bedsLabel(beds)} from ${money(regular.unit.price)} (${regular.name}${
                       regular.unit.unitNumber ? ` #${regular.unit.unitNumber}` : ""
-                    })`
-                  : ""}
+                    }`}
+                    {regular.lowest ? <span title={LOWEST_POSSIBLE_RENT}>, the site’s lowest possible rent for it</span> : null}
+                    )
+                  </>
+                ) : null}
               </span>
             </Link>
           );
@@ -468,8 +487,13 @@ export default function Dashboard() {
                 {nextFuture ? ` · next ${nextFuture.label}` : ""}
                 {undated > 0 && undated < units.length ? ` · ${undated} without a date` : ""}
                 {terms.length > 0
-                  ? ` · ${terms.length === 1 ? `${terms[0]}-mo` : `${terms[0]}–${terms[terms.length - 1]}-mo`} leases advertised`
+                  ? ` · rents quoted for ${terms.length === 1 ? `${terms[0]}-mo` : `${terms[0]}–${terms[terms.length - 1]}-mo`} leases`
                   : ""}
+                {building.publishes?.rentIsLowest ? (
+                  <span title="The site calls the rent it advertises for each apartment the lowest possible for it: the move-in date and the lease length change the monthly cost.">
+                    {terms.length > 0 ? ", each" : " · each advertised rent"} the site’s lowest possible
+                  </span>
+                ) : null}
               </div>
             )}
             <div className="badges">

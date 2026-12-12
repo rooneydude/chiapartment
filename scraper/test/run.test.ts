@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -125,9 +125,16 @@ describe("flagGroupOutages", () => {
   });
 
   it("turns 'every tower empty in one run' into scrape errors (the 2026-10-01 feed outage)", () => {
-    const results = [entry("otp-1", []), entry("otp-2", []), entry("otp-3", []), entry("leo", [])];
+    const results = [
+      { ...entry("otp-1", []), notices: ["One month free"], gaps: ["The fee guide refused the tracker."], observed: { lowestPossibleSentences: [] } },
+      entry("otp-2", []),
+      entry("otp-3", []),
+      entry("leo", []),
+    ];
     expect(flagGroupOutages(towers, results)).toEqual(["otp-1", "otp-2", "otp-3"]);
     expect(results.slice(0, 3).every((r) => r.status === "error" && /feed is probably down/.test(r.error!))).toBe(true);
+    // A failed run's readings go with it: none of them is shown as the site's.
+    for (const key of ["notices", "gaps", "observed"]) expect(results[0]).not.toHaveProperty(key);
     // A single small building with nothing listed is just an empty building.
     expect(results[3]).toMatchObject({ buildingId: "leo", status: "ok" });
   });
@@ -231,15 +238,66 @@ describe("fixture recorder", () => {
     const rec = makeRecorder(dir);
     rec.record("https://example.com/api/units", '{"a":1}', "application/json");
     rec.record("https://example.com/floorplans/", "<html></html>", "text/html");
-    rec.flush();
+    expect(rec.flush()).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "01-floorplans.html", "README.md", "manifest.json"]);
+  });
+
+  it("keeps the entries added to the manifest by hand, for files a capture never writes", () => {
+    const dir = join(ROOT, "fixtures-hand-added");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "00-old.json"), "{}");
+    writeFileSync(join(dir, "17-unit-map.geojson"), '{"type":"FeatureCollection","features":[]}');
+    const map = { match: "https://cdn.sightmap.com/assets/x.geojson", file: "17-unit-map.geojson", contentType: "application/json" };
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify([
+        { match: "https://example.com/api/units", file: "00-old.json", contentType: "application/json" },
+        map,
+        // a hand-added entry whose file is gone, and one a capture made: neither is kept
+        { match: "https://cdn.sightmap.com/assets/gone.geojson", file: "18-gone.geojson" },
+        { match: "https://example.com/old-floorplans/", file: "05-old-floorplans.html" },
+      ]),
+    );
+    const rec = makeRecorder(dir);
+    // The feed names its map as SightMap's does, with "/" written "\/".
+    const feed = '{"data":{"unit_map":{"geojson_url":"https:\\/\\/cdn.sightmap.com\\/assets\\/x.geojson"}}}';
+    rec.record("https://example.com/api/units", feed, "application/json");
+    expect(rec.flush()).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))).toEqual([
+      { match: "https://example.com/api/units", file: "00-api-units.json", contentType: "application/json" },
+      map,
+    ]);
+    expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "17-unit-map.geojson", "manifest.json"]);
+  });
+
+  it("leaves out an entry added by hand that the new capture no longer leads to, says so, and keeps its file", () => {
+    const dir = join(ROOT, "fixtures-moved-map");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "17-unit-map.geojson"), '{"type":"FeatureCollection","features":[]}');
+    writeFileSync(join(dir, "site-plan.geojson"), "{}");
+    const oldMap = { match: "https://cdn.sightmap.com/assets/old.geojson", file: "17-unit-map.geojson" };
+    const plan = { match: "https://example.com/site-plan?a=1&b=2", file: "site-plan.geojson" };
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify([oldMap, plan]));
+    const rec = makeRecorder(dir);
+    // The feed now names another map; a page links the plan, its "&" written "&amp;".
+    rec.record("https://example.com/api/units", '{"geojson_url":"https:\\/\\/cdn.sightmap.com\\/assets\\/new.geojson"}', "application/json");
+    rec.record("https://example.com/", '<a href="https://example.com/site-plan?a=1&amp;b=2">plan</a>', "text/html");
+    expect(rec.flush()).toEqual([
+      "the fixture 17-unit-map.geojson, added to the manifest by hand, is left out of it: nothing this capture recorded names its address (https://cdn.sightmap.com/assets/old.geojson) any more. The file is still there; fetch what the feed names now, and add it in its place.",
+    ]);
+    expect(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))).toEqual([
+      { match: "https://example.com/api/units", file: "00-api-units.json", contentType: "application/json" },
+      { match: "https://example.com/", file: "01-root.html", contentType: "text/html" },
+      plan,
+    ]);
+    expect(readdirSync(dir).sort()).toEqual(["00-api-units.json", "01-root.html", "17-unit-map.geojson", "manifest.json", "site-plan.geojson"]);
   });
 
   it("leaves an existing capture alone when nothing was recorded", () => {
     const dir = join(ROOT, "fixtures-untouched");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "00-old.json"), "{}");
-    makeRecorder(dir).flush();
+    expect(makeRecorder(dir).flush()).toEqual([]);
     expect(readdirSync(dir)).toEqual(["00-old.json"]);
   });
 });
@@ -254,7 +312,12 @@ describe("describeRun (the CI summary and health check)", () => {
   it("counts what worked and names what did not, refusals apart from failures", () => {
     const run = describeRun(
       snap([
-        { buildingId: "a", ...ok([unit("101", 2000)], { source: { adapter: "x", fetchedUrl: "https://a/", requests: 17 } }) },
+        {
+          buildingId: "a",
+          ...ok([unit("101", 2000)], { source: { adapter: "x", fetchedUrl: "https://a/", requests: 17 } }),
+          // Read as buildings.json records it: nothing to say.
+          observed: { lowestPossibleSentences: ["Rent shown is the lowest possible."] },
+        },
         {
           buildingId: "b",
           status: "error",
@@ -271,6 +334,7 @@ describe("describeRun (the CI summary and health check)", () => {
           units: [],
         },
       ]),
+      [{ id: "a", publishes: { rentIsLowest: true, lowestPossibleSentences: ["Rent shown is the lowest possible."] } }, { id: "b" }, { id: "c" }],
     );
     expect(run).toMatchObject({ ok: 1, total: 3, failed: ["b", "c"] });
     expect(run.markdown).toContain("### Scrape 2026-11-16T14:20:00Z: 1/3 buildings ok");
@@ -278,6 +342,75 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.markdown).toContain("| b | refused by the site |");
     // A pipe or line break in an error must not break the table.
     expect(run.markdown).toContain("| c | FAILED | no unit data \\| found on the page | ? |");
+    expect(run.markdown).not.toContain("disagrees with buildings.json");
+  });
+
+  it("lists under the table where a site's small print, as read this run, is not what the buildings.json it ran with records", () => {
+    const said = "Rent shown is the lowest possible.";
+    const run = describeRun(
+      snap([
+        { buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } },
+        { buildingId: "b", ...ok([unit("201", 3000)]), observed: { lowestPossibleSentences: [] } },
+        { buildingId: "c", ...ok([unit("301", 3000)]), observed: { lowestPossibleSentences: [said] } },
+        // A run that read nothing of it (a site whose reader does not read its small print).
+        { buildingId: "d", ...ok([unit("401", 3000)]) },
+      ]),
+      [
+        { id: "a" },
+        { id: "b", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+        { id: "c", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+        { id: "d", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+      ],
+    );
+    expect(run.markdown).toContain("| a | ok | 1 listed |");
+    // The tracker's words as text, each "(" and ")" escaped, so nothing in a line is taken for a link; the sentences it
+    // quotes as code.
+    expect(run.markdown).toContain(
+      "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n" +
+        "- a: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
+        "it says “`Rent shown is the lowest possible.`” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible \\(publishes.rentIsLowest is not set\\): " +
+        "check the site, then bring the settings into line.\n" +
+        "- b: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
+        "it no longer says “`Rent shown is the lowest possible.`” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it " +
+        "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.\n",
+    );
+    expect(run.markdown).not.toContain("- c:");
+    expect(run.markdown).not.toContain("- d:");
+  });
+
+  it("quotes the site's words and the config's in the summary as code: they show as written, and nothing in them works there", () => {
+    // A link, a picture, a tag, a table, emphasis, maths, an emoji, a web and an e-mail address, a mention, an entity
+    // and backticks: as text, each would work in the summary, or need escaping, and not all of them can be.
+    const said =
+      "See [the terms](https://example.com/t) ![x](y) <img src=x> | a | *lowest* possible_rent #1 ~~gone~~ {x} +1 \\ " +
+      "$1,500-$2,000 and $x$ :tada: www.example.com/terms leasing@example.com @someone &amp; ``` a `b` and \n more.";
+    const recorded = "Base Rent is the *lowest* possible: see www.example.com.";
+    const run = describeRun(snap([{ buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } }]), [
+      { id: "a", publishes: { rentIsLowest: true, lowestPossibleSentences: [recorded] } },
+    ]);
+    // Each in a code span whose fence is one backtick more than any run of them in it, each run of space in it, a line
+    // break among them, one space; the tracker's own words around them as text.
+    expect(run.markdown.split("\n").filter((line) => line.startsWith("- a: "))).toEqual([
+      "- a: The site's small print on the lowest possible rent is not what the tracker's settings record " +
+        "\\(buildings.json, publishes.lowestPossibleSentences\\): it no longer says “`" +
+        recorded +
+        "`”, and it now says “````" +
+        said.replace(/\s+/g, " ") +
+        "````” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it " +
+        "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.",
+    ]);
+    // Where one starts or ends with a backtick, a space keeps it apart from its fence (and Markdown takes it off).
+    const ticked = describeRun(
+      snap([
+        {
+          buildingId: "a",
+          ...ok([unit("101", 2000)]),
+          observed: { lowestPossibleSentences: ["`lowest possible` is shown", "Rent is the ``lowest`` possible `"] },
+        },
+      ]),
+      [{ id: "a" }],
+    );
+    expect(ticked.markdown).toContain("it says “`` `lowest possible` is shown ``” and “``` Rent is the ``lowest`` possible ` ```”.");
   });
 
   it("reports a run in which nothing could be read", () => {
@@ -285,6 +418,7 @@ describe("describeRun (the CI summary and health check)", () => {
       snap([
         { buildingId: "a", status: "error", error: "fetch failed", source: { adapter: "x", fetchedUrl: "https://a/" }, units: [] },
       ]),
+      [{ id: "a" }],
     );
     expect(run.ok).toBe(0);
     expect(run.failed).toEqual(["a"]);
@@ -352,6 +486,9 @@ describe("what a run records besides its units", () => {
         ctx.reportNotice?.("One month free");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
+        // What the site says is recorded as read — the last reading of a fact stands.
+        ctx.reportObserved?.({ lowestPossibleSentences: ["Rent shown is the lowest possible."] });
+        ctx.reportObserved?.({ lowestPossibleSentences: [] });
         return [unit("101", 2000)];
       },
     });
@@ -359,10 +496,12 @@ describe("what a run records besides its units", () => {
     expect(result.units).toHaveLength(1);
     expect(result.notices).toEqual(["One month free"]);
     expect(result.gaps).toEqual(["The building’s own website refused the tracker this run (HTTP 403)."]);
+    expect(result.observed).toEqual({ lowestPossibleSentences: [] });
 
     const quiet = await scrapeOne(ROOT, building, opts, { id: "fake", scrape: async () => [unit("101", 2000)] });
     expect(quiet).not.toHaveProperty("gaps");
     expect(quiet).not.toHaveProperty("notices");
+    expect(quiet).not.toHaveProperty("observed");
     expect(quiet.alsoListed).toEqual([]);
   });
 });

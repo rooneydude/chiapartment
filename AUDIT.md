@@ -1381,6 +1381,703 @@ in the browser:
   refreshes read nothing, 21 fewer days were left without a reading, and
   in no stretch were more days left without one than before.
 
+- **11 Dec 2026 — two more towers: The Sinclair and Exhibit on
+  Superior.** Asked to add a building, I looked for towers like the ones
+  already tracked, near Old Town and River North, studios to two-beds,
+  that publish their apartments in a form the tracker can read without
+  going round anything. Two publish through SightMap, the feed 1225 Old
+  Town is read from: The Sinclair, 1201 N LaSalle St (Gold Coast, 35
+  storeys), and Exhibit on Superior, 165 W Superior St (River North, 34).
+  Two others were looked at and left out. 868 N Wells and The Elizabeth
+  (Fulton Market) publish prices per floor plan only, with no apartment
+  numbers, and keep their apartments in a RentCafe portal; 868's listing
+  there answered with a bot challenge.
+
+  What the reader had to learn.
+
+  - Both feeds set one price per apartment for one lease length, 12
+    months ("flat pricing"), and offer no other. The reader asked the
+    per-apartment leasing service for two or three tables per apartment
+    and got back one empty row each time, and recorded no lease length.
+    It now takes the feed's lease length for every price (an apartment's
+    own still wins) and asks for no tables when there is no choice to
+    make; the run log says why, once. The building's own website is read
+    for specials and "vacant since" dates only where the config names
+    the page (1225 Old Town, unchanged); guessing a page on the other
+    sites would fetch a 404 and report a gap that is not one.
+  - The Sinclair's feed prices its utility bundle ($120–$220) and names
+    electricity and renter's insurance without an amount. Exhibit's
+    feed lists no charges at all, but its Fees page requires a utility
+    fee ($95–$195 by floor plan) and Zentro internet ($75–$95, no
+    opt-out). Each run reads that page and adds the two for the
+    apartment's floor plan ($170–$290), so Exhibit's rents are not
+    understated next to the others. The table is used only when every
+    row adds up; a changed page, a refusal or a failed request leaves
+    the apartments at base rent, and the building's page says the
+    charges are missing. A floor plan the page has no row for is named
+    the same way.
+  - Nothing is guessed about which side of these towers an apartment is
+    on: that comes from the floor map (next entry).
+
+  The reading. A live run of the whole refresh in a scratch copy of the
+  repository, at 12:12 UTC on 11 Dec, read all eight buildings. The
+  Sinclair listed 14 apartments: 2 studios ($2,412–$2,642), 9 one-beds
+  ($3,257–$4,345), 2 two-beds ($5,348–$6,748) and a three-bed penthouse
+  ($14,245); 10 could be moved into that day and the other four by 20
+  Dec. Exhibit listed 18: 3 studios ($2,350–$2,398), 3 one-beds
+  ($2,740–$2,830) and 12 two-beds ($3,420–$4,450); 7 could be moved into
+  that day, and 11 have dates from 6 Jan to 12 Mar 2027. Every price is
+  for 12 months; every apartment carries its building's required
+  charges.
+
+- **11 Dec 2026 — the 3D view places every apartment of the three
+  SightMap towers from the building's own floor map.** Until now a tower
+  stood on OpenStreetMap's outline, and an apartment's side came from a
+  table of guesses by stack: quadrant guesses for 1225, nothing yet for
+  the two new towers. OpenStreetMap draws The Sinclair and Exhibit as
+  one outline per lot, so The Sinclair stood as a 93 × 106 m slab and
+  Exhibit stood across its east wing.
+
+  What changed.
+
+  - Each of the three towers is drawn on the rectangle its apartments
+    fill on SightMap's floor plans. The rest of its lot stays in the
+    city as a base: 1225's podium up to its first apartments on the
+    fourth floor (15.6 m), Exhibit's east wing at 11.2 m (the top of its
+    second floor) and The Sinclair's lot at the skyline's 10 m default,
+    since OpenStreetMap gives it no height. Both of those were too low,
+    and drawn on the whole lot: the review below found garage podiums
+    under floor-6 pool decks, now drawn on their own outlines at 20.5 m.
+  - SightMap's floor map draws every apartment of the building, listed
+    or not, as an outline on its floor. Each run turns it into
+    `data/unitmaps/<id>.json`: every apartment's floor and the middle of
+    its outer wall, with the way that wall faces. Floors are counted by
+    storey up from the lowest numbered one, so Exhibit's "4M" is the
+    fifth (its label is kept). An outer wall is the part of an
+    apartment's outline that no other apartment on its floor stands in
+    front of, looked at every half metre; the longest stretch facing one
+    way, at least 1.5 m, is the one taken. The map is refused, and that
+    building's file left as it was, when its storeys cannot be counted
+    or a numbered floor is not where the count puts it, or when its
+    labels do not match the feed's apartment numbers by one rule for the
+    whole building ("as on the map", or padded to four digits for The
+    Sinclair, whose map prints "213" for "0213"). A listed apartment
+    that is not on the map is named in the file and in the run log.
+  - The view marks each apartment on the face of the drawn tower that
+    looks the way its outer wall does, and the selected apartment's
+    beacon, floor band and window view are taken from that mark. An
+    apartment in the base is drawn on the base, with its floor banded
+    round the base. One that the drawn outline cannot hold, or whose
+    wall looks a way no face does, says so instead of being forced onto
+    a face. Where the drawn face stands well in front of the apartment's
+    wall (1225's top floors step back about 30 m from its north face),
+    the label says how far.
+  - A fixture capture keeps the fixture entries added by hand (these
+    floor maps) instead of dropping them.
+
+  Checked. The maps rebuilt from the live feeds match the ones built
+  from the captured fixtures apartment for apartment: 1225, 250
+  apartments on floors 4–16; The Sinclair, 390 on 33 floors (2–35; its
+  sixth floor has none); Exhibit, 298 on 33 storeys (2–4, 4M, 6–34).
+  Every apartment listed that day is on its building's map (13, 14 and
+  18), and each one is marked on the face its wall looks out of.
+  Exhibit's 0205 and 0208 are in the east wing and are drawn on it.
+  Screenshots of the three towers, an apartment selected in each, were
+  looked at; the page logged no errors.
+
+  What is still approximate. Each tower is one box, full height, so an
+  apartment on a floor that steps back is marked on the face in front
+  of it, with the setback in its label. Buildings without a floor map
+  keep their stack guesses, labelled "side estimated".
+
+- **11 Dec 2026 — an independent review of the two new towers and the
+  floor-map 3D view, and its findings fixed.** Four reviewers each tried
+  to break one part (the data and its wording, the floor-map tool, the
+  3D layout, the outlines and bases), and for each part a second agent
+  tried to refute every finding. Of 20 findings, 18 held and all 18 are
+  fixed; 2 were refuted.
+
+  What changed.
+
+  - Walls onto a garage, car ramp or core counted as outer walls, since
+    SightMap's floor map draws only apartments. Twelve podium apartments
+    were marked on the wrong side: The Sinclair's 0203–0504 on the east
+    face, 12 m from their windows, and Exhibit's 0302, 0402, 04M02 and
+    0206. A wall that at least three floors above stand over is now used
+    only when an apartment has no other; of two outer walls about as
+    long, the one on the building's edge wins. Those 12 changed side on
+    the three live maps. One more apartment moved: 1225's 0426, still
+    facing west, is now marked at the middle of its main west wall. Its
+    old mark, the middle of both its west-facing stretches together, lay
+    2 m inside the apartment; the 2 m stretch that the floors above stand
+    over no longer counts. The mark moved 2.3 m, 1 m of it along the
+    wall. No other apartment changed.
+  - The Sinclair's and Exhibit's bases were the whole OpenStreetMap lot,
+    at 10 m and 11.2 m. Both are garage podiums under a sixth-floor pool
+    deck: each is now drawn on its own outline (`geometry.baseOutline`)
+    at 20.5 m, the sixth floor's floor in the floor model. Six of The
+    Sinclair's floor-2 marks had stood partly inside the old base, their
+    window views starting inside it. The floor filter's band wraps the
+    base on the floors that have apartments in it (Exhibit's 0205–0210),
+    the ground halo rings tower and base, and a base gets no rooftop
+    plant.
+  - Exhibit's floor "4M" (04M01–04M04, where a fifth floor would be) had
+    no floor in the table, sorted last, and vanished under any floor
+    filter. `unitMapping.namedFloors` maps it to storey 5: the table says
+    "4M", and the sort and filter count it as 5.
+  - The Sinclair's notes said it offers no choice of lease length and
+    quotes each price for a 12-month lease. The site says the rent shown
+    is the lowest possible and that the move-in date and lease length
+    change it, with other prices only in its application portal. The
+    notes now say that; the row detail and the card did not until the
+    next round (below). Exhibit's Junior
+    Convertibles were labelled "Convertible", a larger plan with a higher
+    fee; they are now "Junior Convertible". A floor filter's count says
+    how many listings it hides only because no floor is known for them
+    (Stead 220's).
+  - The compass named the stack table's side for an apartment drawn as a
+    band round its floor. It now names only the side the mark claims.
+  - A tower given a footprint but no `osmWayId` was missing from the
+    other buildings' scenes when the city map had no outline for it, and
+    was drawn twice in every scene when the city map had tagged an outline
+    under it. It is now drawn once, on its footprint, everywhere. No
+    building is configured that way today. `buildings.json` now refuses
+    an outline point more than 300 m from the address (a [lat, lon] pair
+    written backwards), an outline that encloses almost no area, and a
+    base as tall as the tower. The skyline warning and two comments that
+    misdescribed what reads the outline were corrected.
+  - On a day The Sinclair lists nothing below floor 10 (a few days in a
+    hundred), every listed label matched its number, and the map's 83
+    three-digit labels ("213" for 0213) lost their padding until a lower
+    apartment was listed again. The map now keeps the spelling its last
+    file used when the listings cannot settle it, and says so in
+    `check.undecided`. A fixture capture now leaves out a hand-added floor
+    map once the re-recorded feed names a different one, and says so;
+    the tests read the map at the address the feed names.
+  - Stead 220, which is not on the city map, stood as a 35 × 25 m box at
+    its address with no word why; the panel now says so. A city map that
+    fails to load (an error, or a file that is not a city map) is said,
+    rather than treated as one that is not published.
+
+  Refuted. 1225's floors 11–16 stop 30 m short of its north face (the
+  floor-11 pool deck); the tower is one box, and those apartments' labels
+  give the setback, as this file says above. The lease-start panel's
+  "near" window is a fixed rule of thumb (30 days before, 14 after), and
+  says so; the move-in windows the two new feeds publish (13 and 90 days)
+  are not read.
+
+  Checked. Each fix has tests. Each fix's new unit tests were run against
+  the commit before it, and fail there; the browser tests of the new
+  wording, the 4M cell and the filter's count were not run that way, and
+  the stand-in note's test was failed by breaking each half on purpose.
+  Typecheck, 632 unit tests, the build and 24 browser tests pass.
+  Screenshots of Exhibit's podium, and its floor-2 band round tower and
+  base, were looked at; the page logged no errors.
+
+  Still assumed. The Sinclair's podium outline is the lot's OpenStreetMap
+  corners cut at the tower's faces; its floor map has no apartments
+  north of its second-floor ones to confirm where the garage ends.
+
+- **11 Dec 2026 — those fixes checked again, and what that found,
+  fixed.** Four more reviewers each took one part (the floor-map tool,
+  the 3D outlines and layout, the data and its wording, the docs),
+  checked every fix above against the code and the data, and looked for
+  new faults; for each part a second agent tried to refute every
+  finding. They checked the fixes for the 18 findings above and two
+  changes made alongside them (the stand-in note and the floor filter's
+  count): 19 of those 20 held, and The Sinclair's wording held only in
+  its notes. Eight new findings held, all minor. All nine are fixed.
+
+  What changed.
+
+  - The ground halo was 5 m out from the convex hull of the building's
+    tower and base. At The Sinclair the halo reached 30 m from the
+    building (the hull alone 28 m), across its neighbours. The halo is
+    now a band 5 m wide round the building's own outline, tower and base
+    joined, rounded at its outside corners. For every tracked building it
+    reached no more than 5 m from the building, but for up to 5 cm more at
+    The Sinclair (see the next round).
+  - The Sinclair's site calls each rent it lists the lowest possible for
+    the apartment, and says the move-in date and lease length change the
+    cost. The row's detail, the building's card and the lease-start table
+    now say so, from `publishes.rentIsLowest` in `buildings.json`. A
+    SightMap run whose feed's small print no longer agrees with that says
+    so in its log, and a test holds each captured feed to it: only The
+    Sinclair's says it.
+  - A floor filter whose range holds none of the building's floors (a
+    lowest floor above the top one, or above the highest chosen) said some
+    listings were hidden "only because no floor is known for them". It now
+    says that none of the building's floors is in that range.
+  - The test of a tower given only its own outline passed plan metres
+    where longitude and latitude belong, so it never checked where the
+    tower stands. It now gives a real outline, and checks the tower is
+    drawn on it, in its own scene and in another building's.
+  - Docs and comments. The point each floor-map apartment is marked at is
+    now described by the rule it is made by, in the README and the code.
+    Three statements above were corrected: how many apartments the wall
+    rule moved, The Sinclair's wording, and the footprint fault. Stead
+    220's absence from the city map is now given as what is known: its
+    OpenStreetMap way is missing from the map generated on 4 Aug 2026,
+    though an earlier generation had it. Comments on outlines, bases and
+    a missing city map were corrected.
+
+  Checked. The halo's and the floor filter's new tests, and the browser
+  tests that look for The Sinclair's new wording, fail on the code before
+  each fix; the outline test fails on a deliberately misplaced tower that
+  the old test passed. Typecheck, 643 unit tests, the build and 26
+  browser tests pass. The halo was looked at in screenshots of The
+  Sinclair, Exhibit and 1225, before and after; the page logged no
+  errors.
+
+- **11 Dec 2026 — a third check, and what it found, fixed.** Three
+  reviewers each took one part of the round above (the halo, The
+  Sinclair's wording and the floor filter, the docs), checked it against
+  the code, the data and the captured feeds, and looked for new faults;
+  for each part a second agent tried to refute every finding. Eighteen
+  findings held and none was refuted; all were minor (one was filed as
+  medium and judged low). All are fixed, though the fourth check found
+  more to do in several of the fixes (see the next round).
+
+  What changed.
+
+  - The halo's outline is the tower's and the base's outlines joined.
+    An outline that touched itself, ran back along itself or narrowed to
+    a needle was lost from the join: the halo fell back to the convex
+    hull, out over the neighbours, or, where a part was lost from a join
+    that still made one outline, rang the rest alone. A corner on its own
+    outline's edge now counts as on it, the join is used only where it
+    takes in the ground inside both parts, and otherwise the halo rings
+    their convex hull, never one part alone. `buildings.json` now
+    refuses an outline that touches or crosses itself. Every tracked
+    building's ground outline is as it was, and none of the 919
+    outlines on the city map touches itself.
+  - The band was joined from its pieces with a 25 cm snap, which bent
+    its edge between 4.73 m and 5.29 m out on the city map's outlines,
+    where a step in an outline was about as deep as the band. Round the
+    tracked buildings, the only ones the page draws a halo round, it
+    lay between 4.92 m and 5.05 m out: 8 cm short at 1225, 5 cm over at
+    The Sinclair. With a 5 mm snap its edge lies between 4.957 m and
+    5.004 m out, on every outline on the city map.
+    Where a neighbour stands within 5 m of the building, the band runs
+    under its edge, hidden by its block.
+  - No test checked that the halo reaches 5 m, so a halo with notches
+    passed the suite. The tests now follow the band's edge every 5 cm
+    and require the ground 4.7 m out from every wall and round every
+    outside corner to be in it. The test of a tower given only its own
+    outline now also requires it once among a scene's towers, and checks
+    its own scene without the city map's outline, to 1 µm rather than
+    0.5 m.
+  - The Sinclair's caveat. The lease-start note said another move-in
+    date or lease length "can cost more", as if the rent shown were that
+    date's; the site says only that each rent is the lowest possible. It
+    now says that the rent for a given move-in date and lease length, the
+    one shown included, can be higher, and says "the sites" where two
+    buildings' sites say it. The caveat now also goes with The Sinclair's
+    rents on the phone alert, on a "Cheapest" tile one of them wins, in
+    the title of each of them in its table, and in `brief.json`
+    (`rentIsLowest`, an added field).
+  - A feed whose small print disagreed with `publishes.rentIsLowest` was
+    reported only in the run's log. It is now kept in the snapshot
+    (`mismatches`; the next round keeps what the site says, `observed`,
+    in its place), shown as a data warning on the building, and listed
+    in the run's summary. The check now reads the feed's calculator, map
+    and pricing disclaimers and any unit disclaimers (not its fees' own
+    notes nor its pictures' captions), as plain words (tags, Markdown
+    marks, line breaks and no-break spaces taken out), one sentence at a
+    time, and does not count a sentence where "not", "never", "no longer"
+    or a word ending "n't" stands up to three words before "lowest
+    possible". It did not take "cannot" or "neither" for a denial, nor
+    one further back ("We do not guarantee that the rent shown is…"),
+    decoded no entity but the no-break space's, and counted a sentence
+    that said it of something other than a rent where a rent was named
+    elsewhere in it (see the next round).
+  - A floor range between two floors (1.5 to 1.7) said its listings were
+    hidden "only because no floor is known". The count, and the band the
+    3D view draws round the floors chosen, now go by the whole floors a
+    range takes in. The band is no longer drawn for a range that takes
+    in no floor (it was a slab on the roof for one past the top floor),
+    nor above the roof.
+  - Three branches no test reached now have tests: the lease-start
+    note's cut-off at the six closest listings, the card's wording when
+    the feed gives no lease length, and the floor filter's lower bound.
+  - Docs. Three statements in the entries above were corrected: how
+    1225's 0426 moved, what reached 30 m at The Sinclair, and what the
+    second check counted; its "five comments" were six, and the count is
+    gone. A test name and a test comment said more than, or other than,
+    their tests showed. Two commit messages say more than their commits
+    did, and stay as they are: 6c929d7 says its tower was checked in its
+    own scene "with and without the OSM outline", but checked it only
+    with; 8f8a675's title says the caveat went "beside each" rent, though
+    it went to the three places its message names.
+
+  Checked. Each fix's new and changed tests fail on the code before it,
+  but for two checks that hold on both by design: that the join is kept
+  where its snap only moves a wall in, and that a run's summary says
+  nothing of a disagreement where there is none. Tests of what no test
+  checked before fail on copies of the code broken on purpose: the
+  halo's reach and the outline test on five (a band 1 m wide along
+  short walls, one 4.8 m wide, a tower listed twice, a tower moved in
+  its own scene, a neighbour moved 40 cm), the lease-start note's
+  cut-off and the card's wording on five more, and the floor filter's
+  tests on five broken versions of the whole-floor rule, one without its
+  lower bound. Four of the first ten also failed the tests before: the
+  band 4.8 m wide, the neighbour moved 40 cm, and the lease-start table
+  cut at five rows or at seven. Typecheck, 655 unit tests, the build and
+  30 browser tests pass. In screenshots of The Sinclair, 1225 and
+  Exhibit before the halo's fix and after, 1225's halo changed faintly,
+  in 24 pixels along its edge on the street side, by up to 12 of 255 in
+  a colour; The Sinclair's and Exhibit's did not. (This said at first
+  that only The Sinclair's changed, in 14 pixels at its edge: those were
+  a place label drawn half a pixel off, as it is from one screenshot to
+  the next, and 1225's change was under the threshold counted.) In plan
+  the halo's edge moved by up to 8 cm at 1225 and at Old Town Park I,
+  and by 5 cm at The Sinclair. The page logged no errors.
+
+- **11 Dec 2026 — a fourth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo; The
+  Sinclair's caveat and the small-print check; the floor filter; the
+  docs), checked it against the code, the data and the captured feeds,
+  and looked for new faults; for each part a second agent tried to
+  refute every finding. Of 21 findings, 20 held: one medium, one filed
+  as medium and judged low, the rest low. The one refuted said
+  `buildings.json` should not refuse a corner written twice in a row;
+  such a corner bent the floor band and the parapet before, so the
+  refusal stands, and its message now names the point. All 20 are
+  fixed; one, that the halo's ground check was untested, only in part
+  (see Checked).
+
+  What changed.
+
+  - The warning that a site's small print disagrees with
+    `publishes.rentIsLowest` was a sentence fixed when a run read the
+    site. Once `buildings.json` was corrected, the page, the card and
+    `brief.json` went on saying the opposite of what the dashboard did,
+    until the site was next read (medium). A run now records what the
+    site says (`observed` in its snapshot; no snapshot had carried
+    `mismatches`), and the warning is worked out against
+    `buildings.json` each time the data is compiled.
+  - The small-print check took "lowest possible" said of a fee or a
+    deposit for the claim, wherever a rent was named in the sentence.
+    It missed "the lowest rent possible", the words split by Markdown,
+    every HTML entity but the no-break space's, and denials such as
+    "cannot" or "We do not guarantee that the rent shown is…". It is now
+    a module of its own: it reads the small print as plain words,
+    sentence by sentence, and takes the claim only where it is said of
+    a rent, price or rate and not denied. The warning quotes the
+    sentence it rests on, where one has the claim's words (not where a
+    site words the claim otherwise). It was held to 180 sentences. The
+    next check found it still misread claims and denials. It now leaves
+    what a sentence means to a person (see the next entry), and the test
+    of 180 sentences went with the old reader.
+  - The caveat now goes with The Sinclair's rent on a Cheapest tile's
+    "regular … from" line, and into the title of its lease cell, which
+    said only that the rent shown is for a 12-month lease. The titles
+    on such rents share one wording; the lease cell, the card, the row
+    detail, the Cheapest tile's line, the lease-start note and the phone
+    alert each word it for their place.
+  - The halo's outline join merged any two corners under 25 cm apart,
+    two of one outline's among them: a narrow neck was cut, and a strip
+    narrower than 25 cm lost. Where only a corner of a tower reached a
+    few centimetres into its base, the join cut the overlap down to a
+    touch at that corner, and the halo fell back to their convex hull.
+    The join now merges corners under 25 cm apart only where they
+    belong to different outlines, and the ground outline tries an exact
+    join before the hull. No tracked building's halo changed.
+  - The floor filter's band. Its heights now come from one helper with
+    unit tests. The 3D tests now check that a range past the top floor
+    draws what one left open does (the helper's unit tests pin that to
+    the roof), that changing the lowest floor alone moves the band, and
+    that Exhibit's base is ringed on floor 2 only when its floor map
+    puts apartments there. A test comment said the picture had no marks
+    (The Leo's two are drawn, muted), and a test gave Exhibit apartments
+    it does not have; both are corrected.
+  - Text a floor box cannot read as a number (1e999, or letters in some
+    browsers) filtered nothing and stayed in the box; "✕ show
+    everything" did not clear it, and was not offered at all once the
+    other filters were cleared. This predates the round. The box is now
+    marked in red, with a title saying it filters nothing, and "show
+    everything" is offered and clears it. Found while testing that: a
+    floor clicked twice at once in the 3D view stayed filtered, as the
+    second click went by the filter from before the first. It now goes
+    by the filter as it is.
+  - Tests the check found weaker than claimed now reach what they
+    missed: the weekday brief's mark on a building never read, or read
+    with nothing yet to compare, and the title of a rent shown where
+    the lease length chosen has no price.
+  - Docs. Six statements in the entry above were corrected, or now
+    point here: which breaks the tests before already caught, what the
+    halo's screenshots showed, how far the old band was off round the
+    halos the page draws, what the small-print check reads, that the
+    snapshot's `mismatches` gave way to `observed`, and that this check
+    found more to do.
+
+  Checked. Typecheck, 687 unit tests, the build and 34 browser tests
+  pass. Each fix's tests were run against copies of its code broken on
+  purpose: the warning's on 8, the small-print check's on 43 (42 failed
+  a test at first; the last does now, with a test added for it), the
+  caveat's on 12, the join's on 19, and the floor filter's and its
+  boxes' on 17. Four breaks of the join still pass: its ground check
+  made coarser (a 2 m or 3 m grid, or 1 m or 2 m in from the walls)
+  would miss lost ground up to about 5 m across, and no tracked
+  building is that narrow anywhere but at a 1.1 m edge on one corner
+  of The Leo. (This said at first that they would only differ on a
+  part about 2.5 m wide. The next round's tests catch all four.) Of
+  the floor filter's, one still passes: the 3D view shortening the
+  band by 1.5 m on its own. The browser tests compare pictures with
+  each other, not with heights; the heights are the helper's, and its
+  unit tests catch the same 1.5 m there.
+
+- **12 Dec 2026 — a fifth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo; the caveat
+  and the small-print check; the floor filter; the docs), checked it
+  against the code, the data and the captured feeds, and looked for new
+  faults; for each part a second agent tried to refute every finding.
+  Of 26 findings, all low, 25 held. The one refuted said this file's
+  "held to 180 sentences" was loose; it was exact. The commit message
+  behind it (adc9820) is the loose one: of "the independent check's 140
+  sentences" it names, 20 were in no test of that reader.
+
+  What changed.
+
+  - The halo. Since the round above, one outline's own corners met only
+    where they touch. A base corner within 25 cm of two tower corners
+    could then be taken to the farther one, and the join parted: in some
+    orders of the corners the ground fell back to the convex hull, and
+    the halo reached up to 13.5 m from the building on one side instead
+    of 5 m. The ground now tries a third join before the hull, at 25 cm
+    with each part's own corners that near taken as one. (The next check
+    found that this join dropped a fin or strip narrower than 25 cm, and
+    pinched shut a neck that narrow; see the next entry.) The band round
+    the ground joined its strips by the same rule, so two corners a few
+    millimetres apart (a chamfer) could leave it in two, or with a
+    sliver of a hole drawn twice; it now takes a strip's own corners
+    under 5 mm apart as one. `buildings.json` now refuses an outline
+    with two corners in a row under 1 cm apart, or a closing point a few
+    millimetres off the first, and names the distance: such a corner
+    threw the floor band and the parapet off by up to a metre, as an
+    exact repeat, refused since the third check's round and named since
+    the round above, did. (1 cm was too close: `buildings.json` writes
+    seven decimals, and one unit of the seventh is 11 mm of latitude, so
+    a corner copied one unit north was accepted, and the floor band then
+    stood up to 1.8 m from the walls instead of 0.85 m. The next round
+    set 3 cm.) In the check's own probes the ground is now never the
+    hull in 400 random cases (13 before), the halo reaches at most
+    5.21 m (13.54 m before), and none of 810 chamfered bands falls back
+    or has a gap (161 and 16 before). No tracked building's halo
+    changed.
+  - The floor tests. The test of a floor clicked twice at once waited
+    between the clicks, so whether it caught the old fault depended on
+    timing; it now double-clicks, and caught it in 4 runs of 4. The
+    base's band is now checked on floor 20 too, where Exhibit's base
+    has no apartments, and the red border of a floor box that is not a
+    number is checked.
+  - The small print. The check of whether a site's small print makes
+    the claim still misread it: as made where "lowest possible" was a
+    goal, a comparison or a question, or was said of parking; denials
+    such as "unable to guarantee" or "by no means" went unseen; and
+    forms such as "lowest pricing possible", a "<" in the text, or an
+    entity encoded twice were missed. It no longer reads meaning. It
+    keeps the sentences that speak of the lowest possible rent, and
+    `buildings.json` records the ones a person last read on the site
+    (`publishes.lowestPossibleSentences`). Where one recorded is gone or
+    another is new, the building's page and the run's summary quote them
+    for a person to judge, so the warning always quotes. The summary
+    escapes Markdown and HTML in a quote (an entity-encoded link or
+    image in the small print became a live one there). Its patterns are
+    bounded: some shapes of feed text took seconds at 100,000 characters
+    or less, and now take under 40 ms. (The bounds left in the words a
+    tag with over 1,000 characters after its name, or a name of over 31
+    letters. The next round dropped them: what keeps the patterns fast
+    is that no part of one runs past the mark that would end it, such as
+    the next "<" or ">".) A sentence that points back ("It is the lowest
+    possible.") is quoted with the one before, the Latin-1 names are
+    decoded, and a quote is cut at a space where there is one in its
+    last 40 characters, and otherwise inside a word, but never inside a
+    character. (The next round reads each sentence whole, up to 2,000
+    characters.)
+  - The caveat. At a building whose site makes the claim and gives a
+    lease table (none does today), a price from the table was titled as
+    the rent the site calls the lowest possible. Its title now names the
+    advertised rent instead, the lease cell adds the claim only for the
+    advertised length, and in the lease-start table the title is on the
+    rent, not on the cell that also holds the comparison price. Warning
+    and notice banners now wrap a long unbroken run of letters: one in a
+    quoted sentence made a phone's page 516 px wider than the screen.
+  - Docs. The README and the `rentIsLowest` doc now list every place
+    the caveat appears, and plainWords' doc says what it decodes. Five
+    statements in the entry above were corrected: which sentences the
+    warning quoted, where the caveat's wording is kept, what the 3D test
+    checks of a range past the top floor, how the unreadable floor box
+    behaved, and what the coarser ground checks would miss.
+
+  Checked. Typecheck, 697 unit tests, the build and 35 browser tests
+  pass. Each fix's tests were run against copies of its code broken on
+  purpose: the halo's on 27, the floor tests' on 3, the small print's
+  on 47 and the caveat's on 10. All but four failed a test. Of the four,
+  the band's join at 2 mm instead of 5 mm leaves no gap or fallback in
+  any probe, but moves the band 1 to 5 mm in 14 of the 400 random cases;
+  the ground check's grid starting at its box's corner instead of half a
+  metre in changes which strips under about 1 m deep it finds, either
+  way, but not the 2 m wing it promises to find; and two of the small
+  print's patterns as first drafted in this round run slower, still
+  within a second, and read some rare texts otherwise: the tag pattern
+  left in the words a tag with a "/" and more straight after its name,
+  and the link pattern took a "[" into a link's words. (This said at
+  first that the four change nothing the tests can see, and that the two
+  patterns were put back as they were, which only run slower. As they
+  were before this round, they fail a timing test and a content test.
+  Tests in the next round catch both drafts.) Limits that stay: a slot
+  exactly as wide as a join's snap (to about 1e-12 m) can still leave a
+  sliver in the band, as before; a base whose neck, narrower than 25 cm,
+  has both corners within 25 cm of one tower corner still falls back to
+  the hull in 4 of 32 orders of the corners (no tracked building has
+  one); and a claim in other words ("lowest available", "starting
+  price") is not read as one, though the sentence it replaced is quoted
+  as gone. (The next check found the neck limit wider: a neck narrower
+  than 25 cm anywhere on either part gave the hull wherever the parts
+  needed the third join, in 60 of 72 orders of one case. The next round
+  fixed that; the neck beside a tower corner still gives the hull in 4
+  of 32. This also said that GitHub still made a bare web address in a
+  quoted sentence a link in the run's summary; the next round quotes
+  each sentence as code.)
+
+- **12 Dec 2026 — a sixth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo and the
+  outlines; the small print; the caveat and the page on a phone; the
+  docs), checked it against the code, the data and the captured feeds,
+  and looked for new faults; for each part a second agent tried to
+  refute every finding. All 31 findings held, one only in part: of its
+  points on the warning's wording, the one that it speaks in the present
+  of a reading that may be days old was refuted, as the page shows the
+  reading's date beside it. One was filed as medium and judged low; the
+  rest are low. What they found in commit messages, which cannot be
+  changed, is put right here.
+
+  What changed.
+
+  - The outlines. `buildings.json` writes seven decimals, and one unit
+    of the seventh is 11 mm of latitude here but 8.3 mm of longitude, so
+    the 1 cm limit on a corner written again let through a corner copied
+    one unit north, and the floor band then stood up to 1.8 m from the
+    walls instead of 0.85 m. The limit is now 3 cm (the shortest edge
+    tracked is 1.873 m, on Exhibit's base). The distance named is
+    rounded down, and "under 0.1 mm" below that, so a corner refused
+    never reads as at the limit (it read "10.0 mm" at 9.95 mm).
+  - The halo. The third join took a part's own corners under 25 cm apart
+    as one wherever they lay. That dropped any fin or strip narrower
+    than 25 cm, which then stood up to 7.97 m out of the ground in the
+    check's random cases, past the 5 m halo; and it pinched shut any
+    neck that narrow, so where the parts needed that join the halo
+    ringed the hull (in 60 of 72 orders of one case). It now takes them
+    as one only where the other part has a corner within 25 cm, and no
+    join may leave a corner of either part more than half a metre out of
+    the ground. In all 6,000 of the check's random cases, in every order
+    of both parts, none now gives the hull (2,936 orders did), and no
+    part stands more than 34 cm out of the ground (a chamfer's corner,
+    as before). One shape gives the hull in 4 orders more than before: a
+    step 24.9 cm deep whose base corner lies 3 cm from the step's outer
+    corner (of 486 step shapes beside the base's corner, each in 24
+    orders, 1,192 orders give the hull against 1,188). A rule that
+    joined it would give the hull in 20 of 28 orders of a chamfered
+    tower in the check's cases, which this rule joins in all 28. The
+    tests now fail with the third join at 20, 24 or 30 cm, or with the
+    ground check's grid 1.2 m apart or 65 or 70 cm in from the walls.
+  - The small print's flag. `publishes.rentIsLowest` was no longer held
+    to the site: with no sentence recorded, the dashboard could go on
+    saying the site makes the claim, and no warning would show (filed as
+    medium and judged low: each such path needs a mistaken edit of the
+    settings first). `buildings.json` now refuses the flag without a
+    recorded sentence of the site's saying so, and refuses small print
+    no run could read: sentences at a building not read through
+    SightMap, more than the 20 a run reads, or words a run would read
+    otherwise. The warning quotes every sentence gone and every one new
+    (it quoted three and a count), and its wording has the dashboard
+    report the site's claim, not make it.
+  - The small print, as read. A comment, a script, a style and struck
+    text are left out, as a page leaves them: their words were read, so
+    a claim the site commented out still counted. Claim words may have
+    figures, signs or commas between them ("the lowest 12-month rent
+    possible" was missed). A paragraph reads as one however its lines
+    are wrapped: 1225's small print comes wrapped at about 80
+    characters, The Sinclair's is from the same template, and a wrap
+    before a capital split the claim's sentence, so the warning would
+    quote a fragment as gone. Each sentence is read whole, up to 2,000
+    characters, and a cut is recorded apart from its words
+    (`cutSentences`); a change past the old 240-character cut went
+    unseen. The tag and link patterns take markup however long. Tests
+    now catch the reader's breaks that passed every test in the check,
+    but for dropping the tag pattern's limits, which is now the code,
+    and catch the fifth round's two drafted patterns.
+  - The run's summary quotes each sentence as Markdown code. Escaped
+    text still let marks work there: read as GitHub Markdown by pandoc,
+    a test summary had four links, two maths spans and an emoji, so a
+    quote was not the site's words. The README now says the check reads
+    the first 20 sentences with the claim's words, and that one after
+    the 20th is not seen.
+  - The caveat. The phone alert and `brief.json` put the claim on any
+    drop's new price, though a drop can end at a price from the lease
+    table. Now only the advertised rent carries it: after a drop to
+    another price the alert names the advertised rent, and the brief
+    marks the drop `"advertised": false`. The card, the lease-start
+    note, the run's summary, the README and the docs said "each rent it
+    lists", which takes a lease-table price back in; they now say "the
+    rent it advertises for each apartment". A row whose apartment has a
+    lease table says the claim in a line under it, and an advertised
+    range shows whole at its own length in the table, the row detail and
+    the 3D label. None of this shows today: The Sinclair's feed gives no
+    lease table.
+  - The page on a phone. The sites' own words (types, plan names, notes,
+    specials, fees) wrap, and the dashboard's cards fit 320 px (they ran
+    40 px off it). A long unbroken run in a site's name no longer
+    scrolls the page sideways (by up to 728 px) from the tiles, the
+    cards' prices, the lease-start table or the chart's legend. The
+    chart's Floorplans / Units switch is never cut off: on a building
+    read once or never, the Units view could not be reached on a phone
+    at all, a fault on the live page. The unit tables fit their box on a
+    phone, from 641 to 767 px, and from 768 px up: 1225's ran up to
+    72 px past on a phone, 67 at 641 and 61 at 768, and priced for 12
+    months even a desktop had to scroll it. Lease and move-in stay on
+    one line where there is room, and Stead 220's plan names stay inside
+    their button.
+  - Docs. Statements in the two entries above were corrected in place:
+    that the test of 180 sentences went with the old reader, the
+    Cheapest tile's own wording of the caveat, what the third join
+    dropped, since when an exact repeat was refused, that 1 cm was too
+    close, what the tag patterns' bounds left in, how a quote was cut,
+    what the four surviving breaks change, how far the neck limit
+    reached, and that a bare web address in a quote is no longer made a
+    link. Two commit messages read wrongly on their own. The "old" times
+    in 58c15af's are a draft's: the reader it replaced took 1.3 to 5.4 s
+    on brackets, links and tag starts, and 4 to 8 ms on the other three
+    shapes listed, where the new one takes 1 to 40 ms. In 6d9d31b's,
+    "HEAD" is 47bd904 and "the parent" is ea0e4ce, as the check it
+    answers used the words; its own parent is 47bd904.
+
+  Checked. Typecheck, 727 unit tests, the build and 41 browser tests
+  pass. The browser tests added in this round have not run in CI, which
+  runs them only on a pull request and the default branch. Each fix's
+  tests were run against copies of its code broken on purpose: 262
+  breaks, of which 257 failed a test (a8e8179's phone rules were each
+  taken out too, and are not counted). The five that pass: a part's own
+  corners that meet kept apart, which the schema never lets happen; the
+  ground check's grid from its box's corner, which misses no 2 m wing in
+  900,000 cut; the "…" taken out of the reader's stops, which changed
+  nothing and is now gone; and the narrow phone's page margin, or its
+  cell padding, left off alone, caught in DejaVu Sans, the font CI most
+  likely uses, but not in this machine's Inter. Limits that stay: a
+  corner copied from a coarser source more than 3 cm off is taken as a
+  corner, and can still throw the band out; the 24.9 cm step above, and
+  a neck narrower than 25 cm beside the other part's corner (the hull in
+  4 of 32 orders); nothing reads what a sentence means, so a flag left
+  with a denial recorded, a claim in other words and a sentence after
+  the 20th go unseen; words a style hides are read; the quotes were
+  checked with pandoc's reading of GitHub Markdown, not GitHub's own;
+  where 1225's table has a PRICED row and a Convertible, it runs 12 and
+  3 px past its box at 320 and 360 px in DejaVu Sans (it fits in Inter);
+  and from 641 to 767 px Stead 220's plan names take two lines, which
+  its table needs at 641 px (at 667 px too in DejaVu Sans), and which
+  elsewhere cost it 20 px of height.
+
 ---
 
 # Previous audit — 8 Sep 2026

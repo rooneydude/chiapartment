@@ -14,9 +14,10 @@
 #   the same file, and a line-by-line merge of it conflicts — or, worse,
 #   succeeds with a file neither run wrote. The two files are put together
 #   by what they mean instead:
-#     unit maps  accumulate: each run adds the positions it saw to the ones
-#                it was handed. The result keeps what both runs learned
-#                (merge-unitmap.mjs, next to this script). Where the two
+#     unit maps  are put together unit by unit (merge-unitmap.mjs, next to
+#                this script): each run writes the whole map, and where the
+#                building's floor map changed between the two runs the
+#                result keeps what each of them changed. Where the two
 #                cannot be merged — the one that landed is unreadable, say —
 #                the one that landed stays, with a warning: positions are a
 #                bonus and never hold up the prices.

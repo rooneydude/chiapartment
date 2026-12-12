@@ -787,18 +787,20 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     // Step "Scrape": every building, and the outputs and summary the rest of the workflow reads.
     const scrape = await scrapeOffline(p, "schedule", flags);
     expect(scrape.code, scrape.stderr).toBe(0);
-    expect(scrape.written).toBe("ok=6\ntotal=6\nfailed=\n");
+    const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
+    expect(tracked).toHaveLength(8);
+    expect(scrape.written).toBe(`ok=${tracked.length}\ntotal=${tracked.length}\nfailed=\n`);
     const workflow = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
     const read = [...workflow.matchAll(/steps\.scrape\.outputs\.([a-z_]+)/g)].map((m) => m[1]!);
     expect(read.sort()).toEqual(Object.keys(scrape.outputs).sort()); // the job's own outputs, and the "nothing could be read" alarm
     const summary = readFileSync(p.summary, "utf8");
-    expect(summary).toMatch(/6\/6 buildings ok/);
+    expect(summary).toContain(`${tracked.length}/${tracked.length} buildings ok`);
     expect(snapshots(p)).toHaveLength(1);
     const todayFile = snapshots(p)[0]!;
     expect(todayFile).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.json$/);
     const today = readSnapshot(p, todayFile);
     const ids = today.buildings.map((b) => b.buildingId);
-    expect(ids).toHaveLength(6);
+    expect([...ids].sort()).toEqual([...tracked].sort());
     for (const b of today.buildings) {
       expect(b.status, b.buildingId).toBe("ok");
       expect(b.alsoListed, b.buildingId).toBeDefined();
@@ -807,6 +809,16 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const b1225 = today.buildings.find((b) => b.buildingId === "1225-old-town")!;
     expect(b1225.units.length).toBeGreaterThanOrEqual(10);
     expect(b1225.units.every((u) => (u.leaseTerms?.length ?? 0) > 1 && u.availableDate !== null)).toBe(true);
+    // What each SightMap feed's small print says of the lowest possible rent, as read: The Sinclair's sentence, which
+    // buildings.json records, and nothing at the other two. So the summary lists no difference (and the compiled
+    // pages below carry no warning).
+    const sinclairWords = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
+    expect(Object.fromEntries(today.buildings.filter((b) => b.observed).map((b) => [b.buildingId, b.observed]))).toEqual({
+      "1225-old-town": { lowestPossibleSentences: [] },
+      "exhibit-on-superior": { lowestPossibleSentences: [] },
+      "the-sinclair": { lowestPossibleSentences: [sinclairWords] },
+    });
+    expect(summary).not.toContain("disagrees with buildings.json");
 
     // Yesterday's run, so the next steps have something to compare with: the
     // same listings, except one studio or two-bedroom that cost $100 more.
@@ -997,6 +1009,34 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     } finally {
       await codeBehind.close();
     }
+
+    // The Sinclair's sentence taken out of buildings.json with its flag left on: refused, as nothing would then say
+    // when the site stops calling its rents the lowest possible. Taken out with its flag: the data compiled again,
+    // with no new scrape, warns on its page and in the brief, quoting the sentence the run read.
+    const settingsPath = join(p.root, "buildings.json");
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { buildings: { id: string; publishes?: Record<string, unknown> }[] };
+    const sinclairSettings = settings.buildings.find((b) => b.id === "the-sinclair")!;
+    expect(sinclairSettings.publishes?.["lowestPossibleSentences"]).toEqual([sinclairWords]);
+    delete sinclairSettings.publishes!["lowestPossibleSentences"];
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const refused = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain("publishes.rentIsLowest is set, but publishes.lowestPossibleSentences records no sentence of the site's saying so");
+    delete sinclairSettings.publishes!["rentIsLowest"];
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const rebuilt = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(rebuilt.code, rebuilt.stderr).toBe(0);
+    const unrecorded = {
+      code: "config-mismatch",
+      message:
+        "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): " +
+        `it says “${sinclairWords}” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set): ` +
+        "check the site, then bring the settings into line.",
+    };
+    expect(compiled<BuildingHistory>("buildings/the-sinclair.json").warnings).toEqual([unrecorded]);
+    for (const id of ids.filter((id) => id !== "the-sinclair")) expect(compiled<BuildingHistory>(`buildings/${id}.json`).warnings, id).toEqual([]);
+    const briefed = compiled<{ buildings: { id: string; warnings: unknown[] }[] }>("brief.json").buildings.find((b) => b.id === "the-sinclair");
+    expect(briefed?.warnings).toEqual([unrecorded]);
   });
 
   it("a project with no snapshot yet builds, says so, and its site is checked like any other", async () => {

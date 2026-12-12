@@ -15,7 +15,8 @@ import {
 import { priceAtTerm } from "../../../shared/src/listing";
 import { addDays, chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, BuildingHistory } from "../../../shared/src/types";
-import { bedsLabel, longDate, money, moveIn, priceLabel, shortDate } from "../lib/format";
+import { bedsLabel, longDate, LOWEST_POSSIBLE_RENT, money, moveIn, priceLabel, shortDate } from "../lib/format";
+import { siteWords } from "../lib/siteWords";
 import { useStore } from "../state/store";
 
 interface Row {
@@ -194,6 +195,10 @@ export default function LeaseStartPanel({
   const dated = candidates.filter((c) => c.fit.daysBefore !== null);
   const near = dated.filter((c) => isNearStart(c.fit));
   const undated = candidates.length - dated.length;
+  /** The listings the panel's table shows. */
+  const shown = near.length > 0 ? near : dated.slice(0, CLOSEST_SHOWN);
+  /** Buildings in that table whose site calls the rent it advertises for each apartment the lowest possible for it. */
+  const lowestAt = [...new Set(shown.filter((c) => c.building.publishes?.rentIsLowest).map((c) => c.building.name))];
   /** The listing with the latest move-in day among those sizes: how far ahead their market looks today. */
   const furthest = dated.reduce<StartCandidate<BuildingConfig> | null>(
     (best, c) => (best === null || c.fit.moveInDay! > best.fit.moveInDay! ? c : best),
@@ -243,16 +248,20 @@ export default function LeaseStartPanel({
                 <td>
                   <Link className="unit-link" to={`/b/${c.building.id}`}>
                     {c.building.name}
-                    {u.unitNumber ? ` #${u.unitNumber}` : ` · ${u.floorplanName}`}
+                    {/* The site's own names for a plan and a type: a long run in one wraps rather than widen the table. */}
+                    {u.unitNumber ? ` #${u.unitNumber}` : <> · {siteWords(u.floorplanName)}</>}
                   </Link>
                   <div className="start-minor">
                     {bedsLabel(u.beds)}
-                    {u.planType ? ` · ${u.planType}` : ""}
+                    {u.planType ? <> · {siteWords(u.planType)}</> : null}
                     {u.sqft ? ` · ${u.sqft} sqft` : ""}
                   </div>
                 </td>
                 <td className="num">
-                  {priceLabel(u.price, u.priceMax)}
+                  {/* The site's claim is about the rent it advertises, not the comparison price below it. */}
+                  <span title={c.building.publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : undefined}>
+                    {priceLabel(u.price, u.priceMax)}
+                  </span>
                   {u.leaseTermMonths != null ? (
                     <div className="start-minor">
                       {u.leaseTermMonths}-mo lease
@@ -361,12 +370,16 @@ export default function LeaseStartPanel({
               <p className="start-text start-sub">
                 Closest to your date today — what the latest move-in dates on offer for a {aSize} cost now:
               </p>
-              {table(dated.slice(0, CLOSEST_SHOWN))}
+              {table(shown)}
             </>
           )}
           <p className="start-note">
             Each rent is what the site advertises today for the move-in date shown; a site prices a later start only once
-            it lists one. “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
+            it lists one.
+            {lowestAt.length > 0
+              ? ` At ${listed(lowestAt)}, ${lowestAt.length === 1 ? "the site calls the rent it advertises" : "the sites call the rent they advertise"} for each apartment the lowest possible for it: the rent for a given move-in date and lease length, the one shown included, can be higher.`
+              : ""}{" "}
+            “Near” is a rule of thumb: how long a building will hold an apartment is its own decision. An
             apartment that is free now is counted from today.
             {undated > 0 ? ` ${plural(undated, "listing")} of these sizes ${undated === 1 ? "has" : "have"} no move-in date on record and ${undated === 1 ? "is" : "are"} left out here.` : ""}
           </p>

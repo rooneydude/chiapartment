@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { normalizeRing, type Vec2 } from "../../../shared/src/placement";
+import { bandRound } from "../../../shared/src/placement";
 import { isBuildingFeature } from "../../../shared/src/types";
 import type { SkylineCollection, SkylineFeature } from "../../../shared/src/types";
 import type { Atmosphere } from "./atmosphere";
@@ -18,7 +18,7 @@ import {
 } from "./ground";
 import { buildHeroGeometry, makeHeroMaterial } from "./heroTower";
 import { findHomeView, makeVisibility, type HomeView, type HomeViewOptions } from "./homeView";
-import { configuredHeight, type Site } from "./site";
+import type { Site } from "./site";
 import { applyAtmosphereToSky, makeSkyDome, makeSkyUniforms } from "./sky";
 
 /**
@@ -59,6 +59,8 @@ const AO_TEXTURE_PX = 1024;
 /** Radius of the pool of light under a street lamp, and the height of its halo. */
 const LIGHT_POOL_RADIUS_M = 19;
 const LAMP_HEIGHT_M = 8.5;
+/** No OSM outline to leave out: Site.cityFeatures already has the towers' own outlines out. */
+const NO_OSM_IDS: ReadonlySet<number> = new Set();
 
 interface GroundLayer {
   renderOrder: number;
@@ -129,13 +131,24 @@ function disposeTree(root: THREE.Object3D): void {
 export function createCity(site: Site, skyline: SkylineCollection | null): City {
   const { building, ring, center, radius, height } = site;
   const g = building.geometry;
-  const features = skyline?.features ?? [];
+  // The skyline as the city draws it: the towers' own OSM outlines left out,
+  // a lot under a tower at its base's height (see resolveSite).
+  const features = skyline ? site.cityFeatures : [];
   const footprints = features.filter(isBuildingFeature);
-  /** Height a footprint is drawn with: tracked towers use their configured height, not OSM's. */
-  const heightOf = (f: SkylineFeature): number => {
-    const tower = site.tracked.get(f.properties.osmId);
-    return tower ? configuredHeight(tower.building) : f.properties.height;
-  };
+  const otherTowers = site.tracked.filter((t) => t.building.id !== building.id);
+  /**
+   * Every tower as a footprint at its configured height (not OSM's), this
+   * one included: for the shade they cast on the ground. Negative ids: they
+   * are no OSM way.
+   */
+  const towerFootprints: SkylineFeature[] = [
+    { ring, height },
+    ...otherTowers.map((t) => ({ ring: t.outline.ring, height: t.height })),
+  ].map((t, i) => ({
+    type: "Feature",
+    properties: { osmId: -(i + 1), height: t.height, minHeight: 0 },
+    geometry: { type: "Polygon", coordinates: [t.ring] },
+  }));
   const centre3 = new THREE.Vector3(center[0], 0, -center[1]);
 
   const group = new THREE.Group();
@@ -201,7 +214,11 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
 
   const aoTexture =
     footprints.length > 0
-      ? makeGroundAO(features, center, { sizeM: AO_SIZE_M, px: AO_TEXTURE_PX, heightOf })
+      ? makeGroundAO([...features, ...towerFootprints], center, {
+          sizeM: AO_SIZE_M,
+          px: AO_TEXTURE_PX,
+          heightOf: (f) => f.properties.height,
+        })
       : null;
   if (aoTexture) {
     const ao = asLayer(
@@ -268,21 +285,20 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
   }
 
   // ---- buildings ----
-  const contextGeometry = buildContextGeometry(features, site.trackedOsmIds);
+  // The towers' own outlines are already out of `features`; a tower's base stays, as context.
+  const contextGeometry = buildContextGeometry(features, NO_OSM_IDS);
   if (contextGeometry) {
     const facadeUniforms = makeFacadeUniforms({ x: center[0], z: -center[1], radius, height });
     group.add(
       castAndReceive(new THREE.Mesh(contextGeometry, makeFacadeMaterial(sky, facadeUniforms))),
     );
   }
-  const roofBoxes = buildRoofBoxes(features, site.trackedOsmIds, center);
+  // A base is a podium or a deck: no rooftop plant on it.
+  const roofBoxes = buildRoofBoxes(features, site.baseOsmIds, center);
   if (roofBoxes) group.add(roofBoxes);
 
   // The other tracked towers: the same curtain wall a shade darker, with lit rooms and no crown.
-  for (const tower of site.tracked.values()) {
-    if (tower.building.id === building.id) continue;
-    const footprint = tower.feature.geometry.coordinates[0];
-    if (!footprint || footprint.length < 3) continue;
+  for (const tower of otherTowers) {
     const tg = tower.building.geometry;
     const { material } = makeHeroMaterial(sky, {
       floors: tg.floors,
@@ -294,10 +310,7 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
       crown: false,
       groundReflection,
     });
-    const geometry = buildHeroGeometry(
-      normalizeRing(footprint),
-      configuredHeight(tower.building) + PARAPET_RISE_M,
-    );
+    const geometry = buildHeroGeometry(tower.outline.ring, tower.height + PARAPET_RISE_M);
     group.add(castAndReceive(new THREE.Mesh(geometry, material)));
   }
   // The tracked tower itself: no random lit rooms (the unit marks own that contrast), accent crown.
@@ -316,16 +329,12 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
   );
   hero.name = "hero";
 
-  // An accent halo on the ground around its footprint.
-  const haloShape = ringToShape(
-    ring.map((p): Vec2 => {
-      const dx = p[0] - center[0];
-      const dy = p[1] - center[1];
-      const l = Math.hypot(dx, dy) || 1;
-      return [p[0] + (dx / l) * 5, p[1] + (dy / l) * 5];
-    }),
-  );
-  haloShape.holes.push(new THREE.Path(ring.map((p) => new THREE.Vector2(p[0], p[1]))));
+  // An accent halo on the ground, 5 m wide, round the building: its tower and the base it stands on.
+  const haloBand = bandRound(site.groundRing, 5);
+  const haloShape = ringToShape(haloBand.outer);
+  for (const hole of [haloBand.inner, ...haloBand.gaps]) {
+    haloShape.holes.push(new THREE.Path(hole.map((p) => new THREE.Vector2(p[0], p[1]))));
+  }
   const halo = asLayer(
     new THREE.Mesh(
       new THREE.ShapeGeometry(haloShape),
@@ -341,13 +350,10 @@ export function createCity(site: Site, skyline: SkylineCollection | null): City 
   if (trees) group.add(trees);
 
   // ---- camera fit ----
-  const visibility = makeVisibility(
-    ring,
-    height,
-    footprints
-      .filter((f) => f !== site.feature)
-      .map((f) => ({ ring: f.geometry.coordinates[0] ?? [], height: heightOf(f) })),
-  );
+  const visibility = makeVisibility(ring, height, [
+    ...footprints.map((f) => ({ ring: f.geometry.coordinates[0] ?? [], height: f.properties.height })),
+    ...otherTowers.map((t) => ({ ring: t.outline.ring, height: t.height })),
+  ]);
 
   return {
     group,

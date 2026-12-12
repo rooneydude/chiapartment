@@ -3,14 +3,36 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AlsoListedSchema,
+  BuildingConfigSchema,
   BuildingsConfigSchema,
   UnitListingSchema,
   type AlsoListed,
+  type BuildingConfig,
   type UnitListing,
 } from "../../shared/src/types";
 import { leaseTermsFrom, leo, isWafPage, parseLeoCards, parseLeoInventory, parseLeoPage } from "../src/adapters/leo";
 import { FEE_GUIDE_GAP, oldtownpark, parseOldTownParkPage } from "../src/adapters/oldtownpark";
-import { leasingUrlForDate, parseLeaseTable, parseMarketingPage, sightmap } from "../src/adapters/sightmap";
+import {
+  describeFeeLabel,
+  feesForPlan,
+  feeTableGap,
+  feeTableUnmatchedGap,
+  feeTableUrl,
+  monthlyAmount,
+  parseFeeTable,
+  type FeeRow,
+  type PlanFacts,
+} from "../src/adapters/feeTable";
+import {
+  cleanPlanName,
+  feedSmallPrint,
+  flatLeaseTerm,
+  leasingUrlForDate,
+  marketingPageUrl,
+  parseLeaseTable,
+  parseMarketingPage,
+  sightmap,
+} from "../src/adapters/sightmap";
 import { announcementBar, extractSsrData, parseSteadFloorplans, stead220 } from "../src/adapters/stead220";
 import { SiteBlockedError, type AdapterContext } from "../src/adapters/types";
 import { makeFixtureFetch } from "../src/fixtures";
@@ -554,12 +576,605 @@ describe("sightmap adapter (lease-term API behaviour)", () => {
   });
 });
 
+describe("sightmap adapter (flat pricing: one price per apartment, for one lease length)", () => {
+  // The shape The Sinclair's and Exhibit on Superior's feeds had on 11 Dec
+  // 2026: pricing_strategy "flat_pricing" with a 12-month term, no choice of
+  // lease length, no lease length on the units — and a per-unit leasing API
+  // that answers every unit with one option whose lease_term is null.
+  const API = "https://sightmap.com/app/api/v1/flat/sightmaps/1";
+  const flatBuilding = (adapterOptions: Record<string, unknown> = { sightmapApiUrl: API }) => ({
+    ...buildingById("1225-old-town"),
+    id: "flat-test",
+    url: "https://flat.example/",
+    adapterOptions,
+  });
+  const feed = (over: object = {}, units?: object[]) => ({
+    data: {
+      floors: [],
+      floor_plans: [{ id: "p2", name: "B1", bedroom_count: 2, bathroom_count: 2, bedroom_label: "2 Bed" }],
+      pricing_strategy: "flat_pricing",
+      flat_pricing_lease_term_months: 12,
+      show_lease_term_with_flat_pricing: false,
+      leasing: { provider_type: "template_url", show_date_selector: true, show_term_selector: false },
+      units: units ?? [
+        {
+          id: "u1",
+          unit_number: "0205",
+          floor_id: "f2",
+          floor_plan_id: "p2",
+          price: 3450,
+          area: 821,
+          available_on: "2027-02-21",
+          display_available_on: "Available Feb 21st",
+          display_lease_term: null,
+          total_additional_expenses: [0, 0],
+          leasing_price_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u1?sightmap_id=1&currency_code=USD",
+          leasing_start_dates_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u1/start-dates",
+        },
+        {
+          id: "u2",
+          unit_number: "1401",
+          floor_id: "f14",
+          floor_plan_id: "p2",
+          price: 3750,
+          area: 899,
+          available_on: "2026-11-15",
+          display_available_on: "Available Now",
+          display_lease_term: null,
+          total_additional_expenses: [0, 0],
+          leasing_price_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u2?sightmap_id=1&currency_code=USD",
+          leasing_start_dates_url: "https://sightmap.com/app/api/v1/leasing/z/unit/u2/start-dates",
+        },
+      ],
+      ...over,
+    },
+  });
+  /** What the real leasing API said for #0205 on 11 Dec. */
+  const oneNullOption = (price: number) => ({
+    data: {
+      default_option: 0,
+      options: [{ lease_term: null, display_lease_term: null, price, apply_url: "https://apply.example/x" }],
+    },
+  });
+  const scrapeWith = async (payload: object, building = flatBuilding()) => {
+    const asked: string[] = [];
+    const logs: string[] = [];
+    const gaps: string[] = [];
+    const ctx: AdapterContext = {
+      fetch: (async (input: string | URL | Request) => {
+        const url = String(input);
+        asked.push(url);
+        if (url === API) return new Response(JSON.stringify(payload));
+        if (url.includes("/start-dates")) return new Response(JSON.stringify({ data: ["2027-02-21", "2027-02-22"] }));
+        if (url.includes("/leasing/")) return new Response(JSON.stringify(oneNullOption(url.includes("/u1?") ? 3450 : 3750)));
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+      log: (m) => logs.push(m),
+      now: () => CAPTURED,
+      reportGap: (t) => gaps.push(t),
+    };
+    const listings = await sightmap.scrape(building, ctx);
+    for (const l of listings) UnitListingSchema.parse(l);
+    return { listings, asked, logs, gaps };
+  };
+
+  it("records the feed's 12-month term on every price and asks for no lease tables it cannot have", async () => {
+    const { listings, asked, logs, gaps } = await scrapeWith(feed());
+    // One request: the feed. No per-unit lease tables (one empty-term row
+    // each, plus the start-dates retry — 4 to 6 wasted requests here, 30+ a
+    // day for a real building), and no guessed "/floorplans/" page.
+    expect(asked).toEqual([API]);
+    expect(gaps).toEqual([]);
+    expect(listings).toHaveLength(2);
+    for (const l of listings) {
+      expect(l.leaseTermMonths).toBe(12);
+      expect(l.leaseTerms).toBeUndefined();
+      expect(l.url).toBe("https://flat.example/");
+      expect(l.monthlyFees).toBeUndefined(); // [0, 0] is "no required fees", not a $0–$0 range
+    }
+    expect(listings.map((l) => [l.unitNumber, l.price, l.availableDate, l.availableNow])).toEqual([
+      ["0205", 3450, "2027-02-21", false],
+      ["1401", 3750, "2026-11-15", true],
+    ]);
+    expect(logs.filter((m) => m.includes("one 12-month lease (flat pricing)"))).toHaveLength(1);
+    expect(logs.some((m) => m.includes("empty table"))).toBe(false);
+  });
+
+  it("still asks for lease tables when a flat-pricing feed lets the renter choose a lease length", async () => {
+    const { listings, asked, logs } = await scrapeWith(feed({ leasing: { show_term_selector: true } }));
+    // Asked, found the one empty-term row, asked for the start dates, asked again — and said so.
+    expect(asked.filter((u) => u.includes("/leasing/") && !u.includes("/start-dates")).length).toBeGreaterThanOrEqual(2);
+    expect(listings.every((l) => l.leaseTermMonths === 12 && l.leaseTerms === undefined)).toBe(true);
+    expect(logs.some((m) => m.includes("the site returned an empty table"))).toBe(true);
+    expect(logs.some((m) => m.includes("flat pricing"))).toBe(false);
+  });
+
+  it("asks as before when the feed does not say whether a lease length can be chosen", async () => {
+    const { asked } = await scrapeWith(feed({ leasing: undefined }));
+    expect(asked.some((u) => u.includes("/leasing/"))).toBe(true);
+  });
+
+  it("lets a unit's own lease length win over the feed-wide one", async () => {
+    const base = feed().data.units as Array<Record<string, unknown>>;
+    const { listings } = await scrapeWith(feed({}, [{ ...base[0]!, display_lease_term: "6 Months" }, base[1]!]));
+    expect(listings.map((l) => l.leaseTermMonths)).toEqual([6, 12]);
+  });
+
+  it("records no lease length for a feed that prices any other way, or names no plausible length", () => {
+    expect(flatLeaseTerm({ pricing_strategy: "flat_pricing", flat_pricing_lease_term_months: 12 })).toBe(12);
+    expect(flatLeaseTerm({ pricing_strategy: "revenue_management", flat_pricing_lease_term_months: 12 })).toBeNull();
+    expect(flatLeaseTerm({ pricing_strategy: null, flat_pricing_lease_term_months: 12 })).toBeNull();
+    for (const months of [0, 37, 12.5, null, undefined, "12" as unknown as number]) {
+      expect(flatLeaseTerm({ pricing_strategy: "flat_pricing", flat_pricing_lease_term_months: months })).toBeNull();
+    }
+  });
+
+  it("reads a building's own website only where its config names the page", async () => {
+    // 1225 Old Town names its floor-plan page and is read as before.
+    expect(marketingPageUrl(buildingById("1225-old-town"))).toBe("https://1225oldtown.com/floorplans/");
+    expect(marketingPageUrl(flatBuilding())).toBeNull();
+    const named = await scrapeWith(feed(), flatBuilding({ sightmapApiUrl: API, marketingPageUrl: "https://flat.example/plans/" }));
+    expect(named.asked).toEqual([API, "https://flat.example/plans/"]);
+    // That page answered 404 here: said as a gap, like any page that is named and not read.
+    expect(named.gaps).toHaveLength(1);
+    for (const bad of ["http://flat.example/plans/", "plans/", 42]) {
+      expect(() => marketingPageUrl(flatBuilding({ sightmapApiUrl: API, marketingPageUrl: bad }))).toThrow(
+        /marketingPageUrl must be an https URL/,
+      );
+    }
+  });
+});
+
+describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-12-11)", () => {
+  /** When both feeds were captured: 4:42 am Chicago, 11 Dec 2026. */
+  const DEC11 = new Date("2026-12-11T10:42:38Z");
+  const scrapeCounting = async (id: string) => {
+    const asked: string[] = [];
+    const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+    const gaps: string[] = [];
+    const base = makeFixtureFetch(join(ROOT, "scraper", "fixtures", id));
+    const ctx: AdapterContext = {
+      ...ctxFor(id, out, DEC11),
+      fetch: (async (input: string | URL | Request) => {
+        asked.push(String(input));
+        return base(input);
+      }) as typeof fetch,
+      reportGap: (t) => gaps.push(t),
+    };
+    out.listings = await sightmap.scrape(buildingById(id), ctx);
+    for (const l of out.listings) UnitListingSchema.parse(l);
+    return { ...out, asked, gaps };
+  };
+
+  it("The Sinclair: every apartment, for a 12-month lease, with its move-in date and required fees", async () => {
+    const { listings, alsoListed, asked, gaps, logs } = await scrapeCounting("the-sinclair");
+    expect(asked).toEqual(["https://sightmap.com/app/api/v1/m1ywyg77wq0/sightmaps/12856"]);
+    expect(gaps).toEqual([]);
+    expect(alsoListed).toEqual([]);
+    expect(listings).toHaveLength(14);
+    expectSaneListings(listings, "2026-12-11");
+    for (const l of listings) {
+      expect(l.leaseTermMonths).toBe(12);
+      expect(l.leaseTerms).toBeUndefined();
+      // The bundled utility charge has amounts; insurance and electricity only words.
+      expect(l.monthlyFees).toEqual({ min: 120, max: 220 });
+      expect(l.monthlyFeesUnpriced).toEqual([
+        "Renter Provided Liability Insurance: Varies",
+        "Utility - Electric Service: 3rd Party",
+      ]);
+    }
+    expect(listings.map((l) => l.beds).sort()).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3]);
+    // Plan names arrive as JSON text in this feed; the plan's own name is kept.
+    expect(listings.find((l) => l.unitNumber === "0213")).toMatchObject({
+      floorplanName: "Studio-S1",
+      beds: 0,
+      sqft: 505,
+      price: 2412,
+      availableDate: "2026-12-15",
+      availableNow: false,
+    });
+    expect(listings.find((l) => l.unitNumber === "0905")).toMatchObject({
+      floorplanName: "2 Bed/2 Bath-2D-2",
+      beds: 2,
+      baths: 2,
+      sqft: 1205,
+      price: 5348,
+      availableDate: "2026-12-11",
+      availableNow: true,
+    });
+    expect(logs.some((m) => m.includes("one 12-month lease (flat pricing)"))).toBe(true);
+  });
+
+  it("records the sentences of a feed's small print on the lowest possible rent, and logs where they are not what the config records", async () => {
+    /** A building's captured SightMap feed: the one its fixture manifest serves for the feed's address. */
+    const capturedFeed = (id: string) => {
+      const dir = join(ROOT, "scraper", "fixtures", id);
+      const entries = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { match: string; file: string }[];
+      const feeds = entries.filter((e) => /\/app\/api\/v1\/[^/]+\/sightmaps\/\d+$/.test(e.match));
+      expect(feeds, id).toHaveLength(1);
+      return JSON.parse(readFileSync(join(dir, feeds[0]!.file), "utf8")) as { data: Parameters<typeof feedSmallPrint>[0] };
+    };
+    /** The sentence of The Sinclair's small print, as captured on 11 Dec: in its calculator's small print and its pricing's. */
+    const sinclairWords = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
+    // Every building read from a SightMap feed: the config records exactly the sentences its captured feed has.
+    const ids = config.buildings.filter((b) => b.adapter === "sightmap").map((b) => b.id);
+    expect(ids.sort()).toEqual(["1225-old-town", "exhibit-on-superior", "the-sinclair"]);
+    for (const id of ids) {
+      expect(feedSmallPrint(capturedFeed(id).data), id).toEqual({ sentences: buildingById(id).publishes?.lowestPossibleSentences ?? [], cut: [] });
+    }
+    expect(feedSmallPrint(capturedFeed("the-sinclair").data).sentences).toEqual([sinclairWords]);
+    expect(buildingById("the-sinclair").publishes?.rentIsLowest).toBe(true);
+    // A sentence recorded empty, or of spaces alone, is refused: no run would read it, so it would warn for ever.
+    const recordedAs = (lowestPossibleSentences: string[]) =>
+      BuildingConfigSchema.safeParse({ ...buildingById("the-sinclair"), publishes: { ...buildingById("the-sinclair").publishes, lowestPossibleSentences } }).success;
+    expect(recordedAs([sinclairWords])).toBe(true);
+    expect(recordedAs([""])).toBe(false);
+    expect(recordedAs(["  "])).toBe(false);
+    // In every field of small print a feed has, its unit disclaimers however they are kept.
+    const sentence = "Rent shown is the lowest possible.";
+    for (const data of [
+      { calculator_disclaimer: sentence },
+      { pricing_disclaimer: { pricing_disclaimer: { long_description: sentence } } },
+      { pricing_disclaimer: { pricing_disclaimer: { short_description: sentence } } },
+      { disclaimer: sentence },
+      { disclaimer_short: sentence },
+      { unit_disclaimers: [sentence] },
+      { unit_disclaimers: [{ id: 1, text: sentence }] },
+      { unit_disclaimers: { "1205": { text: sentence } } },
+    ]) {
+      expect(feedSmallPrint(data), JSON.stringify(data)).toEqual({ sentences: [sentence], cut: [] });
+    }
+    expect(feedSmallPrint({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toEqual({ sentences: [], cut: [] });
+    expect(feedSmallPrint({})).toEqual({ sentences: [], cut: [] });
+    // Each once, in the order read, and a denial as well as a claim: what they mean is for a person to read.
+    expect(
+      feedSmallPrint({
+        calculator_disclaimer: `*${sinclairWords}\r\nPricing varies.`,
+        pricing_disclaimer: { pricing_disclaimer: { long_description: `<p>${sinclairWords}</p><p>Rent shown is not the lowest possible.</p>` } },
+      }),
+    ).toEqual({ sentences: [sinclairWords, "Rent shown is not the lowest possible."], cut: [] });
+
+    // Every run records what its feed has, whatever the config; its log says where the two differ, and nothing where they agree.
+    const readingOf = async (id: string, publishes: BuildingConfig["publishes"], calculatorDisclaimer?: string) => {
+      const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+      const observed: unknown[] = [];
+      const ctx = ctxFor(id, out, DEC11);
+      // The captured feed, its calculator's small print replaced where a case gives its own.
+      const served: typeof fetch = async (input, init) => {
+        const res = await ctx.fetch(input, init);
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (calculatorDisclaimer === undefined || !/\/sightmaps\/\d+$/.test(url)) return res;
+        const body = (await res.json()) as { data: Record<string, unknown> };
+        body.data.calculator_disclaimer = calculatorDisclaimer;
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      await sightmap.scrape(
+        { ...buildingById(id), publishes },
+        { ...ctx, fetch: served, reportGap: () => {}, reportObserved: (facts) => observed.push(facts) },
+      );
+      return { observed, logged: out.logs.filter((m) => m.includes("publishes.lowestPossibleSentences")) };
+    };
+    const start =
+      "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ";
+    const sinclair = buildingById("the-sinclair").publishes;
+    expect(await readingOf("the-sinclair", sinclair)).toEqual({ observed: [{ lowestPossibleSentences: [sinclairWords] }], logged: [] });
+    // Recorded as the site worded it before: the sentence gone and the one in its place quoted, with what the dashboard says.
+    const before = "Base Rent shown is the lowest possible rental price.";
+    expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [before] })).toEqual({
+      observed: [{ lowestPossibleSentences: [sinclairWords] }],
+      logged: [
+        `${start}it no longer says “${before}”, and it now says “${sinclairWords}” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+      ],
+    });
+    // A sentence past the 2,000 characters a run reads of one: recorded as far as it was read, its cut recorded with
+    // it, and quoted so.
+    const longWords = `${sinclairWords.slice(0, -1)}, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+    const longCut = feedSmallPrint({ calculator_disclaimer: longWords }).sentences[0]!;
+    expect(longCut.length).toBeLessThan(longWords.length);
+    expect(await readingOf("the-sinclair", sinclair, longWords)).toEqual({
+      observed: [{ lowestPossibleSentences: [longCut, sinclairWords], cutSentences: [0] }],
+      logged: [
+        `${start}it says “${longCut}…” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+      ],
+    });
+    expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [longWords, sinclairWords] }, longWords)).toEqual({
+      observed: [{ lowestPossibleSentences: [longCut, sinclairWords], cutSentences: [0] }],
+      logged: [],
+    });
+    // Exhibit's small print has no sentence with the words in it.
+    const exhibit = buildingById("exhibit-on-superior").publishes;
+    expect(await readingOf("exhibit-on-superior", exhibit)).toEqual({ observed: [{ lowestPossibleSentences: [] }], logged: [] });
+    expect(await readingOf("exhibit-on-superior", { ...exhibit, lowestPossibleSentences: [sinclairWords] })).toEqual({
+      observed: [{ lowestPossibleSentences: [] }],
+      logged: [
+        `${start}it no longer says “${sinclairWords}” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.`,
+      ],
+    });
+  });
+
+  it("Exhibit on Superior: every apartment, 2027 move-in dates included, for a 12-month lease", async () => {
+    const { listings, alsoListed, asked, gaps, logs } = await scrapeCounting("exhibit-on-superior");
+    // The feed, then the building's Fees page (the feed lists no monthly charges).
+    expect(asked).toEqual(["https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401", "https://www.rentatexhibit.com/fees"]);
+    expect(gaps).toEqual([]);
+    expect(alsoListed).toEqual([]);
+    expect(listings).toHaveLength(18);
+    expectSaneListings(listings, "2026-12-11");
+    expect(listings.every((l) => l.leaseTermMonths === 12 && l.leaseTerms === undefined)).toBe(true);
+    expect(listings.filter((l) => l.beds === 2)).toHaveLength(12);
+    expect(listings.filter((l) => l.availableNow === false).map((l) => [l.unitNumber, l.availableDate])).toEqual([
+      ["0205", "2027-02-21"],
+      ["0403", "2027-02-12"],
+      ["0809", "2027-03-09"],
+      ["0910", "2027-03-12"],
+      ["1304", "2027-01-28"],
+      ["1307", "2027-01-06"],
+      ["1404", "2027-01-10"],
+      ["1509", "2027-01-22"],
+      ["2703", "2027-03-01"],
+      ["2904", "2027-01-13"],
+      ["3203", "2027-01-27"],
+    ]);
+    expect(listings.find((l) => l.unitNumber === "0205")).toMatchObject({
+      beds: 2,
+      baths: 1,
+      sqft: 821,
+      price: 3450,
+    });
+    // Plan names: an internal code ("ex2bd05a") or a very long name gives way
+    // to the feed's own label for the plan; a note on the photos is dropped.
+    expect(Object.fromEntries(listings.map((l) => [l.unitNumber, l.floorplanName]))).toMatchObject({
+      "0205": "2Bd/1Ba",
+      "0208": "2Bd/2Ba",
+      "0403": "1Bd/1Ba",
+      "0804": "2 Bed 2 Bath plus Den SE",
+      "0809": "2 bedroom 1 bathroom",
+      "0910": "10 Convertible N",
+      "1001": "2 bedroom 2 bathroom",
+      "1007": "07 1 Bed Park View W",
+      "2703": "03 Studio East City View",
+      "3203": "Junior Convertible",
+    });
+    // "Junior Convertible" plans, filed as studios, keep their own label — the
+    // Fees page prices a Jr. Convertible apart from a Convertible. 0910's name
+    // says only "Convertible"; the feed files it as a Junior Convertible.
+    expect(listings.filter((l) => /convertible/i.test(l.planType ?? "")).map((l) => [l.unitNumber, l.planType])).toEqual([
+      ["0910", "Junior Convertible"],
+      ["3203", "Junior Convertible"],
+    ]);
+    // The required monthly charges (utility bundle + Zentro internet) from the
+    // Fees page, by floor plan. 0910 is "10 Convertible N" by name, but the
+    // feed files it as a Junior Convertible, and at 478 sq ft it is one.
+    expect(Object.fromEntries(listings.map((l) => [l.unitNumber, l.monthlyFees]))).toEqual({
+      "0205": { min: 220, max: 220 },
+      "0208": { min: 245, max: 245 },
+      "0403": { min: 200, max: 200 },
+      "0804": { min: 260, max: 260 },
+      "0809": { min: 220, max: 220 },
+      "0910": { min: 170, max: 170 },
+      "1001": { min: 245, max: 245 },
+      "1007": { min: 200, max: 200 },
+      "1304": { min: 260, max: 260 },
+      "1307": { min: 200, max: 200 },
+      "1401": { min: 245, max: 245 },
+      "1404": { min: 260, max: 260 },
+      "1509": { min: 220, max: 220 },
+      "1901": { min: 245, max: 245 },
+      "2401": { min: 245, max: 245 },
+      "2703": { min: 170, max: 170 },
+      "2904": { min: 260, max: 260 },
+      "3203": { min: 170, max: 170 },
+    });
+    expect(listings.every((l) => l.monthlyFeesUnpriced === undefined)).toBe(true);
+    expect(logs.some((m) => m.startsWith("fee page: 8 floor-plan rows"))).toBe(true);
+  });
+});
+
+describe("fee table (a building's own page of the charges it requires every month)", () => {
+  const FEES_URL = "https://www.rentatexhibit.com/fees";
+  const API = "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401";
+  const DIR = join(ROOT, "scraper", "fixtures", "exhibit-on-superior");
+  /** Exhibit's Fees page as it was on 11 Dec 2026. */
+  const FEES_HTML = readFileSync(join(DIR, "01-fees.html"), "utf8");
+  const DEC11 = new Date("2026-12-11T10:42:38Z");
+  /** The den row of the utility + internet table (the first table to list one). */
+  const DEN_ROW = /<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?2 Bedroom \+ Den(?:(?!<tr\b)[\s\S])*?<\/tr>/;
+  type Page = string | { status: number; body?: string } | Error;
+  type Feed = { data: { units: { unit_number: string; total_additional_expenses?: unknown }[] } };
+
+  /** Exhibit's feed (optionally edited), with its fee page answered by `page`. */
+  const scrapeExhibit = async (page: Page, editFeed?: (feed: Feed) => void) => {
+    const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
+    const gaps: string[] = [];
+    const base = makeFixtureFetch(DIR);
+    const ctx: AdapterContext = {
+      ...ctxFor("exhibit-on-superior", out, DEC11),
+      fetch: (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === API && editFeed) {
+          const feed = (await (await base(input)).json()) as Feed;
+          editFeed(feed);
+          return new Response(JSON.stringify(feed));
+        }
+        if (url !== FEES_URL) return base(input);
+        if (page instanceof Error) throw page;
+        if (typeof page === "string") return new Response(page, { headers: { "content-type": "text/html" } });
+        return new Response(page.body ?? "", { status: page.status });
+      }) as typeof fetch,
+      reportGap: (t) => gaps.push(t),
+    };
+    out.listings = await sightmap.scrape(buildingById("exhibit-on-superior"), ctx);
+    for (const l of out.listings) UnitListingSchema.parse(l);
+    const fees = Object.fromEntries(out.listings.map((l) => [l.unitNumber, l.monthlyFees]));
+    return { ...out, gaps, fees };
+  };
+  const rowsOf = (html: string): FeeRow[] => {
+    const reading = parseFeeTable(html);
+    if (!("rows" in reading)) throw new Error(`not read: ${reading.problem}`);
+    return reading.rows;
+  };
+
+  it("reads the real page: eight floor-plan rows, each the sum of its two charges", () => {
+    expect(rowsOf(FEES_HTML).map((r) => [r.label, r.beds, r.baths, r.den, r.kind, r.total])).toEqual([
+      ["Studio", 0, null, false, "studio", 170],
+      ["Jr. Convertible", 0, null, false, "junior convertible", 170],
+      ["Convertible", 0, null, false, "convertible", 180],
+      ["1 Bedroom", 1, null, false, null, 200],
+      ["2 Bedroom / 1 Bath", 2, 1, false, null, 220],
+      ["2 Bedroom / 2 Bath", 2, 2, false, null, 245],
+      ["2 Bedroom + Den", 2, null, true, null, 260],
+      ["3 Bedroom / 3 Bath", 3, 3, false, null, 290],
+    ]);
+    // A table whose header is in its body (no <thead>) is read the same way.
+    const noThead = FEES_HTML.replace(/<thead>([\s\S]*?)<\/thead><tbody>/g, "<tbody>$1");
+    expect(rowsOf(noThead)).toEqual(rowsOf(FEES_HTML));
+  });
+
+  it("a page that changed is not read: a row that does not add up, a cell that is no amount, a renamed header", () => {
+    const sumOff = FEES_HTML.replace("$<!-- -->260<!-- -->/month", "$<!-- -->275<!-- -->/month");
+    expect(parseFeeTable(sumOff)).toEqual({
+      problem: "the table of monthly charges by floor plan changed: its row “2 Bedroom + Den” does not add up ($165 + $95 is not $275)",
+    });
+    const words = FEES_HTML.replace("$<!-- -->165<!-- -->/month", "Included");
+    expect(parseFeeTable(words)).toEqual({
+      problem: "the table of monthly charges by floor plan changed: its row “2 Bedroom + Den” is not a label followed by 3 monthly amounts",
+    });
+    const renamed = FEES_HTML.replace(">Floor plan</th>", ">Apartment type</th>");
+    expect(parseFeeTable(renamed)).toEqual({ problem: "no table of monthly charges by floor plan on the page" });
+    expect(parseFeeTable("<html><body><p>Fees coming soon</p></body></html>")).toEqual({
+      problem: "no table of monthly charges by floor plan on the page",
+    });
+  });
+
+  it("a page that changed: every apartment still listed at base rent, and the building's page says the charges are missing", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace("$<!-- -->260<!-- -->/month", "$<!-- -->275<!-- -->/month"));
+    expect(run.listings).toHaveLength(18);
+    expect(run.listings.every((l) => l.monthlyFees === undefined)).toBe(true);
+    expect(run.gaps).toEqual([feeTableGap("changed", "")]);
+    expect(run.gaps[0]).toBe(
+      "The building’s fee page answered this run, but its table of monthly charges by floor plan has changed. The charges the building requires on top of rent every month come from that table, so they are missing from this snapshot: the rents shown are base rent only.",
+    );
+    expect(run.logs.some((m) => m.includes("does not add up") && m.endsWith("required monthly charges skipped"))).toBe(true);
+  });
+
+  it("a fee page that could not be read: said in plain words, refusals as refusals; prices unaffected", async () => {
+    const cases: [Page, string][] = [
+      [{ status: 404 }, "could not be read this run (HTTP 404)"],
+      [{ status: 403 }, "refused the tracker this run (HTTP 403)"],
+      [{ status: 429 }, "refused the tracker this run (HTTP 429)"],
+      ["<html><title>Just a moment...</title><body>Checking your browser</body></html>", "refused the tracker this run (HTTP 200)"],
+      [new Error("socket hang up"), "could not be read this run (the request failed)"],
+    ];
+    const reference = await scrapeExhibit(FEES_HTML);
+    for (const [page, says] of cases) {
+      const run = await scrapeExhibit(page);
+      expect(run.gaps, says).toHaveLength(1);
+      expect(run.gaps[0], says).toContain(`The building’s fee page ${says}.`);
+      expect(run.gaps[0], says).toContain("the rents shown are base rent only");
+      expect(run.listings.every((l) => l.monthlyFees === undefined), says).toBe(true);
+      expect(run.listings.map((l) => [l.unitNumber, l.price, l.availableDate]), says).toEqual(
+        reference.listings.map((l) => [l.unitNumber, l.price, l.availableDate]),
+      );
+    }
+  });
+
+  it("a floor plan the page has no row for: only those apartments go without, and they are named", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace(DEN_ROW, ""));
+    expect(run.gaps).toEqual([
+      "The building’s fee page has no row for one floor plan listed this run: 2BdDen/2Ba (#0804, #1304, #1404, #2904). The charges the building requires on top of rent every month are missing for those apartments: their rents are shown as base rent only.",
+    ]);
+    for (const unit of ["0804", "1304", "1404", "2904"]) expect(run.fees[unit], unit).toBeUndefined();
+    expect(run.listings.filter((l) => l.monthlyFees !== undefined)).toHaveLength(14);
+    expect(run.fees["1001"]).toEqual({ min: 245, max: 245 });
+    expect(feeTableUnmatchedGap([{ label: "Penthouse", units: ["3501"] }])).toBe(
+      "The building’s fee page has no row for one floor plan listed this run: Penthouse (#3501). The charges the building requires on top of rent every month are missing for that apartment: its rent is shown as base rent only.",
+    );
+  });
+
+  it("a feed that lists its own charges: the fee page's row is shown, never added to the feed's; without a row, the feed's figure stands", async () => {
+    const run = await scrapeExhibit(FEES_HTML.replace(DEN_ROW, ""), (feed) => {
+      for (const u of feed.data.units) {
+        if (u.unit_number === "0205") u.total_additional_expenses = [100, 100];
+        if (u.unit_number === "0804") u.total_additional_expenses = [50, 60];
+      }
+    });
+    expect(run.fees["0205"]).toEqual({ min: 220, max: 220 });
+    expect(run.fees["0804"]).toEqual({ min: 50, max: 60 });
+    expect(run.logs).toContain(
+      "the fee page and the feed disagree on the monthly charges for #0205 (feed $100–$100, fee page $220–$220) — the fee page's figure is shown",
+    );
+    // 0804 has the feed's figure; the other three den apartments have none.
+    expect(run.gaps).toHaveLength(1);
+    expect(run.gaps[0]).toContain("2BdDen/2Ba (#1304, #1404, #2904)");
+  });
+
+  it("matching a plan to a row: the feed's own label decides; the plan's name only when there is no label", () => {
+    const rows = rowsOf(FEES_HTML);
+    const plan = (over: Partial<PlanFacts>): PlanFacts => ({ bedroom_count: 0, bathroom_count: 1, ...over });
+    // Exhibit's 0910: "10 Convertible N" by name, a Junior Convertible by label (and by size).
+    expect(feesForPlan(rows, plan({ filter_label: "Junior Convertible", name: "10 Convertible N" }))).toEqual({ min: 170, max: 170 });
+    expect(feesForPlan(rows, plan({ filter_label: null, name: "10 Convertible N" }))).toEqual({ min: 180, max: 180 });
+    expect(feesForPlan(rows, plan({ filter_label: "Studio", name: "03 Studio East City View" }))).toEqual({ min: 170, max: 170 });
+    // A studio of no stated kind, or one that names two: the range over the studio rows.
+    expect(feesForPlan(rows, plan({ filter_label: "0 Bed", name: "S1" }))).toEqual({ min: 170, max: 180 });
+    expect(feesForPlan(rows, plan({ filter_label: "", name: "Studio/Convertible" }))).toEqual({ min: 170, max: 180 });
+    const two = { bedroom_count: 2, bathroom_count: 2 };
+    expect(feesForPlan(rows, { ...two, filter_label: "2BdDen/2Ba", name: "2 Bed 2 Bath plus Den SE" })).toEqual({ min: 260, max: 260 });
+    expect(feesForPlan(rows, { ...two, filter_label: null, name: "2 Bed 2 Bath plus Den SE" })).toEqual({ min: 260, max: 260 });
+    expect(feesForPlan(rows, { ...two, filter_label: "2Bd/2Ba", name: "2 Bed plus Den" })).toEqual({ min: 245, max: 245 });
+    expect(feesForPlan(rows, { ...two, filter_label: "Garden 2Bd/2Ba" })).toEqual({ min: 245, max: 245 });
+    expect(feesForPlan(rows, { bedroom_count: 2, bathroom_count: 1, filter_label: "2Bd/1Ba" })).toEqual({ min: 220, max: 220 });
+    expect(feesForPlan(rows, { bedroom_count: 1, bathroom_count: 1, filter_label: "1Bd/1Ba" })).toEqual({ min: 200, max: 200 });
+    // Types the table does not list: no row, no figure.
+    expect(feesForPlan(rows, { bedroom_count: 3, bathroom_count: 2, filter_label: "3Bd/2Ba" })).toBeNull();
+    expect(feesForPlan(rows, { bedroom_count: 1, bathroom_count: 1, filter_label: "1BdDen/1Ba" })).toBeNull();
+    expect(feesForPlan(rows, { bedroom_count: 4, bathroom_count: 3, filter_label: "4Bd/3Ba" })).toBeNull();
+  });
+
+  it("amounts and row labels", () => {
+    expect(monthlyAmount("$95/month")).toBe(95);
+    expect(monthlyAmount("$ 1,050 / mo.")).toBe(1050);
+    expect(monthlyAmount("$170")).toBe(170);
+    expect(monthlyAmount("$12.50/month")).toBe(12.5);
+    for (const no of ["95", "$95–$195", "Included", "$1,05", "", "$95/year", "From $95/month"]) {
+      expect(monthlyAmount(no), no).toBeNull();
+    }
+    expect(describeFeeLabel("2 Bed/2 Bath & Den")).toEqual({ beds: 2, baths: 2, den: true, kind: null });
+    expect(describeFeeLabel("Junior Convertible")).toEqual({ beds: 0, baths: null, den: false, kind: "junior convertible" });
+    expect(describeFeeLabel("Penthouse")).toEqual({ beds: null, baths: null, den: false, kind: null });
+  });
+
+  it("the page is named in the config, as an https URL; a building that names none is not asked", () => {
+    const exhibit = buildingById("exhibit-on-superior");
+    expect(feeTableUrl(exhibit)).toBe(FEES_URL);
+    expect(feeTableUrl(buildingById("the-sinclair"))).toBeNull();
+    expect(feeTableUrl(buildingById("1225-old-town"))).toBeNull();
+    for (const bad of ["http://www.rentatexhibit.com/fees", "fees", 42]) {
+      expect(() => feeTableUrl({ ...exhibit, adapterOptions: { sightmapApiUrl: API, feeTableUrl: bad } })).toThrow(
+        /feeTableUrl must be an https URL/,
+      );
+    }
+  });
+
+  it("plan names: an internal code or a note on the photos is not shown", () => {
+    expect(cleanPlanName({ name: "ex2bd05a", bedroom_count: 2, filter_label: "2Bd/1Ba" })).toBe("2Bd/1Ba");
+    expect(cleanPlanName({ name: "excnv03c", bedroom_count: 0, filter_label: "Junior Convertible" })).toBe("Junior Convertible");
+    expect(cleanPlanName({ name: "ex2bd05a", bedroom_count: 2 })).toBe("2 BR");
+    expect(cleanPlanName({ name: "2 bedroom 2 bathroom (pics of 2801)", bedroom_count: 2 })).toBe("2 bedroom 2 bathroom");
+    for (const kept of ["A1", "S1", "PH1", "Studio-S1", "Penthouse1", "bhra11.1 1 BR, 1 BTH"]) {
+      expect(cleanPlanName({ name: kept, bedroom_count: 1, filter_label: "1Bd/1Ba" }), kept).toBe(kept);
+    }
+    expect(cleanPlanName({ name: '{"name":"bhre3.1 Studio ","provider_id":"30"}', bedroom_count: 0 })).toBe("bhre3.1 Studio");
+  });
+});
+
 describe("sightmap adapter (rows that are not ordinary units)", () => {
   const plans = [
     { id: "p1", name: "S1", bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio" },
     // The real payload carries this placeholder: no label, no bathrooms.
     { id: "tmp", name: "TEMP", bedroom_count: 0, bathroom_count: 0, bedroom_label: null, filter_label: "Coming Soon" },
     { id: "cv", name: '{"name":"bhre1.1 Convertible ","provider_id":"28"}', bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio", filter_label: "bhre1.1 Convertible" },
+    { id: "jcv", name: "Jr. Convertible C", bedroom_count: 0, bathroom_count: 1, bedroom_label: "Studio", filter_label: null },
   ];
   const u = (over: object) => ({
     id: "u1",
@@ -620,10 +1235,15 @@ describe("sightmap adapter (rows that are not ordinary units)", () => {
   });
 
   it("labels convertible plans, which the site files under studios", async () => {
-    const { listings } = await scrape([u({ floor_plan_id: "cv" }), u({ id: "u2", unit_number: "0902" })]);
+    const { listings } = await scrape([
+      u({ floor_plan_id: "cv" }),
+      u({ id: "u2", unit_number: "0902" }),
+      u({ id: "u3", unit_number: "0903", floor_plan_id: "jcv" }),
+    ]);
     expect(listings.map((l) => [l.unitNumber, l.beds, l.planType])).toEqual([
       ["0901", 0, "Convertible"],
       ["0902", 0, undefined],
+      ["0903", 0, "Junior Convertible"],
     ]);
   });
 

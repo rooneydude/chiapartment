@@ -127,9 +127,43 @@ describe("like-for-like price changes", () => {
       unit("0812", 2382, { beds: 0, leaseTermMonths: 18, leaseTerms: terms([14, 2350], [18, 2382]) }),
     ];
     const d = computeDelta(prev, curr, T0, T1);
+    // $2,350 is the new run's lease-table price for 14 months, not the rent it advertises ($2,382 for 18).
     expect(d.priceChanges).toEqual([
-      { unitNumber: "0812", floorplanName: "A1", from: 2409, to: 2350, beds: 0, fromTerm: 14, toTerm: 14 },
+      { unitNumber: "0812", floorplanName: "A1", from: 2409, to: 2350, beds: 0, fromTerm: 14, toTerm: 14, toAdvertised: false },
     ]);
+  });
+
+  it("marks only a change to a price from the lease table as not the rent the site advertises", () => {
+    // The table's price at the earlier length can be the advertised rent's figure, and still not be that rent.
+    const sameFigure = computeDelta(
+      [unit("0812", 2409, { leaseTermMonths: 14 })],
+      [unit("0812", 2382, { leaseTermMonths: 18, leaseTerms: terms([14, 2382], [18, 2382]) })],
+      T0,
+      T1,
+    );
+    expect(sameFigure.priceChanges).toEqual([
+      { unitNumber: "0812", floorplanName: "A1", from: 2409, to: 2382, beds: 1, fromTerm: 14, toTerm: 14, toAdvertised: false },
+    ]);
+    for (const [prev, curr] of [
+      // The other way round: the new run's advertised rent, at its own length.
+      [
+        unit("0812", 2409, { beds: 0, leaseTermMonths: 18, leaseTerms: terms([14, 2350], [18, 2409]) }),
+        unit("0812", 2390, { beds: 0, leaseTermMonths: 14 }),
+      ],
+      // The same length; both tables (advertised rent against advertised rent); no length, or one given as null.
+      [unit("0812", 2409, { leaseTermMonths: 12 }), unit("0812", 2390, { leaseTermMonths: 12 })],
+      [
+        unit("0812", 2409, { leaseTermMonths: 18, leaseTerms: terms([12, 2500], [18, 2409]) }),
+        unit("0812", 2390, { leaseTermMonths: 15, leaseTerms: terms([12, 2450], [15, 2390]) }),
+      ],
+      [unit("0812", 2409), unit("0812", 2390)],
+      [unit("0812", 2409), unit("0812", 2390, { leaseTermMonths: null })],
+      [unit("0812", 2409, { leaseTermMonths: null }), unit("0812", 2390, { leaseTermMonths: null })],
+    ]) {
+      const d = computeDelta([prev!], [curr!], T0, T1);
+      expect(d.priceChanges).toHaveLength(1);
+      expect(d.priceChanges[0], JSON.stringify([prev, curr])).not.toHaveProperty("toAdvertised");
+    }
   });
 
   it("flags a term switch it cannot align, and realPriceChanges drops it", async () => {

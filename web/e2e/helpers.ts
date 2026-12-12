@@ -9,6 +9,7 @@ import {
   SnapshotSchema,
   type AlsoListed,
   type BuildingHistory,
+  type BuildingSnapshot,
   type CompiledConfig,
   type OmittedListing,
   type UnitListing,
@@ -58,6 +59,8 @@ export interface BuildingDay {
   omitted?: OmittedListing[];
   notices?: string[];
   gaps?: string[];
+  /** What the run read on the site of what buildings.json records (a SightMap feed's small print). */
+  observed?: NonNullable<BuildingSnapshot["observed"]>;
   /** A scrape that failed. With `blocked`, the site's bot protection refused it. */
   error?: string;
   blocked?: boolean;
@@ -99,19 +102,31 @@ const SOURCE = { adapter: "test", fetchedUrl: "https://example.com/" };
 /**
  * Write the runs as snapshots, compile them with the real compiler, return
  * the compiled data folder. The buildings are the tracker's own
- * (buildings.json); the day the lease is to start is the tests'
- * (`leaseStart`: a day, or null for a tracker that names none).
+ * (buildings.json), as `publishes` amends what their sites publish; the
+ * day the lease is to start is the tests' (`leaseStart`: a day, or null for a
+ * tracker that names none).
  */
 export function compileWorld(
   name: string,
   runs: [timestamp: string, run: Run][],
-  { leaseStart = LEASE_START }: { leaseStart?: string | null } = {},
+  {
+    leaseStart = LEASE_START,
+    publishes = {},
+  }: { leaseStart?: string | null; publishes?: Record<string, Record<string, boolean | string[]>> } = {},
 ): string {
   const root = mkdtempSync(join(tmpdir(), `chiapartment-e2e-${name}-`));
   worlds.push(root);
-  const config = JSON.parse(readFileSync(join(REPO, "buildings.json"), "utf8")) as { focus: Record<string, unknown> };
+  const config = JSON.parse(readFileSync(join(REPO, "buildings.json"), "utf8")) as {
+    focus: Record<string, unknown>;
+    buildings: { id: string; publishes?: Record<string, boolean | string[]> }[];
+  };
   if (leaseStart === null) delete config.focus.leaseStart;
   else config.focus.leaseStart = leaseStart;
+  for (const [id, facts] of Object.entries(publishes)) {
+    const building = config.buildings.find((b) => b.id === id);
+    if (!building) throw new Error(`no building ${id} in buildings.json`);
+    building.publishes = { ...building.publishes, ...facts };
+  }
   writeFileSync(join(root, "buildings.json"), JSON.stringify(config, null, 2));
   mkdirSync(join(root, "data", "snapshots"), { recursive: true });
   // The 3D view's surroundings and 1225's unit positions, as committed.
@@ -140,6 +155,7 @@ export function compileWorld(
               ...(d.omitted ? { omitted: d.omitted } : { alsoListed: d.alsoListed ?? [] }),
               ...(d.notices ? { notices: d.notices } : {}),
               ...(d.gaps ? { gaps: d.gaps } : {}),
+              ...(d.observed ? { observed: d.observed } : {}),
             },
       ),
     });

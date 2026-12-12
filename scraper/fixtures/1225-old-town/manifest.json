@@ -83,5 +83,10 @@
     "match": "https://sightmap.com/app/api/v1/leasing/8ywko5k4vlx/unit/10028926?sightmap_id=87594&currency_code=USD&date=2026-11-15",
     "file": "16-app-api-v1-leasing-8ywko5k4vlx-unit-10028926.json",
     "contentType": "application/json"
+  },
+  {
+    "match": "https://cdn.sightmap.com/assets/jl/w0/jlw03719w2y/fc/e9/fce9ad8d3013195248157eba57691583.geojson",
+    "file": "17-unit-map.geojson",
+    "contentType": "application/json"
   }
 ]

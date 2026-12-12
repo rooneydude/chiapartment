@@ -467,7 +467,13 @@ export async function generateSkyline(root: string): Promise<void> {
       console.warn(
         `WARNING: no OSM footprint matched tracked building "${b.id}"${
           b.geometry.osmWayId ? ` (osmWayId ${b.geometry.osmWayId} not found)` : ""
-        } — the 3D scene will use a fallback box`,
+        } — ${
+          b.geometry.footprint
+            ? `the 3D scene draws it on its configured footprint${
+                b.geometry.osmWayId !== undefined ? ", without the base it stands on" : ""
+              }`
+            : "the 3D scene will use a fallback box"
+        }`,
       );
     }
   }

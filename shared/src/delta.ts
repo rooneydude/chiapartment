@@ -1,4 +1,4 @@
-import { comparePrices, isAvailableNow, type PriceComparison } from "./listing";
+import { comparePrices, isAdvertisedRent, isAvailableNow, type PriceComparison } from "./listing";
 import { CHICAGO_TZ, chicagoDate } from "./time";
 import type { AlsoListed, FocusDelta, OmittedListing, SnapshotDelta, UnitListing } from "./types";
 
@@ -257,6 +257,8 @@ export function computeDelta(
       beds: u.beds,
       ...(cmp.fromTerm !== undefined ? { fromTerm: cmp.fromTerm } : {}),
       ...(cmp.toTerm !== undefined ? { toTerm: cmp.toTerm } : {}),
+      // A price from the apartment's lease table, not the rent the site advertises (comparePrices, case 3).
+      ...(isAdvertisedRent(u, cmp.to, cmp.toTerm) ? {} : { toAdvertised: false as const }),
       ...(cmp.notComparable ? { notComparable: cmp.notComparable } : {}),
       ...(since ? { since } : {}),
       ...(u.sourceUpdatedAt ? { sourceUpdatedAt: u.sourceUpdatedAt } : {}),

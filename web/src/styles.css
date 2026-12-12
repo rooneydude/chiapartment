@@ -195,6 +195,9 @@ button {
 .stat-sub {
   font-size: 12px;
   color: var(--text-secondary);
+  /* It names the site's type or plan: a long run in one breaks anywhere. The tile's width does not follow its
+     text, so no ordinary word is split. */
+  overflow-wrap: anywhere;
 }
 
 /* ---- skeletons ---- */
@@ -240,7 +243,8 @@ button {
 /* ---- dashboard cards ---- */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  /* never wider than the page: a 320 px phone has less than 340 px for a card */
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -303,6 +307,9 @@ button {
   gap: 6px 16px;
   font-size: 13px;
   color: var(--text-secondary);
+  /* A price names the site's type for it: a long run in one breaks rather than widen the card. A price only wraps
+     when it is wider than the card, which no ordinary one is. */
+  overflow-wrap: anywhere;
 }
 
 .card .prices strong {
@@ -463,6 +470,12 @@ table.units td.num.price-cell {
   font-size: 12.5px;
 }
 
+/* A floor box holding text that is not a number filters nothing (Filters.tsx). */
+.filters input[type="number"][aria-invalid="true"] {
+  border-color: var(--status-critical);
+  box-shadow: 0 0 0 1px var(--status-critical);
+}
+
 /* ---- table ---- */
 .tbl-wrap {
   overflow-x: auto;
@@ -548,12 +561,46 @@ table.units td.price-cell {
   white-space: normal;
 }
 
+/* A row's badge (NEW, BACK, PRICED) goes under its unit number where the column is narrow, rather than push the
+   move-in date off a phone; the number stays with its caret. */
+table.units td.unit-col {
+  white-space: normal;
+}
+
+table.units td.unit-col .row-toggle {
+  white-space: nowrap;
+}
+
+/* A row with no unit number shows its plan name in the button. Caret and name side by side, the name wraps in
+   what the caret leaves of the button, rather than take the whole button's width and run past it. */
+table.units td .row-toggle.plan-toggle {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+/* The caret keeps its width, so a plan name starts where a unit number does. */
+table.units td .row-toggle.plan-toggle .caret {
+  flex: none;
+}
+
+/* The site's plan name goes under its type where the column is narrow, rather than push the last columns off a
+   tablet; it keeps its one line, cut with an ellipsis. */
+table.units td.type-col {
+  white-space: normal;
+}
+
 /* The sixth column is Lease. Where no listing has a lease length (the site
    publishes none) it is a column of dashes: below 900 px it gives way. */
 @media (max-width: 900px) {
   table.units.no-lease th:nth-child(6),
   table.units.no-lease td.lease-col {
     display: none;
+  }
+
+  /* A column's heading may wrap ("Move-" / "in", "Rent" / "@12mo" / "↑") rather than hold its column wider than
+     what is in it. (Not the dashboard's lease-start table, which fits as it is.) */
+  table.unit-table th {
+    white-space: normal;
   }
 }
 
@@ -605,6 +652,7 @@ table.units .plan-name {
   max-width: 11ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   vertical-align: bottom;
   color: var(--text-muted);
   font-size: 12px;
@@ -616,6 +664,20 @@ table.units .plan-as-unit {
   max-width: 20ch;
   white-space: normal;
   vertical-align: top;
+  /* The site's own name: a run longer than the box breaks inside it. break-word, not anywhere, so that the
+     box's narrowest is still its longest word (or the max-width) and a squeezed table never splits a word. */
+  overflow-wrap: break-word;
+}
+
+/* The site's own name for an apartment's type ("Junior Convertible") may wrap between its words, and a run
+   longer than its box (a code, a web address) breaks inside it, rather than push the rent, lease and move-in
+   columns off a narrow screen. A box with a max-width and break-word, not anywhere: the column's narrowest is
+   then its longest word, so a squeezed table never splits an ordinary word. */
+table.units .type-name {
+  display: inline-block;
+  max-width: 20ch;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 table.units .lease-col {
@@ -682,6 +744,8 @@ table.units tbody tr.empty-row td {
   padding: 22px 16px;
   text-align: center;
   color: var(--text-muted);
+  /* a sentence: on a phone it wraps rather than make the table wider than the screen */
+  white-space: normal;
 }
 
 .unit-detail {
@@ -701,6 +765,10 @@ table.units tbody tr.empty-row td {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 14px;
+  /* The site's own names for the type and the plan are among these facts. anywhere, not break-word: each fact
+     is a flex item, which is never narrower than its narrowest content, so a fact holding a long unbroken run
+     would otherwise run off the panel and widen the table. */
+  overflow-wrap: anywhere;
 }
 
 .unit-detail-title {
@@ -713,6 +781,8 @@ table.units tbody tr.empty-row td {
 
 .unit-detail-note {
   max-width: 68ch;
+  /* a site's own words (a special, a fee's name) can hold a long unbroken run: an address, a code */
+  overflow-wrap: anywhere;
 }
 
 .lease-grid {
@@ -780,6 +850,8 @@ table.units tbody tr.empty-row td {
   font-size: 12.5px;
   color: var(--text-secondary);
   border-top: 1px solid var(--grid-line);
+  /* the site's plan names and notes */
+  overflow-wrap: anywhere;
 }
 
 .also-listed-title {
@@ -802,6 +874,47 @@ table.units tbody tr.empty-row td {
   color: var(--text-muted);
 }
 
+/* Below 768 px (a phone turned sideways, a small tablet) all nine columns share less room: tighter cells, and
+   a cell's second line may wrap. */
+@media (max-width: 767px) {
+  table.unit-table th,
+  table.unit-table td {
+    padding-left: 8px;
+    padding-right: 6px;
+  }
+
+  /* A move-in date in another year ("Jan 17, 2027"), or how far it is from the start day ("242d early"), may
+     take two lines… */
+  table.units td.movein-col {
+    white-space: normal;
+  }
+
+  /* …and so may the lease cell's second line ("12 mo $2,334"). */
+  table.units .lease-compare {
+    white-space: normal;
+  }
+
+  /* A plan name in place of a unit number (Stead 220's "Large 1BR + Den - Unit 02") wraps at 12 characters. */
+  table.units .plan-as-unit {
+    max-width: 12ch;
+  }
+}
+
+/* From 641 to 767 px the site's plan name goes under its type, and a row's badge under its unit number, as on a
+   phone. A table shares its spare width among every column that could use more, so a plan name or a badge free
+   to sit beside would take room the lease and move-in cells need to stay on one line. */
+@media (min-width: 641px) and (max-width: 767px) {
+  table.unit-table .plan-name {
+    display: block;
+  }
+
+  table.unit-table td.unit-col .badge {
+    display: block;
+    width: max-content;
+    margin-top: 2px;
+  }
+}
+
 /* On a phone the table keeps unit, type, rent, lease length and move-in
    date on screen; the rest is in each row's detail panel. */
 @media (max-width: 640px) {
@@ -814,24 +927,14 @@ table.units tbody tr.empty-row td {
     display: none;
   }
 
-  table.units th,
-  table.units td {
-    padding-left: 8px;
-    padding-right: 6px;
-  }
-
   table.units .plan-name {
     display: none;
   }
 
-  /* A move-in date in another year ("Jan 17, 2027") may take two lines. */
-  table.units td.movein-col {
-    white-space: normal;
-  }
-
-  /* Lease length and move-in date stay on screen: a long plan name wraps. */
-  table.units .plan-as-unit {
-    max-width: 12ch;
+  /* Lease length and move-in date stay on screen: a long type name wraps, at 10ch, which holds the longest word a
+     site has used ("Convertible", about 9ch). */
+  table.units .type-name {
+    max-width: 10ch;
   }
 
   .topbar {
@@ -856,10 +959,18 @@ table.units tbody tr.empty-row td {
   }
 }
 
-/* The narrowest: the second line of a cell ("12 mo $2,334") may take two. */
-@media (max-width: 380px) {
-  table.units .lease-compare {
-    white-space: normal;
+/* The narrowest phones (320 px wide, or a larger phone zoomed in): a narrower margin and tighter cells, so that
+   the unit table's five columns fit. */
+@media (max-width: 350px) {
+  .shell {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  table.units th,
+  table.units td {
+    padding-left: 3px;
+    padding-right: 3px;
   }
 }
 
@@ -954,6 +1065,8 @@ table.units tbody tr.empty-row td {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* a plan's name is the site's own: a long run in one breaks rather than run past the panel */
+  overflow-wrap: anywhere;
 }
 
 .legend-row .swatch {
@@ -961,6 +1074,8 @@ table.units tbody tr.empty-row td {
   height: 10px;
   border-radius: 3px;
   display: inline-block;
+  /* a key squeezed by a long name keeps its colour */
+  flex-shrink: 0;
 }
 
 .seg {
@@ -968,6 +1083,13 @@ table.units tbody tr.empty-row td {
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
+}
+
+/* The chart's title: on a phone a hint goes under the Floorplans / Units switch rather than squeeze it. The switch
+   hides what runs past it, so squeezed it would cut off its own buttons. */
+.chart-title {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .seg button {
@@ -1033,6 +1155,8 @@ table.units tbody tr.empty-row td {
   background: color-mix(in srgb, var(--surface-1) 82%, transparent);
   padding: 2px 8px;
   border-radius: 6px;
+  /* a plan's name in it is the site's own */
+  overflow-wrap: anywhere;
 }
 
 .scene-btn {
@@ -1170,6 +1294,8 @@ table.units tbody tr.empty-row td {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  /* Error text and a site's own words can hold a long unbroken run (an address, a code) */
+  overflow-wrap: anywhere;
 }
 
 .info-banner {
@@ -1180,6 +1306,8 @@ table.units tbody tr.empty-row td {
   padding: 8px 14px;
   font-size: 13px;
   margin-bottom: 10px;
+  /* A building's notices are its site's own words */
+  overflow-wrap: anywhere;
 }
 
 .loading,
@@ -1527,6 +1655,13 @@ table.start-table td {
 
 table.start-table td .unit-link {
   white-space: normal;
+}
+
+/* A run in a site's own words longer than any word a site has used (a code, a web address), in a table whose
+   columns follow their content: it may break anywhere. Only such runs are in this box, so no ordinary word can be
+   split. */
+.long-run {
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {
