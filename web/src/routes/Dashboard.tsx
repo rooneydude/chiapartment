@@ -11,6 +11,7 @@ import type {
 import LeaseStartPanel from "../components/LeaseStartPanel";
 import Sparkline from "../components/Sparkline";
 import { loadConfig, loadHistory, useDataEpoch } from "../lib/data";
+import { cheapestPerRun } from "../lib/history";
 import {
   ageLabel,
   ageWords,
@@ -394,30 +395,8 @@ export default function Dashboard() {
           (a, b) => a - b,
         );
 
-        // Sparkline: min price per run among units currently known to be
-        // focus-beds (past-only units have unknown beds and are skipped).
-        const focusUnitNumbers = new Set(
-          units.map((u) => u.unitNumber).filter((u): u is string => u !== null),
-        );
-        // Listings without a unit number (a site that lists floor-plan
-        // stacks) keep their history per plan. They count alongside the
-        // numbered ones — a building with one numbered penthouse must not
-        // have its whole sparkline drawn from that penthouse.
-        const focusPlanListings = new Set(
-          units.filter((u) => u.unitNumber === null).map((u) => u.floorplanName),
-        );
-        const minPerRun = history.runs.map((t) => {
-          let min = Infinity;
-          for (const [unitNumber, series] of Object.entries(history.perUnit)) {
-            if (focus !== null && !focusUnitNumbers.has(unitNumber)) continue;
-            for (const p of series) if (p.t === t && p.price < min) min = p.price;
-          }
-          for (const [plan, series] of Object.entries(history.perFloorplan)) {
-            if (!focusPlanListings.has(plan)) continue;
-            for (const p of series) if (p.t === t && p.minPrice < min) min = p.minPrice;
-          }
-          return min;
-        });
+        // Sparkline: the lowest rent per run among the listings shown now (cheapestPerRun).
+        const minPerRun = cheapestPerRun(history, units, focus);
 
         const d = history.delta;
         // "New" is a first appearance. A unit that was listed before, or was
@@ -568,7 +547,7 @@ export default function Dashboard() {
                     ? `updated ${dateTime(history.latest.timestamp)}`
                     : "no data yet"}
               </span>
-              <Sparkline points={minPerRun.filter((v) => Number.isFinite(v))} />
+              <Sparkline points={minPerRun} />
             </div>
           </Link>
         );

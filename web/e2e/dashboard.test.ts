@@ -1414,6 +1414,34 @@ describe("a building's page", () => {
     await context.close();
   });
 
+  it("counts a Stead plan shown alone and the plan's own apartments as one listing", async () => {
+    // Read apartment by apartment. Plan 06 lists #2206 and #2406, plan 05 none. On the third day
+    // both are let, so plan 06 is shown alone, and plan 05 lists #1305: one new, two removed.
+    const [plan06, plan05, reader] = ["Large 1BR - Unit 06", "Medium Studio - Unit 05", "stead220-apartments"];
+    const apt = (n: string, beds: number, price: number, floorplanName: string) =>
+      unit(n, beds, price, { floorplanName, sqft: null, availableDate: "2026-12-15" });
+    const alone = (floorplanName: string, beds: number) => ({ unitNumber: null, floorplanName, beds, note: "Contact for pricing" });
+    const data = compileWorld("plan-alone", [
+      [DAY1, { "stead-220": { reader, units: [apt("2206", 1, 3780, plan06), apt("2406", 1, 3820, plan06)], alsoListed: [alone(plan05, 0)] } }],
+      [DAY2, { "stead-220": { reader, units: [apt("2206", 1, 3700, plan06), apt("2406", 1, 3650, plan06)], alsoListed: [alone(plan05, 0)] } }],
+      [DAY3, { "stead-220": { reader, units: [apt("1305", 0, 2400, plan05)], alsoListed: [alone(plan06, 1)] } }],
+    ]);
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/stead-220" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await say(page, ".bldg-head .meta")).toContain("all sizes: 1 new · 2 removed");
+    const shownAlone = page.locator(".also-listed li", { hasText: plan06 });
+    expect(await shownAlone.count()).toBe(1);
+    expect(await shownAlone.locator(".badge.new").count(), "plan 06 was on the site at the previous scrape").toBe(0);
+    // Its price is its apartments' latest: the lowest on the second day.
+    expect(await say(page, ".also-listed")).toContain("last listed with a price on Nov 18: $3,650");
+    const removed = await say(page, ".removed-block");
+    expect(removed).toContain("#2206");
+    expect(removed).toContain("#2406");
+    expect(removed, "plan 05 is still on the site, with an apartment").not.toContain(plan05);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("lists a site's floor plans, what it gives no number for, and what it lists without a price", async () => {
     const { page, context } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/stead-220" });
     await page.locator(".chip", { hasText: "All beds" }).click();
@@ -1421,7 +1449,9 @@ describe("a building's page", () => {
     await page.locator('table.units tbody tr:has-text("Large Studio - Unit 01")').first().click();
     const detail = await say(page, ".unit-detail");
     expect(detail).toContain("The site publishes no square footage");
-    expect(detail).toContain("The building last edited this price on Sep 17, 2026");
+    expect(detail).toContain(
+      "The building last edited this floor plan on Sep 17, 2026, which need not be when it set this price: the plan’s “starting from” figure, not an apartment’s own rent.",
+    );
     expect(await say(page, ".also-listed")).toContain("Medium Studio - Unit 05");
     expect(await say(page, ".also-listed")).toContain("Contact for Pricing");
 
@@ -1457,6 +1487,151 @@ describe("a building's page", () => {
     // …and 1.5 to 1.7 takes in none.
     await page.getByLabel("Highest floor").fill("1.7");
     expect(await say(page, ".panel-title .hint")).toContain(noFloor);
+    await context.close();
+  });
+
+  it("starts afresh where the site came to be read another way: nothing new or removed that day, a note on the chart, and “at least” for how long each unit has been listed", async () => {
+    // Stead 220 on the day its reader changed: plan rows (and one penthouse
+    // plan named for its apartment) up to the second run, apartments from the third.
+    const plans = [
+      unit(null, 0, 2575, { floorplanName: "Large Studio - Unit 01" }),
+      unit("2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809" }),
+    ];
+    const apartments = [
+      nowUnit(TODAY, "701", 0, 2575, { floorplanName: "Large Studio - Unit 01" }),
+      unit("1210", 1, 2900, { floorplanName: "Medium 1BR - Unit 10", availableDate: "2026-12-30" }),
+      nowUnit(TODAY, "2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809" }),
+    ];
+    const world = (before?: string, after?: string): [string, Run][] => [
+      [DAY1, { "stead-220": { ...(before ? { reader: before } : {}), units: plans } }],
+      [DAY2, { "stead-220": { ...(before ? { reader: before } : {}), units: plans } }],
+      [DAY3, { "stead-220": { ...(after ? { reader: after } : {}), units: apartments } }],
+    ];
+
+    const listedIn = (page: Page, unitNumber: string): Locator =>
+      page.locator(`table.units tbody tr:not(.detail-row):has-text("${unitNumber}") td:last-child`);
+
+    // Read one way throughout, the same runs are compared: what the checks below must not find.
+    const oneWay = await openApp(noWebgl, site.origin, compileWorld("one-reader", world()), { route: "/b/stead-220" });
+    await oneWay.page.locator(".chip", { hasText: "All beds" }).click();
+    const compared = await say(oneWay.page, ".bldg-head .meta");
+    expect(compared).toContain("Since the previous scrape");
+    expect(compared).toContain("2 new");
+    expect(compared).toContain("1 removed");
+    expect(await oneWay.page.locator("table.units .badge.new").count()).toBe(2);
+    expect(await listedIn(oneWay.page, "701").innerText()).toBe("0d");
+    expect(await listedIn(oneWay.page, "2809").innerText()).toBe("≥2d");
+    await oneWay.context.close();
+
+    const data = compileWorld("reader-change", world("stead220", "stead220-apartments"));
+    const history = compiledHistory(data, "stead-220");
+    expect(history.readSince).toBe(DAY3);
+    expect(history.delta?.from).toBeNull();
+
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/stead-220" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await page.locator("table.units tbody tr:not(.detail-row)").count()).toBe(3);
+    expect(await page.getByText("Since the previous scrape").count()).toBe(0);
+    expect(await page.locator("table.units .badge.new, table.units .badge.back").count()).toBe(0);
+    await expect
+      .poll(() => say(page, ".chart-note"))
+      .toContain(
+        "From here on: each apartment at its own floor’s rent, as the site’s table of apartments shows it. Before: one row per floor plan, at its “starting from” price.",
+      );
+
+    // 701 and 1210 were first read as apartments on this run; 2809 was there at the tracker's first reading.
+    const listed = (unitNumber: string): Locator => listedIn(page, unitNumber);
+    expect(await listed("701").innerText()).toBe("≥0d");
+    expect(await listed("701").getAttribute("title")).toBe(
+      "First seen Nov 19 — the reading before it was done another way (a dashed line on the price chart) and may have recorded it differently, so it may have been listed before then",
+    );
+    expect(await listed("1210").innerText()).toBe("≥0d");
+    expect(await listed("2809").innerText()).toBe("≥2d");
+    expect(await listed("2809").getAttribute("title")).toBe(
+      "First seen Nov 17 — it was in the tracker’s first reading of this building, so it may have been listed before then",
+    );
+    await page.locator('table.units tbody tr:not(.detail-row):has-text("701")').click();
+    expect(await say(page, ".unit-detail")).toContain(
+      "First seen Nov 19, 2026 at $2,575 — the reading before it was done another way (a dashed line on the price chart) and may have recorded it differently, so it may have been listed before then",
+    );
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("says when each unit was first seen, why it may have been listed before, and when it was missing — “at least” only where it holds", async () => {
+    // The Leo, read on 10 and 11 Nov, refused on 13 Nov, then read on each of the three days. 302 and 509 are in
+    // every reading from the first (509 at $3,000, then $2,900); 405 is missing on day 2; 612 is listed without a
+    // price on 11 Nov and priced from day 1; 718 is first listed on day 1, six days after the reading before.
+    const [first, second, refused] = ["2026-11-10T22:00:00Z", "2026-11-11T22:00:00Z", "2026-11-13T22:00:00Z"];
+    const apartment = (n: string, price: number) => unit(n, 1, price, { availableDate: "2027-01-15" });
+    const data = compileWorld("first-seen", [
+      [first, { "the-leo": { units: [apartment("302", 2000), apartment("405", 2500), apartment("509", 3000)] } }],
+      [
+        second,
+        {
+          "the-leo": {
+            units: [apartment("302", 2000), apartment("405", 2500), apartment("509", 3000)],
+            alsoListed: [{ unitNumber: "612", floorplanName: "P1", beds: 1, note: "Contact for pricing" }],
+          },
+        },
+      ],
+      [refused, { "the-leo": { error: "the site's bot protection refused the request (HTTP 403)", blocked: true } }],
+      [DAY1, { "the-leo": { units: [apartment("302", 2000), apartment("405", 2500), apartment("509", 2900), apartment("612", 2700), apartment("718", 3100)] } }],
+      [DAY2, { "the-leo": { units: [apartment("302", 2000), apartment("509", 2900), apartment("612", 2700), apartment("718", 3100)] } }],
+      [DAY3, { "the-leo": { units: [apartment("302", 2000), apartment("405", 2500), apartment("509", 2900), apartment("612", 2700), apartment("718", 3100)] } }],
+    ]);
+    // The world is what the checks below assume.
+    const meta = compiledHistory(data, "the-leo").perUnitMeta;
+    expect(meta["302"]).toEqual({ firstSeen: first, firstPrice: 2000, bound: "first-reading" });
+    expect(meta["405"]?.away).toEqual({ from: DAY2, back: DAY3, times: 1 });
+    expect(meta["612"]).toEqual({ firstSeen: second, firstPrice: 2700, firstPricedAt: DAY1 });
+    expect(meta["718"]).toEqual({ firstSeen: DAY1, firstPrice: 3100, bound: "unread-gap", readBefore: second });
+
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/the-leo" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    // By the row's own button: a row's text runs its cells together ("Jan 15, 2027" and "185d early" hold "718").
+    const row = (unitNumber: string): Locator =>
+      page.locator(`table.units tbody tr:not(.detail-row):has(button.row-toggle[aria-label$="for unit ${unitNumber}"])`);
+    const listed = (unitNumber: string): Locator => row(unitNumber).locator("td:last-child");
+    const firstReading = "it was in the tracker’s first reading of this building, so it may have been listed before then";
+
+    expect(await listed("302").innerText()).toBe("≥9d");
+    expect(await listed("302").getAttribute("title")).toBe(`First seen Nov 10 — ${firstReading}`);
+    // Missing on day 2: no “at least”, and its title says when.
+    expect(await listed("405").innerText()).toBe("9d");
+    expect(await listed("405").getAttribute("title")).toBe(
+      `First seen Nov 10 — ${firstReading}. Missing from the tracker’s readings from Nov 18; listed again Nov 19`,
+    );
+    expect(await row("405").locator(".badge.back").getAttribute("title")).toBe(
+      `Back on the leasing site — first seen Nov 10 (${firstReading}); missing from the tracker’s readings from Nov 18`,
+    );
+    expect(await row("509").locator("span", { hasText: "Σ" }).getAttribute("title")).toBe(
+      `vs $3,000 on Nov 10, its first rent in this table — ${firstReading}, at another rent`,
+    );
+    // Seen without a price first: counted from then, not from its first price.
+    expect(await listed("612").innerText()).toBe("8d");
+    expect(await listed("612").getAttribute("title")).toBe("First seen Nov 11. Listed with no price or no bed count until Nov 17");
+    expect(await listed("718").innerText()).toBe("≥2d");
+    expect(await listed("718").getAttribute("title")).toBe(
+      "First seen Nov 17 — the building’s last successful reading before it was Nov 11, 6 days earlier, so it may have been listed before then",
+    );
+    await row("612").click();
+    const detail = await say(page, ".unit-detail");
+    expect(detail).toContain("First seen Nov 11, 2026");
+    expect(detail).toContain("Listed with no price or no bed count until Nov 17, 2026, when it was $2,700");
+    await row("612").click();
+    await row("405").click();
+    expect(await say(page, ".unit-detail")).toContain("Missing from the tracker’s readings from Nov 18, 2026; listed again Nov 19, 2026");
+
+    const headerTitle = (text: string) => page.locator("table.units thead th", { hasText: text }).getAttribute("title");
+    const listedHeader = await headerTitle("Listed");
+    expect(listedHeader).toContain("Days since the tracker first saw this unit listed, with a price or without.");
+    expect(listedHeader).toContain("≥: it may have been listed before then");
+    expect(listedHeader).toContain("A unit that went missing from the tracker’s readings and came back has no ≥");
+    expect(await headerTitle("Δ")).toBe(
+      "Change since the previous scrape (like-for-like lease length), and since the unit’s first rent in this table (Σ)",
+    );
+    expect(errors).toEqual([]);
     await context.close();
   });
 

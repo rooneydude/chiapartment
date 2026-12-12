@@ -24,7 +24,9 @@ export const httpFetch: typeof fetch = async (input, init) => {
         ...init,
         headers: { ...BROWSER_HEADERS, ...(init?.headers as Record<string, string>) },
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        redirect: "follow",
+        // Followed unless the caller says otherwise: a reader that must never
+        // land on certain addresses (robots.txt) asks for "manual".
+        redirect: init?.redirect ?? "follow",
       });
       if ((res.status === 429 || res.status >= 500) && attempt < RETRIES) {
         lastError = new Error(`HTTP ${res.status} from ${res.url}`);

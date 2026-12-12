@@ -22,6 +22,9 @@ export function alsoListedKey(r: Pick<AlsoListed, "unitNumber" | "floorplanName"
   return r.beds !== null ? `fp:${r.beds}:${r.floorplanName}` : null;
 }
 
+/** A floor plan as a site lists it, whatever its apartments' numbers: its name and bed count. */
+const planOf = (r: Pick<AlsoListed, "floorplanName" | "beds">): string => `${r.beds}:${r.floorplanName}`;
+
 /** Keys of all the rows that can be keyed. */
 export function alsoListedKeys(rows: readonly AlsoListed[] | undefined): string[] {
   const keys: string[] = [];
@@ -77,6 +80,34 @@ export interface DeltaRun {
   omitted?: OmittedListing[] | undefined;
   /** Absent on runs that did not record such rows. */
   alsoListed?: AlsoListed[] | undefined;
+  /** How the run was read: the snapshot's `source.adapter`. See sameReader. */
+  adapter?: string | undefined;
+}
+
+/**
+ * Were two runs read the same way? When the tracker starts reading a site
+ * another way, the reader gets a new name (Stead 220, December 2026: one row
+ * per floor plan became one row per apartment). Between two runs read by
+ * different readers, what changed is the reading, not the site: every row of
+ * the new reading would count as "new" and every row of the old one as
+ * "removed". Such a pair is not compared, and the later run is a first
+ * reading, as a building's first run is.
+ *
+ * Earlier runs still say which listings were seen before and at what price
+ * (deltaContextFor): a unit number names the same apartment however the site
+ * was read. A run that does not say how it was read counts as read the same
+ * way as the other.
+ */
+export function sameReader(a: Pick<DeltaRun, "adapter">, b: Pick<DeltaRun, "adapter">): boolean {
+  return a.adapter === undefined || b.adapter === undefined || a.adapter === b.adapter;
+}
+
+/** `prev`, if it was read the same way as `curr` (sameReader); otherwise null, and there is nothing to compare. */
+export function comparablePrev<T extends Pick<DeltaRun, "adapter">>(
+  prev: T | null | undefined,
+  curr: Pick<DeltaRun, "adapter">,
+): T | null {
+  return prev && sameReader(prev, curr) ? prev : null;
 }
 
 /** How many earlier runs a range ↔ single flip is followed back through. */
@@ -325,13 +356,19 @@ export function computeDelta(
   // Rows without a price: only between two runs that both record them.
   if (ctx.prevAlsoListed !== undefined && ctx.currAlsoListed !== undefined) {
     const onSiteBefore = new Set<string>([...prevByKey.keys(), ...pricedBefore, ...unpricedBefore]);
+    // A plan's own row (no unit number) and the plan's apartments are one
+    // listing on the site: a plan whose last apartment is let is shown as
+    // the plan alone, and a plan shown alone may come to list an apartment.
+    // The apartments are new or gone; the plan is neither.
+    const plansBefore = new Set([...prevUnits, ...ctx.prevAlsoListed].map(planOf));
+    const plansNow = new Set([...currUnits, ...ctx.currAlsoListed].map(planOf));
     const added = ctx.currAlsoListed.filter((row) => {
       const key = alsoListedKey(row);
-      return key !== null && !onSiteBefore.has(key);
+      return key !== null && !onSiteBefore.has(key) && !(!row.unitNumber && plansBefore.has(planOf(row)));
     });
     const gone = ctx.prevAlsoListed.filter((row) => {
       const key = alsoListedKey(row);
-      return key !== null && !seen.has(key) && !stillListed.has(key);
+      return key !== null && !seen.has(key) && !stillListed.has(key) && !(!row.unitNumber && plansNow.has(planOf(row)));
     });
     if (added.length > 0) delta.newAlsoListed = added;
     if (gone.length > 0) delta.removedAlsoListed = gone;

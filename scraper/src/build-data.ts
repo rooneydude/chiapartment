@@ -2,14 +2,17 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFi
 import { join } from "node:path";
 import { assembleWeekdayBrief, focusDeltaFromRuns } from "../../shared/src/brief";
 import {
+  alsoListedKey,
   alsoListedKeys,
   chicagoDate,
+  comparablePrev,
   computeDelta,
   deltaContextFor,
   listingKey,
   priorChicagoDayRun,
+  sameReader,
 } from "../../shared/src/delta";
-import { listingLeads } from "../../shared/src/leaseStart";
+import { listingLeads, unvouched } from "../../shared/src/leaseStart";
 import { comparePrices, uniformReprice } from "../../shared/src/listing";
 import {
   SnapshotSchema,
@@ -24,6 +27,7 @@ import {
   type MethodChange,
   type OmittedListing,
   type Snapshot,
+  type UnitFirstSeen,
   type UnitListing,
 } from "../../shared/src/types";
 import { siteDisagreements, type Observed } from "./observed";
@@ -55,26 +59,108 @@ export interface OkRun {
 /** How far back a "this detail used to be there" check looks. */
 const PARTIAL_DATA_LOOKBACK_RUNS = 14;
 
+/** The most recent run before the latest (the last of `okRuns`), within the look-back, read the way it was (sameReader). */
+function lastReadSameWay(okRuns: OkRun[], latest: OkRun): OkRun | null {
+  for (let i = okRuns.length - 2; i >= Math.max(0, okRuns.length - 1 - PARTIAL_DATA_LOOKBACK_RUNS); i--) {
+    if (sameReader(okRuns[i]!, latest)) return okRuns[i]!;
+  }
+  return null;
+}
+
 const share = (units: UnitListing[], has: (u: UnitListing) => boolean): number =>
   units.length === 0 ? 0 : units.filter(has).length / units.length;
 
 /**
  * For rows now listed without a price: the price the same plan / unit last
  * carried on the site, and when — "Contact for Pricing" after $2,250 says
- * more than "Contact for Pricing" alone.
+ * more than "Contact for Pricing" alone. A plan's own row (no unit number)
+ * takes it from the last run that priced the plan or any of its apartments
+ * (same plan name and bed count), at the lowest of them, as the plan's
+ * "starting from" price would be: a plan whose last apartment was let is
+ * shown alone, and its apartments' rents are its latest prices.
  */
 export function withLastPrices(rows: AlsoListed[], okRuns: OkRun[]): AlsoListedCompiled[] {
   return rows.map((row) => {
     if (row.price !== undefined) return row;
     const key = alsoListedKeys([row])[0];
     if (!key) return row;
+    const same = row.unitNumber
+      ? (u: UnitListing) => listingKey(u) === key
+      : (u: UnitListing) => u.floorplanName === row.floorplanName && u.beds === row.beds;
     for (let i = okRuns.length - 1; i >= 0; i--) {
       const run = okRuns[i]!;
-      const was = run.units.find((u) => listingKey(u) === key);
-      if (was) return { ...row, lastPrice: was.price, lastPricedAt: run.timestamp };
+      const was = run.units.filter(same);
+      if (was.length > 0) return { ...row, lastPrice: Math.min(...was.map((u) => u.price)), lastPricedAt: run.timestamp };
     }
     return row;
   });
+}
+
+/**
+ * A run that lists fewer than half of what the run before it did (of at
+ * least 4) is most likely a partial read, not a building half let in a day:
+ * the count-drop warning, and what is missing from it is not taken as gone.
+ */
+const halved = (before: number, now: number): boolean => before >= 4 && now < before * 0.5;
+
+/** The keys of BuildingHistory.perUnitMeta a run lists, in any form: with a price, left out by the old lease cap, or without a price. */
+function listedKeys(run: OkRun): Set<string> {
+  const keys = new Set<string>();
+  for (const u of run.units) keys.add(u.unitNumber || listingKey(u));
+  for (const o of run.omitted ?? []) if (o.unitNumber) keys.add(o.unitNumber);
+  for (const a of run.alsoListed ?? []) {
+    const key = a.unitNumber || alsoListedKey(a);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+/**
+ * For every listing the runs (oldest first) show, keyed as perUnitMeta is:
+ * the first run that listed it in any form, why that may not be when it was
+ * listed (`unvouched`), and its last time off the site (UnitFirstSeen).
+ * Two kinds of run say nothing of whether it was still there: one read
+ * another way than the last one that listed it (an apartment can sit inside
+ * a floor plan's row), and one that lost half of what the run before it
+ * listed (`halved`: on 8 Sep 2026 the old lease cap first dropped units
+ * without recording them).
+ */
+export function sightingsOf(
+  okRuns: readonly OkRun[],
+): Map<string, Pick<UnitFirstSeen, "firstSeen" | "bound" | "readBefore" | "away">> {
+  const out = new Map<string, Pick<UnitFirstSeen, "firstSeen" | "bound" | "readBefore" | "away">>();
+  const lastListedIn = new Map<string, OkRun>();
+  const gone = new Map<string, string>();
+  let listedBefore = new Set<string>();
+  okRuns.forEach((run, i) => {
+    const previous = i > 0 ? okRuns[i - 1]! : null;
+    const listed = listedKeys(run);
+    const partial = halved(listedBefore.size, listed.size);
+    listedBefore = listed;
+    for (const key of listed) {
+      const seen = out.get(key);
+      if (!seen) {
+        const bound = unvouched(previous, run);
+        out.set(key, {
+          firstSeen: run.timestamp,
+          ...(bound ? { bound } : {}),
+          ...(bound === "unread-gap" ? { readBefore: previous!.timestamp } : {}),
+        });
+      } else {
+        const from = gone.get(key);
+        if (from !== undefined) {
+          seen.away = { from, back: run.timestamp, times: (seen.away?.times ?? 0) + 1 };
+          gone.delete(key);
+        }
+      }
+      lastListedIn.set(key, run);
+    }
+    if (partial) return;
+    for (const [key, last] of lastListedIn) {
+      if (!listed.has(key) && !gone.has(key) && sameReader(last, run)) gone.set(key, run.timestamp);
+    }
+  });
+  return out;
 }
 
 /**
@@ -111,7 +197,15 @@ export function computeWarnings(
   // Judged against the same baseline the daily brief uses — the last run of
   // an earlier Chicago day — so a second run on the same day does not erase
   // a warning the morning run raised. (No earlier day yet: the previous run.)
-  const prev = latest ? (priorChicagoDayRun(okRuns, latest) ?? okRuns[okRuns.length - 2]) : undefined;
+  // When that run was read another way (sameReader), the latest is held to
+  // the most recent earlier run read the way it was, within the look-back: a
+  // second run on the day a site comes to be read another way is then
+  // checked against the first, not against rows of another kind, and a run
+  // back on an old reader is held to that reader's last run. Only with no such
+  // run is it held to the other reading: these checks are there to catch a
+  // reading that lost what the one before had.
+  const prior = latest ? (priorChicagoDayRun(okRuns, latest) ?? okRuns[okRuns.length - 2]) : undefined;
+  const prev = latest && prior && !sameReader(prior, latest) ? (lastReadSameWay(okRuns, latest) ?? prior) : prior;
   if (!latest || !prev) return warnings;
 
   if (latest.units.length === 0 && prev.units.length > 0) {
@@ -141,8 +235,9 @@ export function computeWarnings(
     }
   }
 
-  // Every unit moving by the same ratio at once: a concession, not a rent change.
-  const uniform = uniformReprice(prev.units, latest.units);
+  // Every unit moving by the same ratio at once: a concession, not a rent
+  // change. That is said of the site, so only of two runs read the same way.
+  const uniform = sameReader(prev, latest) ? uniformReprice(prev.units, latest.units) : null;
   if (uniform) {
     const down = uniform.ratio < 1;
     warnings.push({
@@ -151,7 +246,7 @@ export function computeWarnings(
     });
   }
 
-  if (latest.units.length > 0 && prev.units.length >= 4 && latest.units.length < prev.units.length * 0.5) {
+  if (latest.units.length > 0 && halved(prev.units.length, latest.units.length)) {
     const omitted = latestOmitted.length;
     const accounted = latest.units.length + omitted;
     if (omitted > 0 && accounted >= prev.units.length * 0.5) {
@@ -205,8 +300,87 @@ const CHANGEOVER_GAP_DAYS = 10;
  * While the new scraper was being checked, the old one was still on the
  * schedule, so for a few days runs of both kinds alternate. Those switches are
  * reported as one stretch (`until`) rather than a row of separate markers.
+ *
+ * The other kind: the site began to be read another way (readerChanges).
  */
 export function findMethodChanges(okRuns: OkRun[]): MethodChange[] {
+  return [...leaseCapChanges(okRuns), ...readerChanges(okRuns)].sort((a, b) => a.t.localeCompare(b.t));
+}
+
+/**
+ * What the tracker recorded before and after it began to read a site another
+ * way, by "reader before → reader after" (`source.adapter`).
+ */
+const READINGS: Record<string, { after: string; before: string }> = {
+  "playwright-generic→sightmap": {
+    after: "each apartment, from the building’s floor-plan map",
+    before: "mostly floor plans, read by a general page reader",
+  },
+  "playwright-generic→leo": {
+    after: "each apartment, from the building’s own listings",
+    // Its ten rows of 3 Aug carry no numbers, but nine are the Leo reader's
+    // apartments of that evening, one for one by size and rent.
+    before: "apartments, without their numbers, read by a general page reader",
+  },
+  "stead220→stead220-apartments": {
+    after: "each apartment at its own floor’s rent, as the site’s table of apartments shows it",
+    before: "one row per floor plan, at its “starting from” price",
+  },
+};
+
+const readingsOf = (before: string | undefined, after: string | undefined): { after: string; before: string } =>
+  READINGS[`${before}→${after}`] ?? { after: `the site read another way (by “${after}”)`, before: `by “${before}”` };
+
+/**
+ * Where the site began to be read another way (sameReader in
+ * shared/src/delta.ts): 1225 Old Town and The Leo from the second run on 3
+ * Aug 2026, each by a reader of its own instead of a general page reader;
+ * Stead 220 in December 2026, apartment by apartment instead of plan by plan.
+ * Changes that come back and forth within CHANGEOVER_GAP_DAYS (two readers
+ * on the schedule at once) are one stretch.
+ */
+function readerChanges(okRuns: OkRun[]): MethodChange[] {
+  const switches: { t: string; after: string; before: string }[] = [];
+  for (let i = 1; i < okRuns.length; i++) {
+    const before = okRuns[i - 1]!;
+    const run = okRuns[i]!;
+    if (!sameReader(before, run)) switches.push({ t: run.timestamp, ...readingsOf(before.adapter, run.adapter) });
+  }
+  const gapDays = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
+  const out: MethodChange[] = [];
+  for (let i = 0; i < switches.length; ) {
+    let j = i;
+    while (j + 1 < switches.length && gapDays(switches[j]!.t, switches[j + 1]!.t) <= CHANGEOVER_GAP_DAYS) j++;
+    const first = switches[i]!;
+    const last = switches[j]!;
+    out.push(
+      j > i
+        ? {
+            t: first.t,
+            until: last.t,
+            note: `In this stretch runs read the site one way or the other, so its points are not all like for like. After it: ${last.after}.`,
+          }
+        : { t: first.t, note: `From here on: ${first.after}. Before: ${first.before}.` },
+    );
+    i = j + 1;
+  }
+  return out;
+}
+
+/**
+ * The first run of the unbroken stretch read the way the latest run was
+ * (sameReader), or undefined when every run was read that way.
+ */
+export function readSinceOf(okRuns: readonly OkRun[]): string | undefined {
+  const latest = okRuns[okRuns.length - 1];
+  if (!latest) return undefined;
+  let i = okRuns.length - 1;
+  while (i > 0 && sameReader(okRuns[i - 1]!, latest)) i--;
+  return i > 0 ? okRuns[i]!.timestamp : undefined;
+}
+
+/** The old lease cap's switches (see findMethodChanges). */
+function leaseCapChanges(okRuns: OkRun[]): MethodChange[] {
   const switches: { t: string; capped: boolean }[] = [];
   let capped = false;
   for (const run of okRuns) {
@@ -330,6 +504,21 @@ export function buildData(root: string): void {
       };
     }
 
+    // When each listing was first seen in any form, and since (sightingsOf);
+    // its first price is the first run that priced it.
+    const sightings = sightingsOf(okRuns);
+    const firstPriced = (key: string, at: string, price: number, term: number | null | undefined): UnitFirstSeen => {
+      const seen = sightings.get(key);
+      return {
+        firstSeen: seen?.firstSeen ?? at,
+        firstPrice: price,
+        ...(term != null ? { firstTerm: term } : {}),
+        ...(seen && seen.firstSeen !== at ? { firstPricedAt: at } : {}),
+        ...(seen?.bound ? { bound: seen.bound } : {}),
+        ...(seen?.readBefore ? { readBefore: seen.readBefore } : {}),
+        ...(seen?.away ? { away: seen.away } : {}),
+      };
+    };
     for (const run of okRuns) {
       history.runs.push(run.timestamp);
       const byPlan = new Map<string, number[]>();
@@ -342,19 +531,12 @@ export function buildData(root: string): void {
             price: u.price,
             ...(u.leaseTermMonths != null ? { term: u.leaseTermMonths } : {}),
           });
-          history.perUnitMeta[u.unitNumber] ??= {
-            firstSeen: run.timestamp,
-            firstPrice: u.price,
-            ...(u.leaseTermMonths != null ? { firstTerm: u.leaseTermMonths } : {}),
-          };
+          history.perUnitMeta[u.unitNumber] ??= firstPriced(u.unitNumber, run.timestamp, u.price, u.leaseTermMonths);
         } else {
           // Floorplan / stack listings (Stead 220) have no unit number; they
           // get first-seen metadata under the identity deltas use for them.
-          history.perUnitMeta[listingKey(u)] ??= {
-            firstSeen: run.timestamp,
-            firstPrice: u.price,
-            ...(u.leaseTermMonths != null ? { firstTerm: u.leaseTermMonths } : {}),
-          };
+          const key = listingKey(u);
+          history.perUnitMeta[key] ??= firstPriced(key, run.timestamp, u.price, u.leaseTermMonths);
         }
         const prices = byPlan.get(u.floorplanName) ?? [];
         prices.push(u.price);
@@ -375,11 +557,7 @@ export function buildData(root: string): void {
           price: o.advertisedPrice,
           term: o.leaseTermMonths,
         });
-        history.perUnitMeta[o.unitNumber] ??= {
-          firstSeen: run.timestamp,
-          firstPrice: o.advertisedPrice,
-          firstTerm: o.leaseTermMonths,
-        };
+        history.perUnitMeta[o.unitNumber] ??= firstPriced(o.unitNumber, run.timestamp, o.advertisedPrice, o.leaseTermMonths);
       }
       for (const [plan, prices] of byPlan) {
         const point: FloorplanPoint = {
@@ -397,6 +575,8 @@ export function buildData(root: string): void {
 
     const methodChanges = findMethodChanges(okRuns);
     if (methodChanges.length > 0) history.methodChanges = methodChanges;
+    const readSince = readSinceOf(okRuns);
+    if (readSince) history.readSince = readSince;
 
     // How far ahead of its move-in day this building has listed an apartment,
     // as far as the runs show it: what tells the owner when listings for the
@@ -406,8 +586,10 @@ export function buildData(root: string): void {
     if (lead.days.length > 0 || lead.listedWhenFree > 0) history.listingLead = lead;
 
     const latest = okRuns[okRuns.length - 1];
-    const prev = okRuns[okRuns.length - 2];
     if (latest) {
+      // The run before, unless it was read another way (sameReader): then
+      // this run is a first reading, with nothing in it "new" or "removed".
+      const prev = comparablePrev(okRuns[okRuns.length - 2], latest);
       history.latest = { timestamp: latest.timestamp, units: latest.units };
       history.delta = computeDelta(
         prev ? prev.units : null,
@@ -417,7 +599,7 @@ export function buildData(root: string): void {
         // Rows that were / are on the site outside the unit list (the old
         // lease cap's omissions, plans listed without a price) are neither
         // "new" nor "removed"; a unit seen in an earlier run is a re-listing.
-        deltaContextFor(okRuns, prev ?? null, latest),
+        deltaContextFor(okRuns, prev, latest),
       );
       history.omitted = latest.omitted ?? [];
       history.alsoListed = withLastPrices(latest.alsoListed ?? [], okRuns);

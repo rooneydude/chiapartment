@@ -2,9 +2,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
+import type { AlsoListed, BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData } from "../src/build-data";
+import { buildData, computeWarnings, readSinceOf, sightingsOf, withLastPrices, type OkRun } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -91,8 +91,14 @@ describe("buildData metrics and warnings", () => {
     writeSnapshot("2026-07-08T12:00:00Z", "ok", [unit("101", 1900), unit("202", 2500)]);
     buildData(ROOT);
     const h = readHistory();
-    expect(h.perUnitMeta["101"]).toEqual({ firstSeen: "2026-07-01T12:00:00Z", firstPrice: 2000 });
-    expect(h.perUnitMeta["202"]).toEqual({ firstSeen: "2026-07-08T12:00:00Z", firstPrice: 2500 });
+    // 101 was there when the building was first read; 202 came a week after the run before.
+    expect(h.perUnitMeta["101"]).toEqual({ firstSeen: "2026-07-01T12:00:00Z", firstPrice: 2000, bound: "first-reading" });
+    expect(h.perUnitMeta["202"]).toEqual({
+      firstSeen: "2026-07-08T12:00:00Z",
+      firstPrice: 2500,
+      bound: "unread-gap",
+      readBefore: "2026-07-01T12:00:00Z",
+    });
     expect(h.warnings).toEqual([]);
     expect(h.lastAttempt).toEqual({ timestamp: "2026-07-08T12:00:00Z", status: "ok" });
     expect(h.focusDelta).toMatchObject({ chicagoTo: "2026-07-08", focusBeds: [] });
@@ -267,6 +273,7 @@ describe("buildData metrics and warnings", () => {
       firstSeen: "2026-11-14T18:00:00Z",
       firstPrice: 3529,
       firstTerm: 18,
+      bound: "first-reading",
     });
     expect(h.perUnitMeta["103"]).toMatchObject({ firstSeen: "2026-11-15T18:00:00Z" });
     expect(h.delta?.newUnits.map((u) => u.unitNumber)).toEqual(["103"]);
@@ -845,5 +852,325 @@ describe("buildData: how far ahead of a move-in day the building lists", () => {
     write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
     buildData(ROOT);
     expect(readHistory().listingLead).toBeUndefined();
+  });
+});
+
+describe("sightingsOf: when a listing was first seen, whether the tracker saw it appear, and its times off the site", () => {
+  const at = (timestamp: string, units: object[], extra: Partial<OkRun> = {}) =>
+    ({ timestamp, adapter: "apartments", units, alsoListed: [], ...extra }) as OkRun;
+  const day = (d: number, hour = 15) => `2026-11-${String(d).padStart(2, "0")}T${hour}:00:00Z`;
+  const unpriced = (unitNumber: string) => ({ unitNumber, floorplanName: "A1", beds: 1, note: "$-1" });
+  const four = ["101", "102", "103", "104"];
+  const stock = (...extra: string[]) => [...four, ...extra].map((n) => unit(n, 2000));
+
+  it("knows a listing in the first run, after a run read another way, and after days not read; not one it saw appear", () => {
+    const seen = sightingsOf([
+      at(day(10), stock()),
+      at(day(11), stock("201")),
+      // read another way: a floor plan's row where its apartments were
+      at(day(12), [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }], { adapter: "plans" }),
+      at(day(13), stock("201", "301")),
+      // read 3 days after the run before (still vouched for), then 4 days after (not)
+      at(day(16), stock("201", "301", "401")),
+      at(day(20), stock("201", "301", "401", "501")),
+    ]);
+    expect(seen.get("101")).toEqual({ firstSeen: day(10), bound: "first-reading" });
+    expect(seen.get("201")).toEqual({ firstSeen: day(11) });
+    expect(seen.get("fp:1:Plan A")).toEqual({ firstSeen: day(12), bound: "read-another-way" });
+    expect(seen.get("301")).toEqual({ firstSeen: day(13), bound: "read-another-way" });
+    expect(seen.get("401")).toEqual({ firstSeen: day(16) });
+    expect(seen.get("501")).toEqual({ firstSeen: day(20), bound: "unread-gap", readBefore: day(16) });
+  });
+
+  it("keeps the bound of an apartment first read at a change of reader when the readers take turns", () => {
+    // Apartments on 13 Nov, plans on 14 Nov (a reverted change), apartments again on 15 Nov.
+    const plans = [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }];
+    const seen = sightingsOf([
+      at(day(12), plans, { adapter: "plans" }),
+      at(day(13), stock()),
+      at(day(14), plans, { adapter: "plans" }),
+      at(day(15), stock("501")),
+    ]);
+    // Not listed in the run read by plans: that says nothing of whether they were there.
+    expect(seen.get("101")).toEqual({ firstSeen: day(13), bound: "read-another-way" });
+    expect(seen.get("501")).toEqual({ firstSeen: day(15), bound: "read-another-way" });
+  });
+
+  it("counts a listing without a price as a sighting, and records its last time off the site", () => {
+    const seen = sightingsOf([
+      at(day(10), stock()),
+      at(day(11), stock(), { alsoListed: [unpriced("601")] }),
+      at(day(12), stock("601")),
+      at(day(13), stock()),
+      at(day(14), stock()),
+      // back without a price, then priced; then gone and back once more
+      at(day(15), stock(), { alsoListed: [unpriced("601")] }),
+      at(day(16), stock("601")),
+      at(day(17), stock()),
+      at(day(18), stock("601")),
+    ]);
+    expect(seen.get("601")).toEqual({ firstSeen: day(11), away: { from: day(17), back: day(18), times: 2 } });
+    expect(seen.get("101")).toEqual({ firstSeen: day(10), bound: "first-reading" });
+  });
+
+  it("takes nothing as gone in a run read another way or in a run that lost half of what the one before listed", () => {
+    const seen = sightingsOf([
+      at(day(10), stock("601", "602", "603", "604")),
+      // the old lease cap's first run, 8 Sep 2026: half the stock dropped and not recorded
+      at(day(11), stock().slice(0, 3)),
+      at(day(12), [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }], { adapter: "plans" }),
+      at(day(13), stock("601", "602", "603", "604")),
+    ]);
+    for (const n of ["101", "104", "601"]) expect(seen.get(n), n).toEqual({ firstSeen: day(10), bound: "first-reading" });
+  });
+});
+
+describe("buildData: what the table is told of when a unit was first seen", () => {
+  const write = (ts: string, units: object[], alsoListed: object[] = []) =>
+    writeFileSync(
+      join(ROOT, "data", "snapshots", `${ts.replaceAll(":", "-")}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: ts,
+        buildings: [{ buildingId: "test-bldg", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://example.com/" }, units, alsoListed }],
+      }),
+    );
+
+  it("dates a unit from its first sighting in any form, its price from the first run that priced it", () => {
+    setup();
+    // Old Town Park II #3004: listed at "$-1" on 2 Dec, priced from 3 Dec.
+    write("2026-12-01T18:00:00Z", [unit("101", 2000), unit("102", 2100)]);
+    write("2026-12-02T18:00:00Z", [unit("101", 2000), unit("102", 2100)], [{ unitNumber: "3004", floorplanName: "A1", beds: 1, note: "$-1" }]);
+    write("2026-12-03T18:00:00Z", [unit("101", 2000), unit("102", 2100), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    write("2026-12-04T18:00:00Z", [unit("101", 2000), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    write("2026-12-05T18:00:00Z", [unit("101", 1950), unit("102", 2100), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    buildData(ROOT);
+    const meta = readHistory().perUnitMeta;
+    expect(meta["3004"]).toEqual({ firstSeen: "2026-12-02T18:00:00Z", firstPrice: 3809, firstTerm: 13, firstPricedAt: "2026-12-03T18:00:00Z" });
+    expect(meta["101"]).toEqual({ firstSeen: "2026-12-01T18:00:00Z", firstPrice: 2000, bound: "first-reading" });
+    expect(meta["102"]).toEqual({
+      firstSeen: "2026-12-01T18:00:00Z",
+      firstPrice: 2100,
+      bound: "first-reading",
+      away: { from: "2026-12-04T18:00:00Z", back: "2026-12-05T18:00:00Z", times: 1 },
+    });
+  });
+});
+
+describe("withLastPrices: what a row listed without a price last cost", () => {
+  const PLAN = "Large 1BR - Unit 06";
+  const alone = (beds: number | null = 1): AlsoListed => ({ unitNumber: null, floorplanName: PLAN, beds, note: "Contact for pricing" });
+  const at = (timestamp: string, units: object[], adapter = "stead220-apartments") => ({ timestamp, adapter, units }) as OkRun;
+  const apt = (n: string, price: number, beds = 1) => ({ ...unit(n, price), floorplanName: PLAN, beds });
+  // Read by plans on 11 Dec, then apartment by apartment: on 15 Dec the plan's apartments are all let.
+  const runs = [
+    at("2026-12-11T15:00:00Z", [{ ...unit("x", 3450), unitNumber: null, floorplanName: PLAN }], "stead220"),
+    at("2026-12-13T15:00:00Z", [apt("2206", 3780), apt("2406", 3820)]),
+    at("2026-12-14T15:00:00Z", [apt("2206", 3700), apt("2406", 3650), apt("3106", 3200, 2)]),
+    at("2026-12-15T15:00:00Z", []),
+  ];
+
+  it("takes a plan's last price from its apartments, the lowest in the last run that priced any", () => {
+    expect(withLastPrices([alone()], runs)).toEqual([{ ...alone(), lastPrice: 3650, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    // Before its apartments were listed: the plan's own row.
+    expect(withLastPrices([alone()], [runs[0]!, runs[3]!])).toEqual([{ ...alone(), lastPrice: 3450, lastPricedAt: "2026-12-11T15:00:00Z" }]);
+    // The same plan name with another bed count is another plan.
+    expect(withLastPrices([alone(2)], runs)).toEqual([{ ...alone(2), lastPrice: 3200, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    expect(withLastPrices([alone(0)], runs)).toEqual([alone(0)]);
+  });
+
+  it("takes an apartment's from that apartment alone, and leaves a row with a price or no key as it is", () => {
+    const let2206: AlsoListed = { unitNumber: "2206", floorplanName: PLAN, beds: 1, note: "Contact for pricing" };
+    expect(withLastPrices([let2206], runs)).toEqual([{ ...let2206, lastPrice: 3700, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    const priced: AlsoListed = { ...alone(), price: 3600, note: "No apartment listed" };
+    const unkeyed = alone(null);
+    expect(withLastPrices([priced, unkeyed], runs)).toEqual([priced, unkeyed]);
+  });
+});
+
+describe("buildData: a building read another way from one run to the next", () => {
+  const write = (ts: string, adapter: string, units: object[]) =>
+    writeFileSync(
+      join(ROOT, "data", "snapshots", `${ts.replaceAll(":", "-")}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: ts,
+        buildings: [{ buildingId: "test-bldg", status: "ok", source: { adapter, fetchedUrl: "https://example.com/" }, units }],
+      }),
+    );
+  const plan = (name: string, price: number) => ({ ...unit("x", price), unitNumber: null, floorplanName: name });
+  const apt = (unitNumber: string, name: string, price: number) => ({ ...unit(unitNumber, price), floorplanName: name });
+
+  it("compares nothing with the run before the change, and compares again from the next run", () => {
+    setup();
+    // One row per floor plan, then one per apartment (Stead 220, December 2026).
+    write("2026-12-12T15:00:00Z", "plans", [plan("Plan A", 2000), apt("2809", "Penthouse", 3410)]);
+    write("2026-12-13T15:00:00Z", "apartments", [apt("701", "Plan A", 2000), apt("1210", "Plan A", 2100), apt("2809", "Penthouse", 3300)]);
+    buildData(ROOT);
+    let h = readHistory();
+    expect(h.delta).toEqual({
+      from: null,
+      to: "2026-12-13T15:00:00Z",
+      newUnits: [],
+      removedUnits: [],
+      priceChanges: [],
+      dateChanges: [],
+    });
+    expect(h.focusDelta).toMatchObject({ from: null, chicagoFrom: null, newUnits: [], removedUnits: [], priceChanges: [] });
+    expect(h.warnings).toEqual([]);
+
+    write("2026-12-14T15:00:00Z", "apartments", [apt("701", "Plan A", 1950), apt("2809", "Penthouse", 3300), apt("1501", "Plan A", 2050)]);
+    buildData(ROOT);
+    h = readHistory();
+    expect(h.delta?.from).toBe("2026-12-13T15:00:00Z");
+    expect(h.delta?.newUnits.map((u) => u.unitNumber)).toEqual(["1501"]);
+    expect(h.delta?.removedUnits.map((u) => u.unitNumber)).toEqual(["1210"]);
+    expect(h.delta?.priceChanges).toEqual([{ unitNumber: "701", floorplanName: "Plan A", from: 2000, to: 1950, beds: 1 }]);
+    expect(h.delta?.relistedKeys).toBeUndefined();
+    expect(h.focusDelta?.from).toBe("2026-12-13T15:00:00Z");
+  });
+
+  it("still holds the new reading to the old one, but does not call a move the change made a concession", () => {
+    const run = (timestamp: string, adapter: string, share: number) => ({
+      timestamp,
+      adapter,
+      units: ["101", "102", "103", "104"].map((n, i) => unit(n, Math.round((2000 + i * 100) * share))),
+    });
+    const codes = (adapter: string) =>
+      computeWarnings(null, [run("2026-12-12T15:00:00Z", "plans", 1), run("2026-12-13T15:00:00Z", adapter, 0.8)]).map((w) => w.code);
+    expect(codes("plans")).toEqual(["price-jump", "uniform-reprice"]);
+    expect(codes("apartments")).toEqual(["price-jump"]);
+  });
+
+  it("holds a later run on the day of the change to the first run read the new way, and a run back on an old reader to that reader's last run", () => {
+    const run = (timestamp: string, adapter: string, units: object[]) => ({ timestamp, adapter, units }) as OkRun;
+    const apartments = (prices: number[]) => prices.map((p, i) => unit(String(101 + i), p));
+    const plans = (prices: number[]) => prices.map((p, i) => plan(`Plan ${"ABCDEFGHIJ"[i]}`, p));
+    const codes = (...runs: OkRun[]) => computeWarnings(null, runs).map((w) => w.code);
+    const rents = [2000, 2100, 2200, 2300];
+    // 9am and 2pm in Chicago on 13 Dec: the change of reader, then a later run that day.
+    const before = run("2026-12-12T15:00:00Z", "plans", plans(rents));
+    const change = run("2026-12-13T15:00:00Z", "apartments", apartments(rents));
+    const later = (units: object[]) => run("2026-12-13T20:00:00Z", "apartments", units);
+    expect(codes(before, change)).toEqual([]);
+    // Every apartment 20% down at once: a concession, said of two readings made the same way.
+    expect(codes(before, change, later(apartments(rents.map((r) => r * 0.8))))).toEqual(["price-jump", "uniform-reprice"]);
+    // Down by about 20%, not all alike: a misreading to verify.
+    expect(codes(before, change, later(apartments([1600, 1700, 1750, 1850])))).toEqual(["price-jump"]);
+    // Four apartments where the first reading that day had ten: a partial read, whatever the old reading had.
+    const ten = [...rents, ...rents, 2000, 2100];
+    const changeOfTen = run("2026-12-13T15:00:00Z", "apartments", apartments(ten));
+    expect(codes(before, changeOfTen, later(apartments(rents)))).toEqual(["count-drop"]);
+
+    // Read by plans, by apartments, and by plans again: the plan rows are held to the plan rows.
+    const byApartments = run("2026-12-13T15:00:00Z", "apartments", apartments(ten));
+    const back = run("2026-12-14T15:00:00Z", "plans", plans(rents));
+    expect(codes(before, byApartments)).toEqual([]);
+    expect(codes(before, byApartments, back)).toEqual([]);
+    expect(codes(before, byApartments, run(back.timestamp, "plans", plans([1600, 1700, 1750, 1850])))).toEqual(["price-jump"]);
+    // The look-back is the 14 runs before: with no run read that way among
+    // them, held to the reading before, four rows where it had ten.
+    const fourteen = Array.from({ length: 14 }, (_, i) =>
+      run(`2026-11-${String(10 + i).padStart(2, "0")}T15:00:00Z`, "apartments", apartments(ten)),
+    );
+    const plansLong = run("2026-11-09T15:00:00Z", "plans", plans(rents));
+    expect(codes(plansLong, ...fourteen, back)).toEqual(["count-drop"]);
+    expect(codes(plansLong, ...fourteen.slice(1), back)).toEqual([]);
+  });
+
+  it("marks the change of reader on the price chart, saying what changed", () => {
+    setup();
+    write("2026-12-12T15:00:00Z", "stead220", [plan("Plan A", 2000)]);
+    write("2026-12-13T15:00:00Z", "stead220-apartments", [apt("701", "Plan A", 2000), apt("1210", "Plan A", 2100)]);
+    write("2026-12-14T15:00:00Z", "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-12-13T15:00:00Z",
+        note: "From here on: each apartment at its own floor’s rent, as the site’s table of apartments shows it. Before: one row per floor plan, at its “starting from” price.",
+      },
+    ]);
+
+    // The Leo on 3 Aug 2026: the general reader recorded its apartments, only without their numbers.
+    setup();
+    write("2026-08-03T15:24:15Z", "playwright-generic", [plan("Studio", 2350)]);
+    write("2026-08-03T21:29:20Z", "leo", [apt("408", "Studio", 2350)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-08-03T21:29:20Z",
+        note: "From here on: each apartment, from the building’s own listings. Before: apartments, without their numbers, read by a general page reader.",
+      },
+    ]);
+
+    // A change no note was written for is marked all the same.
+    setup();
+    write("2026-12-12T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-13T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-12-13T15:00:00Z",
+        note: "From here on: the site read another way (by “apartments”). Before: by “plans”.",
+      },
+    ]);
+  });
+
+  it("marks two readers taking turns as one stretch, and a lease-cap switch as well, in order", () => {
+    setup();
+    const capped = { unitNumber: "103", floorplanName: "A1", beds: 1, advertisedPrice: 3529, leaseTermMonths: 18, reason: "over-cap" };
+    write("2026-12-01T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-02T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    write("2026-12-03T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-04T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    writeFileSync(
+      join(ROOT, "data", "snapshots", "2026-12-20T15-00-00Z.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: "2026-12-20T15:00:00Z",
+        buildings: [
+          {
+            buildingId: "test-bldg",
+            status: "ok",
+            source: { adapter: "apartments", fetchedUrl: "https://example.com/" },
+            units: [apt("701", "Plan A", 2000)],
+            omitted: [capped],
+          },
+        ],
+      }),
+    );
+    buildData(ROOT);
+    const changes = readHistory().methodChanges!;
+    expect(changes.map((m) => [m.t, m.until])).toEqual([
+      ["2026-12-02T15:00:00Z", "2026-12-04T15:00:00Z"],
+      ["2026-12-20T15:00:00Z", undefined],
+    ]);
+    expect(changes[0]!.note).toBe(
+      "In this stretch runs read the site one way or the other, so its points are not all like for like. After it: the site read another way (by “apartments”).",
+    );
+    expect(changes[1]!.note).toMatch(/14 months or less/);
+  });
+
+  it("says from which run on the site has been read the way it is now", () => {
+    const run = (timestamp: string, adapter?: string) => ({ timestamp, units: [], ...(adapter ? { adapter } : {}) });
+    const [a, b, c, d] = ["2026-12-01T15:00:00Z", "2026-12-02T15:00:00Z", "2026-12-03T15:00:00Z", "2026-12-04T15:00:00Z"];
+    expect(readSinceOf([])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans")])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans"), run(b, "plans")])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans"), run(b, "apartments"), run(c, "apartments")])).toBe(b);
+    expect(readSinceOf([run(a, "plans"), run(b, "apartments"), run(c, "plans"), run(d, "apartments")])).toBe(d);
+    expect(readSinceOf([run(a), run(b, "apartments")])).toBeUndefined();
+
+    setup();
+    write(a, "stead220", [plan("Plan A", 2000)]);
+    write(b, "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    write(c, "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().readSince).toBe(b);
+    setup();
+    write(a, "apartments", [apt("701", "Plan A", 2000)]);
+    write(b, "apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().readSince).toBeUndefined();
   });
 });

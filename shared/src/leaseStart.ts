@@ -1,7 +1,7 @@
 import { alsoListedKeys, listingKey } from "./delta";
 import { isAvailableNow } from "./listing";
 import { addDays, chicagoDate, daysBetween, isIsoDay } from "./time";
-import type { AlsoListed, ListingLead, OmittedListing, UnitListing } from "./types";
+import type { AlsoListed, FirstSeenBound, ListingLead, OmittedListing, UnitListing } from "./types";
 
 /**
  * The day a lease is to start, and how what is on the market sits against it.
@@ -186,6 +186,23 @@ export const UNREAD_GAP_DAYS = 4;
  */
 export const METHOD_CHANGE_MIN_UNITS = 6;
 
+/**
+ * Why a listing first seen in `run` may have been on the site before it,
+ * though the good run before it (`previous`, null for none) did not list it:
+ * see FirstSeenBound. Null when that run vouches that it was not listed
+ * then — it was read the same way (`adapter`), fewer than UNREAD_GAP_DAYS
+ * days earlier. The Listed column and the lead times share this rule.
+ */
+export function unvouched(
+  previous: Pick<LeadRun, "timestamp" | "adapter"> | null,
+  run: Pick<LeadRun, "timestamp" | "adapter">,
+): FirstSeenBound | null {
+  if (previous === null) return "first-reading";
+  if (previous.adapter !== run.adapter) return "read-another-way";
+  if (daysBetween(chicagoDate(previous.timestamp), chicagoDate(run.timestamp)) >= UNREAD_GAP_DAYS) return "unread-gap";
+  return null;
+}
+
 /** Is the move-in day on record, and still ahead of the run's own day? */
 const aheadOf = (u: UnitListing, timestamp: string): boolean =>
   isAvailableNow(u, timestamp) === false && !!u.availableDate && isIsoDay(u.availableDate);
@@ -213,14 +230,14 @@ export function listingLeads(runs: readonly LeadRun[]): ListingLead {
   const samples: { days: number; seenOn: string }[] = [];
   let listedWhenFree = 0;
   const seen: { day: string; keys: Set<string> }[] = [];
-  let previous: { day: string; adapter: string | undefined } | null = null;
+  let previous: LeadRun | null = null;
   for (const run of runs) {
     const day = chicagoDate(run.timestamp);
     const present = new Set<string>(run.units.map((u) => listingKey(u)));
     for (const o of run.omitted ?? []) if (o.unitNumber) present.add(listingKey({ unitNumber: o.unitNumber, floorplanName: o.floorplanName, beds: o.beds }));
     for (const key of alsoListedKeys(run.alsoListed ? [...run.alsoListed] : undefined)) present.add(key);
 
-    const vouchedFor = previous !== null && previous.adapter === run.adapter && daysBetween(previous.day, day) < UNREAD_GAP_DAYS;
+    const vouchedFor = unvouched(previous, run) === null;
     if (vouchedFor) {
       const recent = seen.filter((s) => daysBetween(s.day, day) <= NEWLY_LISTED_AFTER_DAYS);
       const fresh = run.units.filter((u) => !recent.some((s) => s.keys.has(listingKey(u))));
@@ -233,7 +250,7 @@ export function listingLeads(runs: readonly LeadRun[]): ListingLead {
       }
     }
     seen.push({ day, keys: present });
-    previous = { day, adapter: run.adapter };
+    previous = run;
   }
   const seenOn = samples.map((x) => x.seenOn).sort();
   return {

@@ -64,6 +64,8 @@ export interface BuildingDay {
   /** A scrape that failed. With `blocked`, the site's bot protection refused it. */
   error?: string;
   blocked?: boolean;
+  /** The reader the run read the site with (`source.adapter`); "test" unless named. */
+  reader?: string;
 }
 /** One run: building id → what it recorded. A building left out was not scraped by that run. */
 export type Run = Record<string, BuildingDay>;
@@ -98,6 +100,7 @@ export function removeWorlds(): void {
 }
 
 const SOURCE = { adapter: "test", fetchedUrl: "https://example.com/" };
+const sourceOf = (d: BuildingDay) => (d.reader === undefined ? SOURCE : { ...SOURCE, adapter: d.reader });
 
 /**
  * Write the runs as snapshots, compile them with the real compiler, return
@@ -145,11 +148,11 @@ export function compileWorld(
       timestamp,
       buildings: Object.entries(run).map(([buildingId, d]) =>
         d.error !== undefined
-          ? { buildingId, status: "error", error: d.error, ...(d.blocked ? { blocked: true } : {}), source: SOURCE, units: [] }
+          ? { buildingId, status: "error", error: d.error, ...(d.blocked ? { blocked: true } : {}), source: sourceOf(d), units: [] }
           : {
               buildingId,
               status: "ok",
-              source: SOURCE,
+              source: sourceOf(d),
               units: d.units ?? [],
               // the previous scraper wrote `omitted` and never `alsoListed`
               ...(d.omitted ? { omitted: d.omitted } : { alsoListed: d.alsoListed ?? [] }),

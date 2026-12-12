@@ -48,6 +48,115 @@ describe("focusDeltaFromRuns", () => {
     ]);
     expect(fd?.newUnits.map((u) => u.unitNumber)).toEqual(["404"]);
   });
+
+  it("compares nothing with a prior day read another way, and compares again once both days are read the same way", () => {
+    // Stead 220: one row per floor plan to 12 Dec, one per apartment from 13 Dec.
+    const plans = {
+      timestamp: "2026-12-12T15:00:00Z",
+      adapter: "stead220",
+      units: [unit(null, 0, 2575, "Large Studio - Unit 01"), unit("2809", 0, 3410, "PH Medium Studio - Unit 2809")],
+    };
+    const first = {
+      timestamp: "2026-12-13T15:00:00Z",
+      adapter: "stead220-apartments",
+      units: [unit("701", 0, 2575, "Large Studio - Unit 01"), unit("2809", 0, 3300, "PH Medium Studio - Unit 2809")],
+    };
+    expect(focusDeltaFromRuns([plans, first], [0, 2])).toMatchObject({
+      from: null,
+      chicagoFrom: null,
+      to: first.timestamp,
+      newUnits: [],
+      removedUnits: [],
+      priceChanges: [],
+    });
+    const next = {
+      timestamp: "2026-12-14T15:00:00Z",
+      adapter: "stead220-apartments",
+      units: [
+        unit("701", 0, 2550, "Large Studio - Unit 01"),
+        unit("2809", 0, 3300, "PH Medium Studio - Unit 2809"),
+        unit("1501", 0, 2600, "Large Studio - Unit 01"),
+      ],
+    };
+    const fd = focusDeltaFromRuns([plans, first, next], [0, 2]);
+    expect(fd?.from).toBe(first.timestamp);
+    expect(fd?.priceChanges).toEqual([
+      { unitNumber: "701", floorplanName: "Large Studio - Unit 01", from: 2575, to: 2550, beds: 0 },
+    ]);
+    expect(fd?.newUnits.map((u) => u.unitNumber)).toEqual(["1501"]);
+    expect(fd?.removedUnits).toEqual([]);
+    expect(fd?.relistedKeys).toBeUndefined();
+  });
+
+  it("on the day of the change, holds each later run to the first run read the new way", () => {
+    const plans = {
+      timestamp: "2026-12-12T15:00:00Z",
+      adapter: "stead220",
+      units: [unit(null, 0, 2575, "Large Studio - Unit 01"), unit("2809", 0, 3410, "PH Medium Studio - Unit 2809")],
+    };
+    // 9am in Chicago: the first run read apartment by apartment.
+    const first = {
+      timestamp: "2026-12-13T15:00:00Z",
+      adapter: "stead220-apartments",
+      units: [unit("701", 0, 2575, "Large Studio - Unit 01"), unit("2809", 0, 3300, "PH Medium Studio - Unit 2809")],
+    };
+    // 2pm: #701 down $25, #1501 listed.
+    const later = {
+      timestamp: "2026-12-13T20:00:00Z",
+      adapter: "stead220-apartments",
+      units: [
+        unit("701", 0, 2550, "Large Studio - Unit 01"),
+        unit("2809", 0, 3300, "PH Medium Studio - Unit 2809"),
+        unit("1501", 0, 2600, "Large Studio - Unit 01"),
+      ],
+    };
+    const fd = focusDeltaFromRuns([plans, first, later], [0, 2]);
+    expect(fd).toMatchObject({ from: first.timestamp, chicagoFrom: "2026-12-13", to: later.timestamp, chicagoTo: "2026-12-13" });
+    expect(fd?.priceChanges).toEqual([
+      { unitNumber: "701", floorplanName: "Large Studio - Unit 01", from: 2575, to: 2550, beds: 0 },
+    ]);
+    expect(fd?.newUnits.map((u) => u.unitNumber)).toEqual(["1501"]);
+    expect(fd?.removedUnits).toEqual([]);
+
+    // 5:30pm: nothing more has changed, and the day's news is still there.
+    const evening = { ...later, timestamp: "2026-12-13T23:30:00Z" };
+    const fd2 = focusDeltaFromRuns([plans, first, later, evening], [0, 2]);
+    expect(fd2?.from).toBe(first.timestamp);
+    expect(fd2?.priceChanges.map((c) => c.unitNumber)).toEqual(["701"]);
+    expect(fd2?.newUnits.map((u) => u.unitNumber)).toEqual(["1501"]);
+
+    // The next day is held to the last run of the day before, as on any other day.
+    const nextDay = { ...later, timestamp: "2026-12-14T15:00:00Z" };
+    expect(focusDeltaFromRuns([plans, first, later, evening, nextDay], [0, 2])?.from).toBe(evening.timestamp);
+  });
+
+  it("compares nothing without a prior day, or when neither it nor an earlier run that day was read the same way", () => {
+    const byPlans = (timestamp: string, price: number) => ({
+      timestamp,
+      adapter: "stead220",
+      units: [unit(null, 0, price, "Large Studio - Unit 01")],
+    });
+    const byApartments = (timestamp: string, price: number) => ({
+      timestamp,
+      adapter: "stead220-apartments",
+      units: [unit("701", 0, price, "Large Studio - Unit 01")],
+    });
+    // A limit: the 9am run's news (its alert told it) is not carried past the 2pm change.
+    const fd = focusDeltaFromRuns(
+      [byPlans("2026-12-12T15:00:00Z", 2575), byPlans("2026-12-13T15:00:00Z", 2550), byApartments("2026-12-13T20:00:00Z", 2550)],
+      [0],
+    );
+    expect(fd).toMatchObject({ from: null, chicagoFrom: null, newUnits: [], removedUnits: [], priceChanges: [] });
+    // Read by apartments, by plans, then by apartments again: not compared across the day read by plans.
+    const back = focusDeltaFromRuns(
+      [byApartments("2026-12-11T15:00:00Z", 2600), byPlans("2026-12-12T15:00:00Z", 2575), byApartments("2026-12-13T15:00:00Z", 2550)],
+      [0],
+    );
+    expect(back).toMatchObject({ from: null, priceChanges: [] });
+    // No earlier day: nothing to compare, as before, even with a run that day read the same way.
+    const firstDay = focusDeltaFromRuns([byApartments("2026-12-13T15:00:00Z", 2575), byApartments("2026-12-13T20:00:00Z", 2550)], [0]);
+    expect(firstDay).toMatchObject({ from: null, priceChanges: [] });
+  });
 });
 
 describe("weekday brief", () => {

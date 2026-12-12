@@ -1,5 +1,6 @@
 import {
   chicagoDate,
+  comparablePrev,
   computeFocusDelta,
   deltaContextFor,
   isRelisted,
@@ -7,6 +8,7 @@ import {
   listingLabel,
   pricedAgainInfo,
   priorChicagoDayRun,
+  sameReader,
   type DeltaRun,
 } from "./delta";
 import { isAvailableNow } from "./listing";
@@ -270,10 +272,28 @@ export function assembleWeekdayBrief(
   };
 }
 
+/**
+ * The first run before the latest (the last of `okRuns`, in time order) on
+ * the latest's Chicago day that was read the way it was (sameReader), or null.
+ */
+function firstOfDayReadSameWay(okRuns: DeltaRun[], latest: DeltaRun): DeltaRun | null {
+  const day = chicagoDate(latest.timestamp);
+  for (const run of okRuns.slice(0, -1)) {
+    if (chicagoDate(run.timestamp) === day && sameReader(run, latest)) return run;
+  }
+  return null;
+}
+
 export function focusDeltaFromRuns(okRuns: DeltaRun[], focusBeds: number[] | null) {
   const latest = okRuns[okRuns.length - 1];
   if (!latest) return null;
-  const prev = priorChicagoDayRun(okRuns, latest);
+  // The last run of an earlier day. When that was read another way
+  // (sameReader), the first run of the latest's day read the way it was, if
+  // one came before it: a later run on the day a site comes to be read
+  // another way then reports what changed since that first reading, rather
+  // than nothing. With neither there is nothing to compare.
+  const prior = priorChicagoDayRun(okRuns, latest);
+  const prev = comparablePrev(prior, latest) ?? (prior ? firstOfDayReadSameWay(okRuns, latest) : null);
   return computeFocusDelta(
     prev ? prev.units : null,
     latest.units,
