@@ -627,7 +627,7 @@ export default function AvailabilityTable({
         {/* "no-lease": no listing here carries a lease length, so on a narrow
             screen that column of dashes gives way (the footnote says why). */}
         <table
-          className={`units${units.length > 0 && noTerm === units.length ? " no-lease" : ""}`}
+          className={`units unit-table${units.length > 0 && noTerm === units.length ? " no-lease" : ""}`}
           aria-label="Listed units"
         >
           <thead>
@@ -731,7 +731,7 @@ export default function AvailabilityTable({
                           same control for the keyboard (its click bubbles to the row). */}
                       <button
                         type="button"
-                        className="row-toggle"
+                        className={u.unitNumber === null ? "row-toggle plan-toggle" : "row-toggle"}
                         aria-expanded={isOpen}
                         aria-label={`${isOpen ? "Hide" : "Show"} lease terms and details for ${
                           u.unitNumber ? `unit ${u.unitNumber}` : u.floorplanName

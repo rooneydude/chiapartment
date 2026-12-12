@@ -225,6 +225,71 @@ const badges: [string, Run][] = (() => {
   ];
 })();
 
+// ---- two buildings as their sites listed them --------------------------------
+/** 1225 Old Town and Stead 220 modelled on what their sites listed on 10 December 2026 (days 1 and 2) and 11 December
+ *  (day 3), moved to the test's days. 1225's thirteen apartments each have seventeen lease lengths, 2 to 18 months:
+ *  advertised for 18, the same from 13 to 18, a price of its own for 12 and dearer the shorter. On day 3 1608 is new,
+ *  1308 has gone, 0725 is $47 cheaper and 0704 can be moved into a week later than on day 2. Stead 220 names each
+ *  apartment by its plan, but for three penthouses, and lists four more without a price. On day 1 its nine plans are
+ *  at the rents they were first listed at, in August 2026: six have risen since and three fallen, and the table's
+ *  change column says by how much, as it does for the real building. */
+const listed: [string, Run][] = (() => {
+  const terms = (price: number, twelve: number) => ({
+    leaseTermMonths: 18,
+    leaseTerms: Array.from({ length: 17 }, (_, i) => i + 2).map((months) => ({
+      months,
+      price: months > 12 ? price : months === 12 ? twelve : Math.round(twelve * (1 + (12 - months) * 0.03)),
+    })),
+  });
+  const oldTown = (day: 1 | 2 | 3, today: string) => [
+    unit("0406", 1, 3131, { sqft: 703, floorplanName: "bhra3.1 1 BR, 1 BTH", ...terms(3131, 3131), availableDate: "2027-02-16" }),
+    unit("0417", 0, 2767, { sqft: 595, floorplanName: "bhre8.1 Convertible", planType: "Convertible", ...terms(2767, 2814), availableDate: "2027-02-23" }),
+    nowUnit(today, "0509", 1, 3678, { sqft: 941, floorplanName: "bhra14.1 1 BR, 1 BTH", ...terms(3678, 3678), vacantSince: "2026-10-08" }),
+    nowUnit(today, "0701", 2, 4829, { baths: 2, sqft: 1166, floorplanName: "bhrb4.2 2 BR, 2 BTH", ...terms(4829, 7512), vacantSince: "2026-11-02" }),
+    unit("0704", 2, 4759, { baths: 2, sqft: 1134, floorplanName: "bhrb3.2 2 BR, 2 BTH", ...terms(4759, 4941), availableDate: day === 3 ? "2027-01-19" : "2027-01-12" }),
+    nowUnit(today, "0705", 1, 3466, { sqft: 787, floorplanName: "bhra7.1 1 BR, 1 BTH", ...terms(3466, 3466), vacantSince: "2026-11-02" }),
+    unit("0718", 1, 3603, { sqft: 864, floorplanName: "bhra12.1 1 BR, 1 BTH", ...terms(3603, 3603), availableDate: "2026-12-12" }),
+    unit("0725", 1, day === 3 ? 3411 : 3458, { sqft: 786, floorplanName: "bhra6.1 1 BR, 1 BTH", ...(day === 3 ? terms(3411, 3458) : terms(3458, 3505)), availableDate: "2027-01-17" }),
+    nowUnit(today, "0812", 0, 2286, { sqft: 543, floorplanName: "bhre3.1 Studio", ...terms(2286, 2334), vacantSince: "2026-10-08" }),
+    nowUnit(today, "0918", 1, 3496, { sqft: 864, floorplanName: "bhra12.1 1 BR, 1 BTH", ...terms(3496, 3496), vacantSince: "2026-09-09" }),
+    unit("1022", 1, 3653, { sqft: 858, floorplanName: "bhra11.1 1 BR, 1 BTH", ...terms(3653, 3653), availableDate: "2027-01-01" }),
+    ...(day === 3 ? [] : [nowUnit(today, "1308", 2, 5544, { baths: 2, sqft: 1225, floorplanName: "bhrb5.2 2 BR, 2 BTH", ...terms(5544, 6664) })]),
+    unit("1505", 1, 3531, { sqft: 787, floorplanName: "bhra7.1 1 BR, 1 BTH", ...terms(3531, 3531), availableDate: "2027-01-04" }),
+    ...(day === 3 ? [unit("1608", 1, 3511, { sqft: 786, floorplanName: "bhra6.1 1 BR, 1 BTH", ...terms(3511, 3511), availableDate: "2027-02-16" })] : []),
+  ];
+  const stead = (day: 1 | 2 | 3, today: string) => {
+    /** The rent a plan was first listed at, on day 1, and the rent since. */
+    const rent = (first: number, since: number): number => (day === 1 ? first : since);
+    return {
+      units: [
+        nowUnit(today, null, 0, rent(2150, 2575), { floorplanName: "Large Studio - Unit 01", sqft: null }),
+        nowUnit(today, null, 1, rent(3885, 3780), { floorplanName: "Large 1BR + Den - Unit 02", planType: "1 Bed + Den", sqft: null }),
+        nowUnit(today, null, 1, rent(3120, 3325), { floorplanName: "Medium 1BR - Unit 04", sqft: null }),
+        nowUnit(today, null, 1, rent(3450, 3780), { floorplanName: "Large 1BR - Unit 06", sqft: null }),
+        nowUnit(today, null, 1, rent(3440, 3610), { floorplanName: "Large 1BR - Unit 07", sqft: null }),
+        nowUnit(today, null, 0, rent(2520, 2640), { floorplanName: "Large Studio - Unit 08", sqft: null }),
+        nowUnit(today, null, 2, rent(4490, 4625), { baths: 2, floorplanName: "Medium 2BR - Unit 09", sqft: null }),
+        nowUnit(today, null, 1, rent(3305, 3150), { floorplanName: "Medium 1BR - Unit 10", sqft: null }),
+        nowUnit(today, null, 2, rent(5190, 5135), { baths: 2, floorplanName: "Large 2BR - Unit 12", sqft: null }),
+        unit("2802", 1, 3785, { floorplanName: "PH Medium 1BR - Unit 2802", sqft: null }),
+        unit("2803", 1, 3805, { floorplanName: "PH Medium 1BR - Unit 2803", sqft: null }),
+        unit("2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809", sqft: null }),
+      ],
+      alsoListed: [
+        { unitNumber: null, floorplanName: "Medium 1BR - Unit 03", beds: 1, note: "Contact for pricing" },
+        { unitNumber: null, floorplanName: "Medium Studio - Unit 05", beds: 0, note: "Contact for pricing" },
+        { unitNumber: null, floorplanName: "Medium Studio - Unit 11", beds: 0, note: "Contact for pricing" },
+        { unitNumber: null, floorplanName: "Large Studio - Unit 13", beds: 0, note: "Contact for pricing" },
+      ],
+    };
+  };
+  return [
+    [DAY1, { "1225-old-town": { units: oldTown(1, "2026-11-17") }, "stead-220": stead(1, "2026-11-17") }],
+    [DAY2, { "1225-old-town": { units: oldTown(2, "2026-11-18") }, "stead-220": stead(2, "2026-11-18") }],
+    [DAY3, { "1225-old-town": { units: oldTown(3, TODAY) }, "stead-220": stead(3, TODAY) }],
+  ];
+})();
+
 const long = (day: string): string =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -233,6 +298,7 @@ let noWebgl: Browser;
 let ordinaryData: string;
 let roughData: string;
 let badgeData: string;
+let listedData: string;
 
 beforeAll(async () => {
   site = await serveDist();
@@ -240,6 +306,7 @@ beforeAll(async () => {
   ordinaryData = compileWorld("ordinary", ordinary);
   roughData = compileWorld("rough", rough);
   badgeData = compileWorld("badges", badges);
+  listedData = compileWorld("listed", listed);
 });
 afterAll(async () => {
   await noWebgl?.close();
@@ -878,8 +945,9 @@ describe("the dashboard", () => {
 });
 
 /** The unit table on a building's page as it is laid out: how far it runs past its box, the headings shown, each
- *  row's unit number with its caret, badge and plan name and the line each sits on, and every place a line ends
- *  between two letters or digits of a word. */
+ *  row's unit number with its caret, badge and plan name and the line each sits on, where the number (or a plan
+ *  name in its place) starts and whether it stays inside its button, each lease or move-in cell that takes more
+ *  lines than it has parts, and every place a line ends between two letters or digits of a word. */
 const unitLayout = (page: Page) =>
   page.evaluate(() => {
     const wrap = document.querySelector(".tbl-wrap:not(.start-tbl-wrap)") as HTMLElement;
@@ -922,6 +990,7 @@ const unitLayout = (page: Page) =>
       const unit = range.toString();
       const badge = tr.querySelector("td:first-child .badge");
       const plan = tr.querySelector(".plan-name");
+      const cell = tr.querySelector("td")!.getBoundingClientRect();
       return {
         unit,
         caret: level(caret.getBoundingClientRect(), number) ? "beside the number" : "on another line",
@@ -930,6 +999,14 @@ const unitLayout = (page: Page) =>
           plan && shown(plan)
             ? `${read(plan).lines.length} line, ${level(plan.getBoundingClientRect(), tr.querySelector(".type-name")!.getBoundingClientRect()) ? "beside" : "under"} the type`
             : "",
+        /** How far from the cell's edge the number, or the plan name in its place, starts (to the half pixel). */
+        start: Math.round((number.left - cell.left) * 2) / 2,
+        button: button.scrollWidth > button.clientWidth ? `${button.scrollWidth - button.clientWidth} px past its button` : "inside its button",
+        /** A cell's parts each start a line (the length or date, then its second and third lines): more lines than
+         *  parts is a part on two lines. */
+        wraps: [...tr.querySelectorAll("td.lease-col, td.movein-col")]
+          .filter(shown)
+          .flatMap((td) => (read(td).lines.length > 1 + td.querySelectorAll(".lease-compare").length ? [read(td).lines.join(" / ")] : [])),
       };
     });
     return {
@@ -1633,6 +1710,82 @@ describe("a building's page", () => {
       }
       expect(priced, `${width} px: the tables priced for 12 months`).toEqual(["1225-old-town"]);
     }
+    // 1225 Old Town and Stead 220 modelled on what their sites listed in December. A plan name in place of a unit
+    // number (Stead 220's "Large Studio - Unit 01") took its button's whole width beside the caret and ran 7 px past
+    // it at 320 px. (1225's table is held from 360 px: at 320 it fits with 17 px to spare in a phone's typeface, but
+    // with only 3.5 in a wide one such as DejaVu Sans, too close to test.)
+    for (const [id, widths] of [
+      ["1225-old-town", [360, 375, 414]],
+      ["stead-220", [320, 360, 375, 414]],
+    ] as const) {
+      for (const width of widths) {
+        const { page, context, errors } = await openApp(noWebgl, site.origin, listedData, { route: `/b/${id}`, width, height: 812 });
+        await page.locator(".chip", { hasText: "All beds" }).click();
+        for (const lease of id === "1225-old-town" ? ["as advertised", "for 12 months"] : ["as advertised"]) {
+          if (lease === "for 12 months") await twelve(page);
+          const at = `${id} as listed, at ${width} px, ${lease}`;
+          const table = await unitLayout(page);
+          expect(table.past, `${at}: the table past its box`).toBe(0);
+          expect(table.rows, at).toHaveLength(id === "1225-old-town" ? 13 : 12);
+          expect(table.rows.filter((r) => r.button !== "inside its button"), `${at}: a name past its button`).toEqual([]);
+          expect([...new Set(table.rows.map((r) => r.start))], `${at}: where names and numbers start`).toHaveLength(1);
+          expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+          expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+          expect(await overflowX(page), at).toBe(0);
+        }
+        expect(errors).toEqual([]);
+        await context.close();
+      }
+    }
+  });
+
+  it("keeps a unit table inside its box on a phone turned sideways or a small tablet, lease and move-in each on one line where there is room", async () => {
+    // Between 641 and 767 px all nine columns are shown in little more than a phone's room. A move-in date in another
+    // year, the lease cell's second line and each plan name beside its type held 1225 Old Town's table wide: it ran
+    // 100 px past its box at 641 px and 41 at 700, and as its site listed it in December 67 and 8.
+    const twelve = (page: Page) => page.locator('select:has(option[value="site"])').selectOption("12");
+    const worlds: [string, string, string[]][] = [
+      ["as listed", listedData, ["1225-old-town", "stead-220"]],
+      ["with every badge", badgeData, ["1225-old-town"]],
+      ["ordinary", ordinaryData, IDS],
+    ];
+    for (const [world, data, ids] of worlds) {
+      for (const id of ids) {
+        for (const width of [641, 667, 700, 740, 767]) {
+          const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: `/b/${id}`, width, height: 900 });
+          await page.locator(".tbl-wrap table.units").first().waitFor();
+          const all = page.locator(".chip", { hasText: "All beds" });
+          if (await all.count()) await all.click();
+          const select = page.locator('select:has(option[value="site"])');
+          const lengths = (await select.count()) ? await select.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)) : [];
+          for (const lease of lengths.includes("12") ? ["as advertised", "for 12 months"] : ["as advertised"]) {
+            if (lease === "for 12 months") await twelve(page);
+            const at = `${id} ${world}, at ${width} px, ${lease}`;
+            const table = await unitLayout(page);
+            expect(table.past, `${at}: the table past its box`).toBe(0);
+            expect(table.headings, at).toEqual(expect.arrayContaining(["Unit", "Fl", "Type", "SqFt", "Move-in", "Listed"]));
+            // As on a phone, each badge goes under its unit number and each plan name under its type: free to sit
+            // beside, they would take room the lease and move-in cells need to keep to one line.
+            expect(
+              table.rows.filter((r) => r.badge.endsWith("beside the number") || (r.plan !== "" && !r.plan.endsWith("under the type"))),
+              `${at}: a badge or plan name beside`,
+            ).toEqual([]);
+            // From 740 px nothing in them wraps; nor at any of these widths in Stead 220's table, whose plan names
+            // wrap at 12 characters and leave its move-in cells the room.
+            if (width >= 740 || id === "stead-220") {
+              expect(table.rows.flatMap((r) => r.wraps), `${at}: a lease length, move-in date or second line on two lines`).toEqual([]);
+            }
+            expect(table.rows.filter((r) => r.button !== "inside its button"), `${at}: a name past its button`).toEqual([]);
+            expect([...new Set(table.rows.map((r) => r.start))], `${at}: where names and numbers start`).toHaveLength(1);
+            expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+            expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+            expect(await overflowX(page), at).toBe(0);
+          }
+          expect(errors).toEqual([]);
+          await context.close();
+        }
+      }
+    }
   });
 
   it("keeps a unit table inside its box on a tablet and a desktop priced for 12 months, and each badge and plan name beside its unit where there is room", async () => {
@@ -1660,6 +1813,26 @@ describe("a building's page", () => {
       }
       expect(errors).toEqual([]);
       await context.close();
+      // 1225 Old Town and Stead 220 modelled on what their sites listed in December: each lease length, move-in date
+      // and second line on one line, and each plan name in place of a unit number inside its button.
+      for (const id of ["1225-old-town", "stead-220"]) {
+        const listedPage = await openApp(noWebgl, site.origin, listedData, { route: `/b/${id}`, width, height: 900 });
+        await listedPage.page.locator(".chip", { hasText: "All beds" }).click();
+        for (const lease of id === "1225-old-town" ? ["as advertised", "for 12 months"] : ["as advertised"]) {
+          if (lease === "for 12 months") await listedPage.page.locator('select:has(option[value="site"])').selectOption("12");
+          const at = `${id} as listed, at ${width} px, ${lease}`;
+          const table = await unitLayout(listedPage.page);
+          expect(table.past, `${at}: the table past its box`).toBe(0);
+          expect(table.rows.flatMap((r) => r.wraps), `${at}: a lease length, move-in date or second line on two lines`).toEqual([]);
+          expect(table.rows.filter((r) => r.button !== "inside its button"), `${at}: a name past its button`).toEqual([]);
+          expect([...new Set(table.rows.map((r) => r.start))], `${at}: where names and numbers start`).toHaveLength(1);
+          expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+          expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+          expect(await overflowX(listedPage.page), at).toBe(0);
+        }
+        expect(listedPage.errors).toEqual([]);
+        await listedPage.context.close();
+      }
     }
   });
 

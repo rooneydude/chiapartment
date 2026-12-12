@@ -571,6 +571,18 @@ table.units td.unit-col .row-toggle {
   white-space: nowrap;
 }
 
+/* A row with no unit number shows its plan name in the button. Caret and name side by side, the name wraps in
+   what the caret leaves of the button, rather than take the whole button's width and run past it. */
+table.units td .row-toggle.plan-toggle {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+/* The caret keeps its width, so a plan name starts where a unit number does. */
+table.units td .row-toggle.plan-toggle .caret {
+  flex: none;
+}
+
 /* The site's plan name goes under its type where the column is narrow, rather than push the last columns off a
    tablet; it keeps its one line, cut with an ellipsis. */
 table.units td.type-col {
@@ -586,8 +598,8 @@ table.units td.type-col {
   }
 
   /* A column's heading may wrap ("Move-" / "in", "Rent" / "@12mo" / "↑") rather than hold its column wider than
-     what is in it. (The dashboard's lease-start table fits as it is.) */
-  table.units:not(.start-table) th {
+     what is in it. (Not the dashboard's lease-start table, which fits as it is.) */
+  table.unit-table th {
     white-space: normal;
   }
 }
@@ -862,6 +874,47 @@ table.units tbody tr.empty-row td {
   color: var(--text-muted);
 }
 
+/* Below 768 px (a phone turned sideways, a small tablet) all nine columns share less room: tighter cells, and
+   a cell's second line may wrap. */
+@media (max-width: 767px) {
+  table.unit-table th,
+  table.unit-table td {
+    padding-left: 8px;
+    padding-right: 6px;
+  }
+
+  /* A move-in date in another year ("Jan 17, 2027"), or how far it is from the start day ("242d early"), may
+     take two lines… */
+  table.units td.movein-col {
+    white-space: normal;
+  }
+
+  /* …and so may the lease cell's second line ("12 mo $2,334"). */
+  table.units .lease-compare {
+    white-space: normal;
+  }
+
+  /* A plan name in place of a unit number (Stead 220's "Large 1BR + Den - Unit 02") wraps at 12 characters. */
+  table.units .plan-as-unit {
+    max-width: 12ch;
+  }
+}
+
+/* From 641 to 767 px the site's plan name goes under its type, and a row's badge under its unit number, as on a
+   phone. A table shares its spare width among every column that could use more, so a plan name or a badge free
+   to sit beside would take room the lease and move-in cells need to stay on one line. */
+@media (min-width: 641px) and (max-width: 767px) {
+  table.unit-table .plan-name {
+    display: block;
+  }
+
+  table.unit-table td.unit-col .badge {
+    display: block;
+    width: max-content;
+    margin-top: 2px;
+  }
+}
+
 /* On a phone the table keeps unit, type, rent, lease length and move-in
    date on screen; the rest is in each row's detail panel. */
 @media (max-width: 640px) {
@@ -874,32 +927,12 @@ table.units tbody tr.empty-row td {
     display: none;
   }
 
-  table.units th,
-  table.units td {
-    padding-left: 8px;
-    padding-right: 6px;
-  }
-
   table.units .plan-name {
     display: none;
   }
 
-  /* A move-in date in another year ("Jan 17, 2027") may take two lines. */
-  table.units td.movein-col {
-    white-space: normal;
-  }
-
-  /* Lease length and move-in date stay on screen: a long plan name wraps. */
-  table.units .plan-as-unit {
-    max-width: 12ch;
-  }
-
-  /* …and the second line of a cell ("12 mo $2,334") may take two. */
-  table.units .lease-compare {
-    white-space: normal;
-  }
-
-  /* …and a long type name: 10ch holds the longest word a site has used ("Convertible", about 9ch) */
+  /* Lease length and move-in date stay on screen: a long type name wraps, at 10ch, which holds the longest word a
+     site has used ("Convertible", about 9ch). */
   table.units .type-name {
     max-width: 10ch;
   }
