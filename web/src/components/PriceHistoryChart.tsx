@@ -261,8 +261,8 @@ export default function PriceHistoryChart({
         <div className="chart-note">
           <strong>Dashed lines</strong> mark where the recorded number changed meaning, not
           price:
-          {methodChanges.map((m) => (
-            <span className="chart-note-item" key={m.t}>
+          {methodChanges.map((m, i) => (
+            <span className="chart-note-item" key={`${m.t}-${i}`}>
               <strong>{methodChangeDates(m)}</strong> — {m.note}
             </span>
           ))}
@@ -326,9 +326,9 @@ export default function PriceHistoryChart({
                   ifOverflow="hidden"
                 />
               ))}
-            {methodChanges.map((m) => (
+            {methodChanges.map((m, i) => (
               <ReferenceLine
-                key={m.t}
+                key={`${m.t}-${i}`}
                 x={new Date(m.until ?? m.t).getTime()}
                 stroke="var(--text-muted)"
                 strokeDasharray="5 4"

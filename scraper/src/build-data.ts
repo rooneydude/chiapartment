@@ -210,8 +210,73 @@ const CHANGEOVER_GAP_DAYS = 10;
  * While the new scraper was being checked, the old one was still on the
  * schedule, so for a few days runs of both kinds alternate. Those switches are
  * reported as one stretch (`until`) rather than a row of separate markers.
+ *
+ * The other kind: the site began to be read another way (readerChanges).
  */
 export function findMethodChanges(okRuns: OkRun[]): MethodChange[] {
+  return [...leaseCapChanges(okRuns), ...readerChanges(okRuns)].sort((a, b) => a.t.localeCompare(b.t));
+}
+
+/**
+ * What the tracker recorded before and after it began to read a site another
+ * way, by "reader before → reader after" (`source.adapter`).
+ */
+const READINGS: Record<string, { after: string; before: string }> = {
+  "playwright-generic→sightmap": {
+    after: "each apartment, from the building’s floor-plan map",
+    before: "mostly floor plans, read by a general page reader",
+  },
+  "playwright-generic→leo": {
+    after: "each apartment, from the building’s own listings",
+    before: "floor plans, read by a general page reader",
+  },
+  "stead220→stead220-apartments": {
+    after: "each apartment at its own floor’s rent, as the site’s table of apartments shows it",
+    before: "one row per floor plan, at its “starting from” price",
+  },
+};
+
+const readingsOf = (before: string | undefined, after: string | undefined): { after: string; before: string } =>
+  READINGS[`${before}→${after}`] ?? { after: `the site read another way (by “${after}”)`, before: `by “${before}”` };
+
+/**
+ * Where the site began to be read another way (sameReader in
+ * shared/src/delta.ts): 1225 Old Town and The Leo from the second run on 3
+ * Aug 2026, each by a reader of its own instead of a general page reader;
+ * Stead 220 in December 2026, apartment by apartment instead of plan by plan.
+ * Changes that come back and forth within CHANGEOVER_GAP_DAYS (two readers
+ * on the schedule at once) are one stretch.
+ */
+function readerChanges(okRuns: OkRun[]): MethodChange[] {
+  const switches: { t: string; after: string; before: string }[] = [];
+  for (let i = 1; i < okRuns.length; i++) {
+    const before = okRuns[i - 1]!;
+    const run = okRuns[i]!;
+    if (!sameReader(before, run)) switches.push({ t: run.timestamp, ...readingsOf(before.adapter, run.adapter) });
+  }
+  const gapDays = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
+  const out: MethodChange[] = [];
+  for (let i = 0; i < switches.length; ) {
+    let j = i;
+    while (j + 1 < switches.length && gapDays(switches[j]!.t, switches[j + 1]!.t) <= CHANGEOVER_GAP_DAYS) j++;
+    const first = switches[i]!;
+    const last = switches[j]!;
+    out.push(
+      j > i
+        ? {
+            t: first.t,
+            until: last.t,
+            note: `In this stretch runs read the site one way or the other, so its points are not all like for like. After it: ${last.after}.`,
+          }
+        : { t: first.t, note: `From here on: ${first.after}. Before: ${first.before}.` },
+    );
+    i = j + 1;
+  }
+  return out;
+}
+
+/** The old lease cap's switches (see findMethodChanges). */
+function leaseCapChanges(okRuns: OkRun[]): MethodChange[] {
   const switches: { t: string; capped: boolean }[] = [];
   let capped = false;
   for (const run of okRuns) {

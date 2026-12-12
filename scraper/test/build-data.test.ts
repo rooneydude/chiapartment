@@ -901,4 +901,65 @@ describe("buildData: a building read another way from one run to the next", () =
     expect(codes("plans")).toEqual(["price-jump", "uniform-reprice"]);
     expect(codes("apartments")).toEqual(["price-jump"]);
   });
+
+  it("marks the change of reader on the price chart, saying what changed", () => {
+    setup();
+    write("2026-12-12T15:00:00Z", "stead220", [plan("Plan A", 2000)]);
+    write("2026-12-13T15:00:00Z", "stead220-apartments", [apt("701", "Plan A", 2000), apt("1210", "Plan A", 2100)]);
+    write("2026-12-14T15:00:00Z", "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-12-13T15:00:00Z",
+        note: "From here on: each apartment at its own floor’s rent, as the site’s table of apartments shows it. Before: one row per floor plan, at its “starting from” price.",
+      },
+    ]);
+
+    // A change no note was written for is marked all the same.
+    setup();
+    write("2026-12-12T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-13T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-12-13T15:00:00Z",
+        note: "From here on: the site read another way (by “apartments”). Before: by “plans”.",
+      },
+    ]);
+  });
+
+  it("marks two readers taking turns as one stretch, and a lease-cap switch as well, in order", () => {
+    setup();
+    const capped = { unitNumber: "103", floorplanName: "A1", beds: 1, advertisedPrice: 3529, leaseTermMonths: 18, reason: "over-cap" };
+    write("2026-12-01T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-02T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    write("2026-12-03T15:00:00Z", "plans", [plan("Plan A", 2000)]);
+    write("2026-12-04T15:00:00Z", "apartments", [apt("701", "Plan A", 2000)]);
+    writeFileSync(
+      join(ROOT, "data", "snapshots", "2026-12-20T15-00-00Z.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: "2026-12-20T15:00:00Z",
+        buildings: [
+          {
+            buildingId: "test-bldg",
+            status: "ok",
+            source: { adapter: "apartments", fetchedUrl: "https://example.com/" },
+            units: [apt("701", "Plan A", 2000)],
+            omitted: [capped],
+          },
+        ],
+      }),
+    );
+    buildData(ROOT);
+    const changes = readHistory().methodChanges!;
+    expect(changes.map((m) => [m.t, m.until])).toEqual([
+      ["2026-12-02T15:00:00Z", "2026-12-04T15:00:00Z"],
+      ["2026-12-20T15:00:00Z", undefined],
+    ]);
+    expect(changes[0]!.note).toBe(
+      "In this stretch runs read the site one way or the other, so its points are not all like for like. After it: the site read another way (by “apartments”).",
+    );
+    expect(changes[1]!.note).toMatch(/14 months or less/);
+  });
 });
