@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   chicagoDate,
+  comparablePrev,
   computeDelta,
   computeFocusDelta,
   deltaContextFor,
@@ -9,6 +10,7 @@ import {
   listingLabel,
   pricedAgainInfo,
   priorChicagoDayRun,
+  sameReader,
   type DeltaRun,
 } from "../src/delta";
 import type { AlsoListed, UnitListing } from "../src/types";
@@ -455,5 +457,19 @@ describe("reclassified listings", () => {
     expect(f.relistedKeys).toEqual(["u:201"]);
     // Unknown bed count might be in focus; a known out-of-focus one is not.
     expect(f.newAlsoListed?.map((r) => r.floorplanName)).toEqual(["Penthouse"]);
+  });
+});
+
+describe("runs read by different readers", () => {
+  it("are not compared, and a run that does not say how it was read counts as read the same way", () => {
+    expect(sameReader({ adapter: "stead220" }, { adapter: "stead220-apartments" })).toBe(false);
+    expect(sameReader({ adapter: "sightmap" }, { adapter: "sightmap" })).toBe(true);
+    expect(sameReader({}, { adapter: "sightmap" })).toBe(true);
+    expect(sameReader({ adapter: "sightmap" }, {})).toBe(true);
+    const prev = { timestamp: "2026-12-12T15:00:00Z", adapter: "stead220" };
+    expect(comparablePrev(prev, { adapter: "stead220" })).toBe(prev);
+    expect(comparablePrev(prev, { adapter: "stead220-apartments" })).toBeNull();
+    expect(comparablePrev(undefined, { adapter: "stead220" })).toBeNull();
+    expect(comparablePrev(null, { adapter: "stead220" })).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData } from "../src/build-data";
+import { buildData, computeWarnings } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -845,5 +845,60 @@ describe("buildData: how far ahead of a move-in day the building lists", () => {
     write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
     buildData(ROOT);
     expect(readHistory().listingLead).toBeUndefined();
+  });
+});
+
+describe("buildData: a building read another way from one run to the next", () => {
+  const write = (ts: string, adapter: string, units: object[]) =>
+    writeFileSync(
+      join(ROOT, "data", "snapshots", `${ts.replaceAll(":", "-")}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: ts,
+        buildings: [{ buildingId: "test-bldg", status: "ok", source: { adapter, fetchedUrl: "https://example.com/" }, units }],
+      }),
+    );
+  const plan = (name: string, price: number) => ({ ...unit("x", price), unitNumber: null, floorplanName: name });
+  const apt = (unitNumber: string, name: string, price: number) => ({ ...unit(unitNumber, price), floorplanName: name });
+
+  it("compares nothing with the run before the change, and compares again from the next run", () => {
+    setup();
+    // One row per floor plan, then one per apartment (Stead 220, December 2026).
+    write("2026-12-12T15:00:00Z", "plans", [plan("Plan A", 2000), apt("2809", "Penthouse", 3410)]);
+    write("2026-12-13T15:00:00Z", "apartments", [apt("701", "Plan A", 2000), apt("1210", "Plan A", 2100), apt("2809", "Penthouse", 3300)]);
+    buildData(ROOT);
+    let h = readHistory();
+    expect(h.delta).toEqual({
+      from: null,
+      to: "2026-12-13T15:00:00Z",
+      newUnits: [],
+      removedUnits: [],
+      priceChanges: [],
+      dateChanges: [],
+    });
+    expect(h.focusDelta).toMatchObject({ from: null, chicagoFrom: null, newUnits: [], removedUnits: [], priceChanges: [] });
+    expect(h.warnings).toEqual([]);
+
+    write("2026-12-14T15:00:00Z", "apartments", [apt("701", "Plan A", 1950), apt("2809", "Penthouse", 3300), apt("1501", "Plan A", 2050)]);
+    buildData(ROOT);
+    h = readHistory();
+    expect(h.delta?.from).toBe("2026-12-13T15:00:00Z");
+    expect(h.delta?.newUnits.map((u) => u.unitNumber)).toEqual(["1501"]);
+    expect(h.delta?.removedUnits.map((u) => u.unitNumber)).toEqual(["1210"]);
+    expect(h.delta?.priceChanges).toEqual([{ unitNumber: "701", floorplanName: "Plan A", from: 2000, to: 1950, beds: 1 }]);
+    expect(h.delta?.relistedKeys).toBeUndefined();
+    expect(h.focusDelta?.from).toBe("2026-12-13T15:00:00Z");
+  });
+
+  it("still holds the new reading to the old one, but does not call a move the change made a concession", () => {
+    const run = (timestamp: string, adapter: string, share: number) => ({
+      timestamp,
+      adapter,
+      units: ["101", "102", "103", "104"].map((n, i) => unit(n, Math.round((2000 + i * 100) * share))),
+    });
+    const codes = (adapter: string) =>
+      computeWarnings(null, [run("2026-12-12T15:00:00Z", "plans", 1), run("2026-12-13T15:00:00Z", adapter, 0.8)]).map((w) => w.code);
+    expect(codes("plans")).toEqual(["price-jump", "uniform-reprice"]);
+    expect(codes("apartments")).toEqual(["price-jump"]);
   });
 });

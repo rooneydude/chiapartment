@@ -1,5 +1,6 @@
 import {
   chicagoDate,
+  comparablePrev,
   computeFocusDelta,
   deltaContextFor,
   isRelisted,
@@ -273,7 +274,8 @@ export function assembleWeekdayBrief(
 export function focusDeltaFromRuns(okRuns: DeltaRun[], focusBeds: number[] | null) {
   const latest = okRuns[okRuns.length - 1];
   if (!latest) return null;
-  const prev = priorChicagoDayRun(okRuns, latest);
+  // The last run of an earlier day, unless it was read another way (sameReader): then there is nothing to compare.
+  const prev = comparablePrev(priorChicagoDayRun(okRuns, latest), latest);
   return computeFocusDelta(
     prev ? prev.units : null,
     latest.units,

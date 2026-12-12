@@ -26,6 +26,8 @@ function snap(
   units: UnitListing[],
   status: "ok" | "error" = "ok",
   buildingId = "stead-220",
+  /** How the run was read (`source.adapter`). Two runs read by different readers are not compared. */
+  adapter = "stead220",
 ): Snapshot {
   return {
     schemaVersion: 1,
@@ -35,7 +37,7 @@ function snap(
         buildingId,
         status,
         ...(status === "error" ? { error: "boom" } : {}),
-        source: { adapter: "stead220", fetchedUrl: "https://stead220.com/" },
+        source: { adapter, fetchedUrl: "https://stead220.com/" },
         units,
       },
     ],
@@ -182,11 +184,65 @@ describe("buildAlerts", () => {
       [unit("0812", 0, 2409), unit("0701", 2, 4944), unit("0704", 2, 4874)],
       "ok",
       "1225-old-town",
+      "sightmap",
     );
     const r = buildAlerts(ROOT, [prev, curr]);
     expect(r.newUnits).toBe(1);
     expect(r.markdown).toContain("#0704");
     expect(r.markdown).not.toContain("#0701");
+  });
+
+  it("says nothing of a building read another way than the run before, compares the others as usual, and compares it again from the next run", () => {
+    // Stead 220 read as floor plans, then apartment by apartment (December 2026); 1225 Old Town read the same way throughout.
+    const oldTown = (s: Snapshot, price: number): Snapshot => ({
+      ...s,
+      buildings: [
+        ...s.buildings,
+        { buildingId: "1225-old-town", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://1225oldtown.com/" }, units: [unit("0812", 0, price)] },
+      ],
+    });
+    const plans = oldTown(
+      snap("2026-12-12T15:00:00Z", [unit(null, 0, 2575, "Large Studio - Unit 01"), unit("2809", 0, 3410, "PH Medium Studio - Unit 2809")]),
+      2409,
+    );
+    const first = oldTown(
+      snap(
+        "2026-12-13T15:00:00Z",
+        [
+          unit("701", 0, 2575, "Large Studio - Unit 01"),
+          unit("1210", 2, 3150, "Medium 2BR - Unit 10"),
+          unit("2809", 0, 3300, "PH Medium Studio - Unit 2809"),
+        ],
+        "ok",
+        "stead-220",
+        "stead220-apartments",
+      ),
+      2300,
+    );
+    const switched = buildAlerts(ROOT, [plans, first]);
+    expect(switched.drops).toBe(1);
+    expect(switched.newUnits).toBe(0);
+    expect(switched.markdown).toContain("#0812");
+    expect(switched.markdown).not.toContain("Stead 220");
+    const next = snap(
+      "2026-12-14T15:00:00Z",
+      [
+        unit("701", 0, 2550, "Large Studio - Unit 01"),
+        unit("1210", 2, 3150, "Medium 2BR - Unit 10"),
+        unit("2809", 0, 3300, "PH Medium Studio - Unit 2809"),
+        unit("1501", 0, 2600, "Large Studio - Unit 01"),
+      ],
+      "ok",
+      "stead-220",
+      "stead220-apartments",
+    );
+    const r = buildAlerts(ROOT, [plans, first, next]);
+    expect(r.drops).toBe(1);
+    expect(r.newUnits).toBe(1);
+    expect(r.markdown).toContain("**Stead 220** #701");
+    expect(r.markdown).toContain("**Stead 220** #1501");
+    expect(r.markdown).not.toContain("#2809");
+    expect(r.markdown).not.toContain("#1210");
   });
 
   it("tells you the lease term and move-in date of a new listing", () => {

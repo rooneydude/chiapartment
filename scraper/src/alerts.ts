@@ -6,6 +6,7 @@ import {
   isRelisted,
   listingKey,
   pricedAgainInfo,
+  sameReader,
   type DeltaRun,
 } from "../../shared/src/delta";
 import { isNearStart, NEAR_START_AFTER_DAYS, NEAR_START_BEFORE_DAYS, startFit, startFitWords } from "../../shared/src/leaseStart";
@@ -67,6 +68,7 @@ function okRunsOf(snaps: Snapshot[], buildingId: string): DeltaRun[] {
       omitted: bs.omitted ?? [],
       // Left undefined on runs that did not record such rows (before 15 Nov 2026).
       alsoListed: bs.alsoListed,
+      adapter: bs.source.adapter,
     });
   }
   return ok;
@@ -249,6 +251,10 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
     if (okRuns.length < 2) continue;
     const pair = { prev: okRuns[okRuns.length - 2]!, curr: okRuns[okRuns.length - 1]! };
     if (pair.curr.timestamp !== latest.timestamp) continue;
+    // The run before was read another way (sameReader), so what changed is
+    // the reading, not the site. This run is a first reading of the building,
+    // as its first run was.
+    if (!sameReader(pair.prev, pair.curr)) continue;
 
     const delta = computeFocusDelta(
       pair.prev.units,

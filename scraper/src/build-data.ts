@@ -4,10 +4,12 @@ import { assembleWeekdayBrief, focusDeltaFromRuns } from "../../shared/src/brief
 import {
   alsoListedKeys,
   chicagoDate,
+  comparablePrev,
   computeDelta,
   deltaContextFor,
   listingKey,
   priorChicagoDayRun,
+  sameReader,
 } from "../../shared/src/delta";
 import { listingLeads } from "../../shared/src/leaseStart";
 import { comparePrices, uniformReprice } from "../../shared/src/listing";
@@ -111,6 +113,8 @@ export function computeWarnings(
   // Judged against the same baseline the daily brief uses — the last run of
   // an earlier Chicago day — so a second run on the same day does not erase
   // a warning the morning run raised. (No earlier day yet: the previous run.)
+  // A run read another way than that one (sameReader) is still held to it:
+  // these checks are there to catch a reading that lost what the one before had.
   const prev = latest ? (priorChicagoDayRun(okRuns, latest) ?? okRuns[okRuns.length - 2]) : undefined;
   if (!latest || !prev) return warnings;
 
@@ -141,8 +145,9 @@ export function computeWarnings(
     }
   }
 
-  // Every unit moving by the same ratio at once: a concession, not a rent change.
-  const uniform = uniformReprice(prev.units, latest.units);
+  // Every unit moving by the same ratio at once: a concession, not a rent
+  // change. That is said of the site, so only of two runs read the same way.
+  const uniform = sameReader(prev, latest) ? uniformReprice(prev.units, latest.units) : null;
   if (uniform) {
     const down = uniform.ratio < 1;
     warnings.push({
@@ -406,8 +411,10 @@ export function buildData(root: string): void {
     if (lead.days.length > 0 || lead.listedWhenFree > 0) history.listingLead = lead;
 
     const latest = okRuns[okRuns.length - 1];
-    const prev = okRuns[okRuns.length - 2];
     if (latest) {
+      // The run before, unless it was read another way (sameReader): then
+      // this run is a first reading, with nothing in it "new" or "removed".
+      const prev = comparablePrev(okRuns[okRuns.length - 2], latest);
       history.latest = { timestamp: latest.timestamp, units: latest.units };
       history.delta = computeDelta(
         prev ? prev.units : null,
@@ -417,7 +424,7 @@ export function buildData(root: string): void {
         // Rows that were / are on the site outside the unit list (the old
         // lease cap's omissions, plans listed without a price) are neither
         // "new" nor "removed"; a unit seen in an earlier run is a re-listing.
-        deltaContextFor(okRuns, prev ?? null, latest),
+        deltaContextFor(okRuns, prev, latest),
       );
       history.omitted = latest.omitted ?? [];
       history.alsoListed = withLastPrices(latest.alsoListed ?? [], okRuns);
