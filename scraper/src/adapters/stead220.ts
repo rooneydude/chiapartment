@@ -3,7 +3,7 @@ import { chicagoDate, isIsoDay } from "../../../shared/src/time";
 import type { AlsoListed, UnitListing } from "../../../shared/src/types";
 import { coerceBeds, MAX_SANE_RENT, MIN_SANE_RENT, spacedText } from "../normalize";
 import { clipNotice, throwIfRefused } from "./guard";
-import type { Adapter } from "./types";
+import type { Adapter, AdapterContext } from "./types";
 
 /**
  * Stead 220 — a custom marketing site in front of RentCafe.
@@ -41,7 +41,9 @@ import type { Adapter } from "./types";
  *
  * One request for the list, then one per plan with apartments to price, a
  * second apart. robots.txt asks robots to keep out of /api/, /admin/ and
- * /saved; this reader reads none of them.
+ * /saved; this reader reads none of them, whatever the data or the server
+ * says: a plan's page is asked for only at /floorplans/<digits>
+ * (`planPageUrl`), and no redirect is followed (`fetchPage`).
  *
  * Known limits:
  *   - A plan page's markup is drawn with placeholder numbers (floor 14, a
@@ -94,7 +96,17 @@ interface PlanRecord {
   typeLabel: string | null;
   /** The apartments the plan lists; null when its record has no such list. */
   apartments: Apartment[] | null;
+  /** One of the penthouses whose price the site withholds by number, whatever its data says. */
+  withheldByNumber: boolean;
 }
+
+/**
+ * The plans whose price the site withholds by their number, whatever their
+ * data says: its unitPricing script's `s()` (read 12 Dec 2026) is
+ * `m(startingPrice) === null || priceDisplay includes "contact" ||
+ * new Set([2801, 2804, 2806, 2807]).has(unitNumber)`, a whole-number match.
+ */
+const SITE_WITHHOLDS_BY_NUMBER: ReadonlySet<unknown> = new Set([2801, 2804, 2806, 2807]);
 
 /** A bedroom label that carries more than a bed count, tidied; else null. */
 function typeLabelOf(raw: unknown): string | null {
@@ -196,6 +208,7 @@ function plansFromSsr(data: Record<string, unknown> | null): Map<string, PlanRec
       active: typeof r["isActive"] === "boolean" ? r["isActive"] : null,
       typeLabel: typeLabelOf(r["bedrooms"]),
       apartments: apartmentsOf(r["availability"]),
+      withheldByNumber: SITE_WITHHOLDS_BY_NUMBER.has(num),
     });
   }
   return out;
@@ -242,6 +255,7 @@ function plansFromCards(html: string): Map<string, PlanRecord> {
       typeLabel: null,
       // The cards name no apartments.
       apartments: null,
+      withheldByNumber: false,
     });
   });
   return out;
@@ -291,6 +305,19 @@ export function readPlanRents(html: string, key: string): PlanRents {
   return { floors };
 }
 
+/**
+ * The address of a plan's own page, /floorplans/<n>, for a plan number in
+ * plain digits. A number in any other form (the site's own form takes whole
+ * numbers) is never made into an address, so no data can send the reader
+ * elsewhere on the site: to /api/, say, which robots.txt asks robots to keep
+ * out of.
+ */
+export function planPageUrl(key: string, baseUrl: string): string | null {
+  if (!/^\d{1,6}$/.test(key)) return null;
+  const url = new URL(`/floorplans/${key}`, baseUrl);
+  return url.pathname === `/floorplans/${key}` && url.search === "" && url.hash === "" ? url.href : null;
+}
+
 /** A rent as the site's own `m()` takes it: a positive number, or digits; else none. */
 function siteRent(raw: unknown): number | null {
   if (typeof raw === "string" && !/^\d+(?:\.\d+)?$/.test(raw.trim())) return null;
@@ -337,6 +364,12 @@ export interface SteadPage {
   floorless: string[];
   /** Apartments marked free from a given day that cannot be read: listed with no move-in day. */
   undated: string[];
+  /** Apartments the site lists under two plans: kept under the lower-numbered plan only. */
+  twice: { number: string; kept: string; other: string }[];
+  /** Plans with apartments to price whose number is in no form the reader puts in an address: their pages are not asked for. */
+  oddPlans: string[];
+  /** Whether any of the floor-plan cards matched a plan in the page's data (true when the data has no plans). */
+  cardsRead: boolean;
   /** The building's current leasing offer(s), from the bar across the top of the page. */
   notices: string[];
   /** What that bar says when it is not an offer ("Now leasing in Fulton Market"): logged, not recorded. */
@@ -421,6 +454,11 @@ export function parseSteadFloorplans(
     unknownStatus: [],
     floorless: [],
     undated: [],
+    twice: [],
+    oddPlans: [],
+    // The cards say what a visitor sees of each price: without them, which
+    // plans the site shows as "Contact for pricing" rests on its data alone.
+    cardsRead: ssr.size === 0 || [...ssr.keys()].some((tag) => cards.has(tag)),
     notices: bar.offers,
     announcements: bar.other,
     remarks,
@@ -433,7 +471,11 @@ export function parseSteadFloorplans(
   }
 
   const placed = new Map<string, string>(); // apartment number → the plan it is listed under
-  for (const s of ssr.values()) {
+  // Plans in the order of their numbers, whatever the order of the data: an
+  // apartment the site lists under two plans is then always kept under the
+  // same one, and a reordering is never read as a change of rent.
+  const plans = [...ssr.values()].sort((a, b) => Number(a.key) - Number(b.key) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const s of plans) {
     const c = cards.get(s.tag);
     const beds = s.beds ?? c?.beds ?? null;
     const baths = s.baths ?? c?.baths ?? null;
@@ -441,14 +483,17 @@ export function parseSteadFloorplans(
     const priceText = c?.priceText ?? s.priceText ?? null;
     // What a visitor sees wins. The site withholds a plan's price ("Contact for
     // pricing", on its card and in its table of apartments) when the starting
-    // price is no positive number or the price text says "contact"
-    // (unitPricing's `i()`); the card's words also cover the penthouses it
-    // withholds by number.
+    // price is no positive number, the price text says "contact", or the plan
+    // is one of the penthouses it withholds by number (unitPricing's `s()`);
+    // the card's words also cover a rule the site may add later.
     const cardWithholdsPrice = c !== undefined && c.price === null && !!c.priceText && NO_PRICE_TEXT.test(c.priceText);
-    const blobWithholdsPrice = s.priceText !== null && /contact/i.test(s.priceText);
-    const price = cardWithholdsPrice || blobWithholdsPrice ? null : (s.price ?? c?.price ?? null);
+    const blobWithholdsPrice = (s.priceText !== null && /contact/i.test(s.priceText)) || s.withheldByNumber;
+    const withheld = cardWithholdsPrice || blobWithholdsPrice;
+    const price = withheld ? null : (s.price ?? c?.price ?? null);
     const label = c?.availability ?? null;
-    const url = new URL(`/floorplans/${s.key}`, baseUrl).href;
+    const pageUrl = planPageUrl(s.key, baseUrl);
+    const pageKnown = pageUrl !== null;
+    const url = pageUrl ?? new URL("/floorplans", baseUrl).href;
 
     if (s.apartments === null) {
       remarks.push(`plan “${name}” carries no list of apartments, unlike the others — read as listing none`);
@@ -469,7 +514,9 @@ export function parseSteadFloorplans(
         : price === null
           ? priceText && NO_PRICE_TEXT.test(priceText)
             ? priceText
-            : "No price published"
+            : withheld
+              ? "Contact for pricing" // what the site shows for a plan it withholds
+              : "No price published"
           : beds === null
             ? "Bed count not published"
             : null;
@@ -493,6 +540,7 @@ export function parseSteadFloorplans(
     const needsRents = planWhy === null;
     const planRents = needsRents ? rents.get(s.key) : undefined;
     let toPrice = 0;
+    let unasked = 0;
     for (const a of shown) {
       page.apartmentEntries++;
       if (a.number === null) {
@@ -502,6 +550,7 @@ export function parseSteadFloorplans(
       }
       const earlier = placed.get(a.number);
       if (earlier !== undefined) {
+        page.twice.push({ number: a.number, kept: earlier, other: name });
         remarks.push(`apartment ${a.number} is listed under both “${earlier}” and “${name}” — kept under “${earlier}”`);
         continue;
       }
@@ -553,6 +602,11 @@ export function parseSteadFloorplans(
         page.alsoListed.push({ ...row, note: planWhy! });
         continue;
       }
+      if (!pageKnown) {
+        unasked++;
+        page.alsoListed.push({ ...row, note: "Its plan’s page was not read: the site gives the plan a number in a form the tracker does not ask for" });
+        continue;
+      }
       if (a.floor === null) {
         page.floorless.push(a.number);
         remarks.push(`apartment ${a.number} under “${name}” has no floor the tracker can read — listed without a rent`);
@@ -591,6 +645,10 @@ export function parseSteadFloorplans(
         ...(row.availableNow !== undefined ? { availableNow: row.availableNow } : {}),
         url,
       });
+    }
+    if (unasked > 0) {
+      page.oddPlans.push(name);
+      remarks.push(`plan “${name}” has a number the tracker does not put in an address (“${s.key.slice(0, 40)}”) — its page is not asked for`);
     }
     if (toPrice > 0) {
       page.apartmentsToPrice += toPrice;
@@ -633,6 +691,28 @@ export function announcementBar(html: string): { offers: string[]; other: string
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * One of the site's pages, asked for without following a redirect: a
+ * redirect could lead anywhere on the site, /api/ included, which robots.txt
+ * asks robots to keep out of. A page that redirects fails the run; wherever
+ * it points is never asked for.
+ */
+async function fetchPage(ctx: AdapterContext, url: string): Promise<Response> {
+  let res: Response;
+  try {
+    res = await ctx.fetch(url, { redirect: "manual" });
+  } catch (err) {
+    throw new Error(`failed to fetch ${url} (${errorText(err)})`);
+  }
+  if (REDIRECTS.has(res.status) || res.type === "opaqueredirect") {
+    const to = res.headers.get("location");
+    throw new Error(`${url} redirects to ${to ? to.slice(0, 120) : "an address it does not give"} — not followed`);
+  }
+  return res;
+}
+
 /** "1610", "1610 and 1710", "1610, 1710 and 1810"; past six, how many more. */
 function numbersInWords(numbers: readonly string[]): string {
   const named = numbers.slice(0, 6);
@@ -671,12 +751,7 @@ export const stead220: Adapter = {
   async scrape(building, ctx) {
     const ref = ctx.now?.() ?? new Date();
     const listUrl = new URL("/floorplans", building.url).href;
-    let res: Response;
-    try {
-      res = await ctx.fetch(listUrl);
-    } catch (err) {
-      throw new Error(`failed to fetch ${listUrl} (${errorText(err)})`);
-    }
+    const res = await fetchPage(ctx, listUrl);
     const html = await res.text();
     const first = parseSteadFloorplans(html, building.url, ref);
     if (first.planCount === 0) throwIfRefused(listUrl, res.status, res.headers.get("content-type"), html);
@@ -702,12 +777,7 @@ export const stead220: Adapter = {
     const rents = new Map<string, PlanRents>();
     for (const plan of first.rentPages) {
       await ctx.pause?.(1000);
-      let planRes: Response;
-      try {
-        planRes = await ctx.fetch(plan.url);
-      } catch (err) {
-        throw new Error(`failed to fetch ${plan.url} (${errorText(err)})`);
-      }
+      const planRes = await fetchPage(ctx, plan.url);
       const planHtml = await planRes.text();
       const read = readPlanRents(planHtml, plan.key);
       if ("problem" in read) throwIfRefused(plan.url, planRes.status, planRes.headers.get("content-type"), planHtml);
@@ -753,6 +823,22 @@ export const stead220: Adapter = {
         page.floorless.length === 1
           ? `The tracker could not read the floor of apartment ${page.floorless[0]!}, which its rent depends on, so it is listed without one.`
           : `The tracker could not read the floors of apartments ${numbersInWords(page.floorless)}, which their rents depend on, so they are listed without one.`,
+      );
+    }
+    for (const t of page.twice) {
+      ctx.reportGap?.(
+        `Apartment ${t.number} is listed under two floor plans on the site, ${t.kept} and ${t.other}: the tracker records it under ${t.kept} only, and the site may show it at another rent under ${t.other}.`,
+      );
+    }
+    for (const plan of page.oddPlans) {
+      ctx.reportGap?.(
+        `The site gives the plan ${plan} a number in a form the tracker does not ask for, so its page was not read and its apartments are listed without a rent.`,
+      );
+    }
+    if (!page.cardsRead) {
+      ctx.log("no floor-plan card on the list page matches a plan in its data — which plans show “Contact for pricing” rests on the data alone");
+      ctx.reportGap?.(
+        "The tracker could not read the floor-plan cards on the site’s list page this run, so which plans the site shows as “Contact for pricing” rests on the page’s data alone.",
       );
     }
     if (page.undated.length > 0) {

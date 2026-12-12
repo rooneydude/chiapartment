@@ -37,6 +37,7 @@ import {
   announcementBar,
   extractSsrData,
   parseSteadFloorplans,
+  planPageUrl,
   readPlanRents,
   stead220,
   type PlanRents,
@@ -2459,6 +2460,8 @@ function withBlob(page: string, edit: (data: Record<string, unknown>) => void): 
 interface SteadRun extends Run {
   gaps: string[];
   requests: string[];
+  /** How each request asked for redirects to be treated. */
+  redirects: RequestInit["redirect"][];
   pauses: number[];
   recorded: string[];
 }
@@ -2471,11 +2474,12 @@ async function steadRun(
   opts: { list?: string; serve?: (url: string) => Response | undefined; now?: Date } = {},
 ): Promise<SteadRun> {
   const replay = makeFixtureFetch(STEAD_DIR);
-  const out: SteadRun = { listings: [], alsoListed: [], notices: [], logs: [], gaps: [], requests: [], pauses: [], recorded: [] };
+  const out: SteadRun = { listings: [], alsoListed: [], notices: [], logs: [], gaps: [], requests: [], redirects: [], pauses: [], recorded: [] };
   const ctx: AdapterContext = {
-    fetch: (async (input: string | URL | Request) => {
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       out.requests.push(url);
+      out.redirects.push(init?.redirect);
       const own = opts.serve?.(url);
       if (own) return own;
       if (opts.list !== undefined && url === "https://stead220.com/floorplans") return htmlResponse(opts.list);
@@ -2602,6 +2606,8 @@ describe("stead220 adapter (captured 2026-12-12)", () => {
     ]);
     expect(r.pauses).toEqual(Array.from({ length: 13 }, () => 1000));
     expect(r.recorded).toEqual(r.requests);
+    // None follows a redirect: wherever one points, robots.txt may ask robots to keep out of.
+    expect(r.redirects).toEqual(r.requests.map(() => "manual"));
     // Each page asked for is in the capture under its own address, so a replay never serves another plan's page.
     const page = parseSteadFloorplans(steadList(), "https://stead220.com/", STEAD_CAPTURED);
     const matches = steadManifest().map((e) => e.match);
@@ -2714,21 +2720,23 @@ describe("stead220 adapter (captured 2026-12-12)", () => {
     expect(keysOf("2802")).toEqual([28]);
   });
 
-  it("keeps an apartment listed under two plans once, and leaves out one with no readable number", () => {
-    const list = steadBlob([
-      steadPlan({ availability: [apt("2410", 24), apt("", 25)] }),
-      steadPlan({ id: 4, unitNumber: 4, unitName: "Medium 1BR - Unit 04", startingPrice: 3325, priceDisplay: "$3,325", availability: [apt("2410", 24), apt("2404", 24)] }),
-    ]);
+  it("keeps an apartment listed under two plans once, under the same plan whatever the order, and leaves out one with no readable number", () => {
+    const plan10 = steadPlan({ availability: [apt("2410", 24), apt("", 25)] });
+    const plan4 = steadPlan({ id: 4, unitNumber: 4, unitName: "Medium 1BR - Unit 04", startingPrice: 3325, priceDisplay: "$3,325", availability: [apt("2410", 24), apt("2404", 24)] });
     const rents = new Map([...rentsFor("10", { "24": { monthlyRent: 3275 } }), ...rentsFor("4", { "24": { monthlyRent: 3355 } })]);
-    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rents);
-    expect(page.listings.map((l) => [l.unitNumber, l.floorplanName, l.price])).toEqual([
-      ["2410", "Medium 1BR - Unit 10", 3275],
-      ["2404", "Medium 1BR - Unit 04", 3355],
-    ]);
-    expect(page.remarks).toEqual([
-      "an apartment under “Medium 1BR - Unit 10” has no readable number — left out",
-      "apartment 2410 is listed under both “Medium 1BR - Unit 10” and “Medium 1BR - Unit 04” — kept under “Medium 1BR - Unit 10”",
-    ]);
+    // Kept under the plan with the lower number, so a reordering of the site's data is never read as a change of rent.
+    for (const list of [steadBlob([plan10, plan4]), steadBlob([plan4, plan10])]) {
+      const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rents);
+      expect(page.listings.map((l) => [l.unitNumber, l.floorplanName, l.price])).toEqual([
+        ["2410", "Medium 1BR - Unit 04", 3355],
+        ["2404", "Medium 1BR - Unit 04", 3355],
+      ]);
+      expect(page.twice).toEqual([{ number: "2410", kept: "Medium 1BR - Unit 04", other: "Medium 1BR - Unit 10" }]);
+      expect(page.remarks).toEqual([
+        "apartment 2410 is listed under both “Medium 1BR - Unit 04” and “Medium 1BR - Unit 10” — kept under “Medium 1BR - Unit 04”",
+        "an apartment under “Medium 1BR - Unit 10” has no readable number — left out",
+      ]);
+    }
   });
 
   it("withholds a price where the site does, and keeps plans it switched off on the record", () => {
@@ -3158,10 +3166,108 @@ describe("stead220 adapter (a change in the site's data fails the run or is said
       steadPlan({ availability: [apt("1210", 12, "on_date", "soon"), apt("2410", 24, "on_date", null), apt("2710", 27, "on_date", "2026-13-01")] }),
     ]);
     expect((await steadRun({ list })).gaps).toEqual([
+      // (This made-up page has no floor-plan cards, which is said too.)
+      "The tracker could not read the floor-plan cards on the site’s list page this run, so which plans the site shows as “Contact for pricing” rests on the page’s data alone.",
       "Apartments 1210, 2410 and 2710 are marked free from given days, but the tracker cannot read the days the site gives, so they are listed with no move-in day.",
     ]);
     // As captured: nothing to say.
     expect((await steadRun()).gaps).toEqual([]);
+  });
+});
+
+describe("stead220 adapter (never anywhere robots.txt keeps robots out of; what the site shows, by its own rules)", () => {
+  const LIST = "https://stead220.com/floorplans";
+  const redirect = (to: string): Response => new Response(null, { status: 302, headers: { location: to } });
+
+  it("builds a plan page's address only from a plan number in plain digits", () => {
+    expect(planPageUrl("10", "https://stead220.com/")).toBe("https://stead220.com/floorplans/10");
+    expect(planPageUrl("2802", "https://stead220.com/some/where/")).toBe("https://stead220.com/floorplans/2802");
+    for (const key of ["../api/trpc/units.list", "%2e%2e/api/x", "1/../../api/x", "..%2fapi/x", "10?x=1", "10#a", "1.5", "", "1234567", " 10"]) {
+      expect(planPageUrl(key, "https://stead220.com/"), key).toBeNull();
+    }
+  });
+
+  it("never asks for a plan page at an address its data makes up, and says so", async () => {
+    // Plan 10's number written as a path out of /floorplans/: never put in an address.
+    const list = withBlob(steadList(), (d) => {
+      for (const p of d["units.list"] as Record<string, unknown>[]) if (p["unitNumber"] === 10) p["unitNumber"] = "../api/trpc/units.list";
+    });
+    const r = await steadRun({ list });
+    expect(r.requests.filter((u) => !/^https:\/\/stead220\.com\/floorplans(\/\d+)?$/.test(u))).toEqual([]);
+    expect(r.requests).toHaveLength(13); // the list, and the 12 other plans with apartments to price
+    expect(r.listings).toHaveLength(23);
+    expect(r.alsoListed.filter((a) => a.floorplanName === "Medium 1BR - Unit 10").map((a) => [a.unitNumber, a.note, a.url])).toEqual(
+      ["1210", "2410", "2710"].map((n) => [n, "Its plan’s page was not read: the site gives the plan a number in a form the tracker does not ask for", LIST]),
+    );
+    expect(r.gaps).toEqual([
+      "The site gives the plan Medium 1BR - Unit 10 a number in a form the tracker does not ask for, so its page was not read and its apartments are listed without a rent.",
+    ]);
+  });
+
+  it("follows no redirect: a page that redirects fails the run, and wherever it points is never asked for", async () => {
+    const plan10 = "https://stead220.com/floorplans/10";
+    const asked: string[] = [];
+    const failed = await steadRun({
+      serve: (u) => {
+        asked.push(u);
+        return u === plan10 ? redirect("/api/trpc/units.list") : undefined;
+      },
+    }).catch((e: unknown) => e as Error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).toBe(`${plan10} redirects to /api/trpc/units.list — not followed`);
+    expect(asked.some((u) => u.includes("/api/"))).toBe(false);
+    expect(asked.at(-1)).toBe(plan10);
+    // The list page the same.
+    await expect(steadRun({ serve: (u) => (u === LIST ? redirect("https://stead220.com/admin/") : undefined) })).rejects.toThrow(
+      `${LIST} redirects to https://stead220.com/admin/ — not followed`,
+    );
+  });
+
+  it("withholds the price of the penthouses the site withholds by number, with or without their cards", async () => {
+    const penthouse = (unitNumber: number | string, apartment: string) =>
+      steadPlan({ id: 20, unitNumber, unitName: `PH Large 1BR - Unit ${unitNumber}`, startingPrice: 6100, priceDisplay: "$6,100", availability: [apt(apartment, 28)] });
+    for (const n of [2801, 2804, 2806, 2807]) {
+      const page = parseSteadFloorplans(steadBlob([penthouse(n, String(n))]), "https://stead220.com/", STEAD_CAPTURED, rentsFor(String(n), { "28": { monthlyRent: 6100 } }));
+      expect(page.listings, String(n)).toEqual([]);
+      expect(page.rentPages, String(n)).toEqual([]); // its page is not even asked for
+      expect(page.alsoListed.map((a) => [a.unitNumber, a.note, a.price]), String(n)).toEqual([[String(n), "Contact for pricing", undefined]]);
+    }
+    // The site's rule is a match of whole numbers: another penthouse, or the number written as text, is priced as the site prices it.
+    for (const [n, apartment] of [[2805, "2805"], ["2801", "2801"]] as const) {
+      const page = parseSteadFloorplans(steadBlob([penthouse(n, apartment)]), "https://stead220.com/", STEAD_CAPTURED, rentsFor(String(n), { "28": { monthlyRent: 6100 } }));
+      expect(page.listings.map((l) => [l.unitNumber, l.price]), String(n)).toEqual([[apartment, 6100]]);
+    }
+  });
+
+  it("says so on the building's page when no floor-plan card can be read, and still reads every apartment from the data", async () => {
+    const want = (await steadRun()).listings.map((l) => [l.unitNumber, l.price, l.availableDate]);
+    const noCards = steadList().replaceAll('class="floorplan-card', 'class="plan-tile');
+    expect(noCards).not.toBe(steadList());
+    const r = await steadRun({ list: noCards });
+    expect(r.listings.map((l) => [l.unitNumber, l.price, l.availableDate])).toEqual(want);
+    expect(r.gaps).toEqual([
+      "The tracker could not read the floor-plan cards on the site’s list page this run, so which plans the site shows as “Contact for pricing” rests on the page’s data alone.",
+    ]);
+    expect((await steadRun()).gaps).toEqual([]);
+  });
+
+  it("says on the building's page when the site lists an apartment under two plans", async () => {
+    const twice = (reverse: boolean) =>
+      withBlob(steadList(), (d) => {
+        const plans = d["units.list"] as Record<string, unknown>[];
+        const plan4 = plans.find((p) => p["unitNumber"] === 4)!;
+        (plan4["availability"] as object[]).push(apt("2410", 24));
+        if (reverse) plans.reverse();
+      });
+    for (const reverse of [false, true]) {
+      const r = await steadRun({ list: twice(reverse) });
+      // Kept under the lower-numbered plan, at that plan's rent for floor 24, whatever the order of the data.
+      expect(r.listings.filter((l) => l.unitNumber === "2410").map((l) => [l.floorplanName, l.price])).toEqual([["Medium 1BR - Unit 04", 3355]]);
+      expect(r.listings).toHaveLength(26);
+      expect(r.gaps).toEqual([
+        "Apartment 2410 is listed under two floor plans on the site, Medium 1BR - Unit 04 and Medium 1BR - Unit 10: the tracker records it under Medium 1BR - Unit 04 only, and the site may show it at another rent under Medium 1BR - Unit 10.",
+      ]);
+    }
   });
 });
 
