@@ -141,20 +141,34 @@ function crossingOf(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { point: Vec2; t: numbe
  * between two outlines then leaves no slit or sliver in their joined outline.
  * But where only a corner reaches into the other outline, less than `snapM`
  * deep, the overlap is snapped to a touch at that corner: two outlines come
- * back. One outline's own corners and edges are taken to meet only where they
- * do (to rounding), so a narrow neck or strip of one outline keeps its
- * ground; a part narrower than `snapM` can lose it only where another
- * outline's corners or edges lie that near it.
+ * back. Two corners of one outline within `snapM` of one corner of another
+ * can part them too: that corner is taken to be the first of the two, not the
+ * nearer, and the second is laid on its edges either side of it. One
+ * outline's own corners and edges are taken to meet only where they do (to
+ * rounding), so a narrow neck or strip of one outline keeps its ground; a
+ * part narrower than `snapM` can lose it only where another outline's
+ * corners or edges lie that near it. With `mergeOwnCorners`, an outline's own
+ * corners within `snapM` of each other are taken as one as well (its edges
+ * still only where they meet): a step in one outline's wall then joins as its
+ * corners do with another's, at the cost of pinching a neck that narrow.
  */
-export function unionOutlines(rings: readonly (readonly Vec2[])[], snapM = 0.25): Vec2[][] {
-  return traceUnion(rings, snapM).outlines;
+export function unionOutlines(
+  rings: readonly (readonly Vec2[])[],
+  snapM = 0.25,
+  { mergeOwnCorners = false }: { mergeOwnCorners?: boolean } = {},
+): Vec2[][] {
+  return traceUnion(rings, snapM, mergeOwnCorners).outlines;
 }
 
 /** How near its own edge an outline's corner is taken to lie on it: rounding, not a gap. */
 const ON_EDGE_M = 1e-6;
 
 /** unionOutlines, and the holes its outlines close round (clockwise, the largest first). */
-function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outlines: Vec2[][]; holes: Vec2[][] } {
+function traceUnion(
+  rings: readonly (readonly Vec2[])[],
+  snapM: number,
+  mergeOwnCorners = false,
+): { outlines: Vec2[][]; holes: Vec2[][] } {
   // Corners shared by every outline; each outline is a cycle of indices into them.
   const points: Vec2[] = [];
   const indexOf = (p: Vec2, tolerance: number): number => {
@@ -167,11 +181,12 @@ function traceUnion(rings: readonly (readonly Vec2[])[], snapM: number): { outli
   const cyclesOf = (cycles: number[][]): number[][] => cycles.map(tidy).filter((c) => c.length >= 3);
 
   // 1. A corner near an earlier outline's corner is that corner. Near a corner of its own outline, it is that corner
-  //    only where the two meet (rounding), as in step 2, so that a narrow neck in one outline is not pinched shut.
+  //    only where the two meet (rounding), as in step 2, so that a narrow neck in one outline is not pinched shut;
+  //    with mergeOwnCorners, wherever it is near.
   const usedBy: Set<number>[] = [];
   const cornerOf = (p: Vec2, ri: number): number => {
     const found = points.findIndex(
-      (q, k) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= (usedBy[k]!.has(ri) ? ON_EDGE_M : snapM),
+      (q, k) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= (usedBy[k]!.has(ri) && !mergeOwnCorners ? ON_EDGE_M : snapM),
     );
     const k = found >= 0 ? found : points.push(p) - 1;
     (usedBy[k] ??= new Set()).add(ri);
@@ -410,8 +425,10 @@ export function bandRound(ring: Vec2[], widthM: number): { outer: Vec2[]; inner:
   // The pieces share their corners exactly, but where the outline runs straight on through a corner, the strips
   // either side put their outer corners a hair apart, too nearly in line to cross: a 5 mm snap takes the two as one.
   // Snapped as far as 25 cm, a strip's outer corner could be moved onto one of the outline's own corners, bending
-  // the band in or out by up to 30 cm.
-  const { outlines, holes } = traceUnion(pieces, 0.005);
+  // the band in or out by up to 30 cm. A piece's own corners under 5 mm apart are taken as one too: where the outline
+  // has two corners that close (a chamfer of a few millimetres), a strip's copy of one could otherwise be taken for
+  // the other, leaving the band in two, or a sliver of a hole the halo is then painted twice over.
+  const { outlines, holes } = traceUnion(pieces, 0.005, true);
   const outer = outlines[0];
   if (outlines.length === 1 && outer && isSimpleRing(outer) && inner.every((p) => pointInRing(p, outer))) {
     return { outer, inner, gaps: holes };

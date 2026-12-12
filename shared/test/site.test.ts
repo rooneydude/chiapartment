@@ -125,8 +125,21 @@ describe("a tower drawn on its own outline, with its lot as the base it stands o
     expect(issues({ baseOutline: [...baseOutline, baseOutline[0]!, baseOutline[0]!] })).toEqual([
       `geometry.baseOutline.${n + 1}: point ${n + 1} of baseOutline repeats point ${n}: write each corner once (the first may be written again at the end)`,
     ]);
+    expect(issues({ footprint: [c0, c0, c1, c2, c3] })).toEqual([
+      "geometry.footprint.1: point 1 of footprint repeats point 0: write each corner once (the first may be written again at the end)",
+    ]);
     // Written again once at the end, the first corner is no repeat.
     expect(issues({ baseOutline: [...baseOutline, baseOutline[0]!] })).toEqual([]);
+    // A corner written again a millimetre off (copied with other rounding, say) is a repeat too, and the closing point
+    // a few millimetres off the first is named; 2 cm from the corner before it, a corner is a corner. (A degree of
+    // latitude is 110,574 m.)
+    expect(issues({ footprint: [c0, c1, [c1[0], c1[1] + 1e-8], c2, c3] })).toEqual([
+      "geometry.footprint.2: point 2 of footprint repeats point 1 (1.1 mm from it): write each corner once (the first may be written again at the end)",
+    ]);
+    expect(issues({ footprint: [c0, c1, c2, c3, [c0[0], c0[1] + 3e-8]] })).toEqual([
+      "geometry.footprint.4: the last point of footprint lies 3.3 mm from the first: to close the outline, write the first point again exactly, or leave it out",
+    ]);
+    expect(issues({ footprint: [c0, c1, [c1[0], c1[1] - 2e-7], c2, c3] })).toEqual([]);
     // The Sinclair's roof is at 5 + 35 × 3.1 = 113.5 m.
     expect(issues({ baseHeightM: 500 })).toEqual([
       "geometry.baseHeightM: a base 500 m tall would stand as high as the tower's roof (113.5 m) and hide it",

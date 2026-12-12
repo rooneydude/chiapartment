@@ -233,21 +233,35 @@ export function resolveSite(
  * narrower than about 50 cm between them, or snap an overlap that a corner
  * reaches less than 25 cm into to a touch at that corner, leaving two
  * outlines. So it is checked for the ground at least half a metre inside each
- * part, on a 1 m grid (ground it left out is always found where a circle
- * 2.5 m across fits in it). Where it fails, the parts are joined exactly, as
- * drawn; where that fails too, their convex hull is taken.
+ * part, on a 1 m grid (takesIn: ground it left out is always found where it
+ * is 2 m wide and 2 m deep). Where it fails, the parts are joined exactly, as
+ * drawn; where that fails too (parts drawn a few centimetres apart), they are
+ * joined at 25 cm with each part's own corners that near taken as one, as
+ * where a wall steps a few centimetres beside the other part's corner; and
+ * where that fails as well, their convex hull is taken.
  */
 function groundOutline(outline: TowerOutline): Vec2[] {
   const rings = [outline.ring, ...(outline.base ? [outline.base.ring] : [])];
-  for (const snapM of [0.25, 0]) {
-    const joined = unionOutlines(rings, snapM);
+  const joins: [snapM: number, mergeOwnCorners: boolean][] = [
+    [0.25, false],
+    [0, false],
+    [0.25, true],
+  ];
+  for (const [snapM, mergeOwnCorners] of joins) {
+    const joined = unionOutlines(rings, snapM, { mergeOwnCorners });
     if (joined.length === 1 && rings.every((r) => takesIn(joined[0]!, r))) return joined[0]!;
   }
   return convexHull(rings.flat());
 }
 
-/** Whether `ground` takes in every point at least half a metre inside `part`, sampled on a 1 m grid. */
-function takesIn(ground: Vec2[], part: Vec2[]): boolean {
+/**
+ * Whether `ground` takes in every point at least half a metre inside `part`,
+ * sampled on a 1 m grid. So ground it leaves out is found wherever a wing 2 m
+ * wide and 2 m deep is cut from a part's corner, or a strip 2 m deep from its
+ * wall, at any angle; a sliver less than half a metre deep along a wall is
+ * kept.
+ */
+export function takesIn(ground: Vec2[], part: Vec2[]): boolean {
   const [xs, ys] = [part.map((p) => p[0]), part.map((p) => p[1])];
   for (let x = Math.min(...xs) + 0.5; x < Math.max(...xs); x += 1) {
     for (let y = Math.min(...ys) + 0.5; y < Math.max(...ys); y += 1) {

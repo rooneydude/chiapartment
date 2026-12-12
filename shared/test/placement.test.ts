@@ -287,6 +287,13 @@ describe("outlines joined, and a band round an outline", () => {
         return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t));
       }),
     );
+  /** How far each point of `edge`, every 5 cm along it, lies from the edge of `ring`. */
+  const reachOf = (edge: Vec2[], ring: Vec2[]): number[] =>
+    edge.flatMap((a, i) => {
+      const b = edge[(i + 1) % edge.length]!;
+      const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.05));
+      return Array.from({ length: steps }, (_, k) => fromEdge([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps], ring));
+    });
   /** Points of the band (inside `outer`, outside `inner` and every gap), on a grid. */
   const bandPoints = (band: { outer: Vec2[]; inner: Vec2[]; gaps: Vec2[][] }, step: number): Vec2[] => {
     const [xs, ys] = [band.outer.map((p) => p[0]), band.outer.map((p) => p[1])];
@@ -411,6 +418,18 @@ describe("outlines joined, and a band round an outline", () => {
     expect(unionOutlines([box(0, 0, 30, 30), box(50, 0, 90, w)]).map((r) => ringSignedArea(r))).toEqual([900, 40 * w]);
   });
 
+  it("joins a base whose neck has both its corners near one corner of the tower, given first, without pinching it", () => {
+    // The base's 20 cm neck stops 5 cm short of the tower's corner, a corner of it 11 cm from that corner on either
+    // side. The first is taken to be the tower's corner; the second, then, is not, but lies on the tower's wall. Taken
+    // to be the tower's corner as well, it would pinch the neck to a point there, and the base would come away.
+    const base: Vec2[] = [[10.05, 10.1], [10.05, 9.9], [20, 9.9], [20, 0], [30, 0], [30, 20], [20, 20], [20, 10.1]];
+    const joined = unionOutlines([box(0, 0, 10, 10), base]);
+    expect(joined).toHaveLength(1);
+    // The tower, the block and the neck, less a sliver of the neck where it narrows to its first corner.
+    expect(ringSignedArea(joined[0]!)).toBeCloseTo(100 + 200 + 9.95 * 0.2, 0);
+    for (const p of [[10.5, 9.95], [15, 9.95], [15, 10], [19.9, 10.05]] as Vec2[]) expect(pointInRing(p, joined[0]!), `${p}`).toBe(true);
+  });
+
   it("tells a simple ring from one that crosses or touches itself", () => {
     expect(isSimpleRing(box(0, 0, 1, 1))).toBe(true);
     expect(
@@ -498,13 +517,34 @@ describe("outlines joined, and a band round an outline", () => {
       expect(band.inner, name).toEqual(normalizeRing(ring));
       expect(isSimpleRing(band.outer), name).toBe(true);
       // Every point of the band's edge, every 5 cm: 5 m from the outline, less a chord's sag round a corner's arc.
-      const along = band.outer.flatMap((a, i) => {
-        const b = band.outer[(i + 1) % band.outer.length]!;
-        const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.05));
-        return Array.from({ length: steps }, (_, k) => fromEdge([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps], ring));
-      });
+      const along = reachOf(band.outer, ring);
       expect(Math.max(...along), name).toBeLessThan(5.01);
       expect(Math.min(...along), name).toBeGreaterThan(4.95);
+    }
+  });
+
+  it("bands an outline whose corners lie a few millimetres apart as it bands one without them", () => {
+    // A corner cut off 3 mm long, and a slot 3 mm wide and 12 m deep. The band's pieces are joined taking corners
+    // under 5 mm apart as one, an outline's own corners too: else they fail to join round the cut, and the band falls
+    // back to the hull's, 7 m out past that corner, or a sliver of the slot's ground is left out of the band.
+    const e = 0.003;
+    const cut: Vec2[] = [[0, 0], [20 - e, 0], [20, e], [20, 10], [0, 10]];
+    const slot: Vec2[] = [[0, 0], [30, 0], [30, 20], [15 + e / 2, 20], [15 + e / 2, 8], [15 - e / 2, 8], [15 - e / 2, 20], [0, 20]];
+    const inSlot: Vec2[] = [9, 11, 13, 15, 17, 19].map((y): Vec2 => [15, y]);
+    for (const deg of [0, 7, 30, 45, 63, 90, 135, 200]) {
+      const [cos, sin] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      const turn = (r: Vec2[]): Vec2[] => r.map(([x, y]): Vec2 => [cos * x - sin * y, sin * x + cos * y]);
+      for (const [name, ring] of [[`cut corner, turned ${deg} degrees`, turn(cut)], [`slot, turned ${deg} degrees`, turn(slot)]] as const) {
+        const band = bandRound(ring, 5);
+        expect(band.inner, name).toEqual(normalizeRing(ring));
+        expect(isSimpleRing(band.outer), name).toBe(true);
+        expect(band.gaps, name).toEqual([]);
+        const along = reachOf(band.outer, ring);
+        expect(Math.max(...along), name).toBeLessThan(5.01);
+        expect(Math.min(...along), name).toBeGreaterThan(4.95);
+      }
+      const band = bandRound(turn(slot), 5);
+      for (const p of turn(inSlot)) expect(inBand(band, p), `${p}, turned ${deg} degrees`).toBe(true);
     }
   });
 
