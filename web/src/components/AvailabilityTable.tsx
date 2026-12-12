@@ -12,8 +12,10 @@ import { alsoListedKey, listingKey, listingLabel } from "../../../shared/src/del
 import { leaseBegin, leaseEnd, startFit, startFitWords } from "../../../shared/src/leaseStart";
 import {
   cheapestTerm,
+  isAdvertisedRent,
   leaseTermTable,
   priceAtTerm,
+  priceRangeAtTerm,
   shortestTermAtAdvertisedPrice,
 } from "../../../shared/src/listing";
 import { floorName, parseUnitNumber, stackFromPlan } from "../../../shared/src/parse";
@@ -38,6 +40,7 @@ const FALLBACK_MAPPING = UnitMappingSchema.parse({});
 /** The price a row shows: the site's own headline, or a chosen lease length. */
 export interface ShownPrice {
   price: number;
+  /** The top of the range the site advertises, where the price shown is its advertised rent. */
   priceMax?: number;
   /** Lease term the shown price is for; null when the site gives none. */
   term: number | null;
@@ -53,9 +56,11 @@ export interface ShownPrice {
 
 export function shownPrice(u: UnitListing, leaseTerm: number | null): ShownPrice {
   if (leaseTerm !== null) {
-    const at = priceAtTerm(u, leaseTerm);
+    // At the advertised length, with no price of its own in the lease table, the price is the advertised rent: a
+    // range advertised for it is shown whole, as it is where no length is chosen.
+    const at = priceRangeAtTerm(u, leaseTerm);
     if (at !== null) {
-      return { price: at, term: leaseTerm, termUnavailable: false, advertised: leaseTerm === u.leaseTermMonths && at === u.price };
+      return { ...at, term: leaseTerm, termUnavailable: false, advertised: isAdvertisedRent(u, at.price, leaseTerm) };
     }
     return {
       price: u.price,
@@ -304,6 +309,14 @@ function UnitDetail({
                 }`
               : ""}
           </div>
+          {publishes?.rentIsLowest && (
+            // The site's claim is about the rent it advertises, not about the prices in the grid.
+            <div className="unit-detail-note">
+              {`The site calls the rent it advertises for this apartment (${priceLabel(u.price, u.priceMax)}${
+                u.leaseTermMonths != null ? `, for ${monthLease(u.leaseTermMonths)}` : ""
+              }) the lowest possible for it; the prices above are its prices by lease length.`}
+            </div>
+          )}
         </>
       ) : (
         <div className="unit-detail-note">
@@ -312,11 +325,11 @@ function UnitDetail({
             : recorded === "capped"
               ? `This snapshot was taken the old way: ${money(u.price)} is the cheapest rent the site offered for a lease of 14 months or less${u.leaseTermMonths != null ? ` (here ${u.leaseTermMonths} months)` : ""}, which can be more than the rent it advertised. The advertised rent and the other lease lengths were not recorded; the next refresh records them.`
               : publishes?.rentIsLowest
-                ? `${money(u.price)} is the rent the site lists${u.leaseTermMonths != null ? `; its feed quotes it for ${monthLease(u.leaseTermMonths)}` : ""}. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices by lease length and move-in date only in its application portal.`
+                ? `${priceLabel(u.price, u.priceMax)} is the rent the site lists${u.leaseTermMonths != null ? `; its feed quotes it for ${monthLease(u.leaseTermMonths)}` : ""}. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices by lease length and move-in date only in its application portal.`
                 : u.leaseTermMonths != null
                 ? publishes?.leaseTable === false
-                  ? `${money(u.price)} is the building's price for ${monthLease(u.leaseTermMonths)}, the lease length its pricing quotes; it publishes no prices for other lease lengths.`
-                  : `The site quotes ${money(u.price)} for ${monthLease(u.leaseTermMonths)}. Its prices for other lease lengths were not recorded in this snapshot.`
+                  ? `${priceLabel(u.price, u.priceMax)} is the building's price for ${monthLease(u.leaseTermMonths)}, the lease length its pricing quotes; it publishes no prices for other lease lengths.`
+                  : `The site quotes ${priceLabel(u.price, u.priceMax)} for ${monthLease(u.leaseTermMonths)}. Its prices for other lease lengths were not recorded in this snapshot.`
                 : publishes?.leaseLength !== false
                   ? "No lease length was recorded for this price in this snapshot."
                   : u.priceMax !== undefined

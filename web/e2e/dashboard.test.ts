@@ -901,6 +901,10 @@ describe("a building's page", () => {
     expect(await rent(page, "0812").innerText()).toBe("$3,846");
     expect(await rent(page, "0812").getAttribute("class")).toBeNull();
     expect(await rent(page, "0812").getAttribute("title")).toBeNull();
+    // Its row's lease table: its site makes no claim of the lowest possible rent, and the page makes none.
+    await page.locator('table.units tbody tr:not(.detail-row):has-text("0812")').first().click();
+    expect(await page.locator(".unit-detail .lease-grid").count()).toBe(1);
+    expect(await say(page, ".unit-detail")).not.toContain("lowest possible");
     expect(errors).toEqual([]);
     await context.close();
 
@@ -922,6 +926,10 @@ describe("a building's page", () => {
                 // The same price for another length, and another price for the length advertised.
                 unit("0304", 0, 2500, { leaseTermMonths: 12, leaseTerms: [{ months: 12, price: 2500 }, { months: 18, price: 2500 }], availableDate: "2026-12-15" }),
                 unit("0707", 2, 3000, { leaseTermMonths: 12, leaseTerms: [{ months: 12, price: 3050 }, { months: 18, price: 2950 }], availableDate: "2026-12-15" }),
+                // A lease table, and no lease length advertised.
+                unit("0303", 0, 2500, { leaseTerms: [{ months: 12, price: 2500 }, { months: 18, price: 2400 }], availableDate: "2026-12-15" }),
+                // A range advertised for 12 months, and no lease table.
+                unit("0102", 2, 3100, { priceMax: 3400, leaseTermMonths: 12, availableDate: "2026-12-15" }),
               ],
             },
           },
@@ -948,6 +956,17 @@ describe("a building's page", () => {
     expect(await rent(flagged.page, "0304").getAttribute("title")).toBe(
       "The site calls the rent it advertises for this apartment ($2,500, for a 12-month lease) the lowest possible; its prices by lease length give $2,500 for an 18-month lease.",
     );
+    // No lease length advertised: the title names none for the advertised rent.
+    expect(await rent(flagged.page, "0303").innerText()).toBe("$2,400");
+    expect(await rent(flagged.page, "0303").getAttribute("title")).toBe(
+      "The site calls the rent it advertises for this apartment ($2,500) the lowest possible; its prices by lease length give $2,400 for an 18-month lease.",
+    );
+    // No 18-month price: the range advertised for 12 months, whole, with both sentences.
+    expect(await rent(flagged.page, "0102").innerText()).toBe("$3,100–\u200B$3,400");
+    expect(await rent(flagged.page, "0102").getAttribute("class")).toBe("price-fallback");
+    expect(await rent(flagged.page, "0102").getAttribute("title")).toBe(
+      `No 18-month price is published for this listing — showing the advertised price. ${LOWEST_TITLE}`,
+    );
     await chooseLease(flagged.page, "12");
     expect(await rent(flagged.page, "0905").innerText()).toBe("$5,348");
     expect(await rent(flagged.page, "0905").getAttribute("title")).toBe(LOWEST_TITLE);
@@ -963,6 +982,42 @@ describe("a building's page", () => {
     expect(await rent(flagged.page, "0707").getAttribute("title")).toBe(
       "The site calls the rent it advertises for this apartment ($3,000, for a 12-month lease) the lowest possible; its prices by lease length give $3,050 for a 12-month lease.",
     );
+    // The same figure as the advertised rent, but from the lease table: the title says so.
+    expect(await rent(flagged.page, "0303").innerText()).toBe("$2,500");
+    expect(await rent(flagged.page, "0303").getAttribute("title")).toBe(
+      "The site calls the rent it advertises for this apartment ($2,500) the lowest possible; its prices by lease length give $2,500 for a 12-month lease.",
+    );
+    expect(await leaseTitle(flagged.page, "0303")).toBe("Rent shown is for a 12-month lease");
+    // Its own lease length picked, a range advertised for it is the advertised rent: shown whole, with the claim.
+    expect(await rent(flagged.page, "0102").innerText()).toBe("$3,100–\u200B$3,400");
+    expect(await rent(flagged.page, "0102").getAttribute("class")).toBeNull();
+    expect(await rent(flagged.page, "0102").getAttribute("title")).toBe(LOWEST_TITLE);
+    expect(await leaseTitle(flagged.page, "0102")).toBe(
+      "Rent shown is for a 12-month lease; the site calls it the lowest possible rent for the apartment, so a 12-month lease from a given move-in date can cost more.",
+    );
+
+    // A row's detail: under its lease table, which rent the site's claim is made of; with none, the advertised rent
+    // named whole.
+    const detailOf = async (n: string): Promise<string> => {
+      await flagged.page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}")`).first().click();
+      return say(flagged.page, ".unit-detail");
+    };
+    let detail = await detailOf("0905");
+    expect(await flagged.page.locator(".unit-detail .lease-grid").count()).toBe(1);
+    expect(detail).toContain(
+      "The site calls the rent it advertises for this apartment ($5,348, for a 12-month lease) the lowest possible for it; the prices above are its prices by lease length.",
+    );
+    detail = await detailOf("0303");
+    expect(await flagged.page.locator(".unit-detail .lease-grid").count()).toBe(1);
+    expect(detail).toContain(
+      "The site calls the rent it advertises for this apartment ($2,500) the lowest possible for it; the prices above are its prices by lease length.",
+    );
+    detail = await detailOf("0102");
+    expect(await flagged.page.locator(".unit-detail .lease-grid").count()).toBe(0);
+    expect(detail).toContain(
+      "$3,100–$3,400 is the rent the site lists; its feed quotes it for a 12-month lease. The site calls it the lowest possible rent for the apartment: the move-in date and the lease length change the monthly cost, and it gives prices by lease length and move-in date only in its application portal.",
+    );
+    expect(detail).not.toContain("prices above");
     expect(flagged.errors).toEqual([]);
     await flagged.context.close();
 
@@ -975,6 +1030,32 @@ describe("a building's page", () => {
     expect(await row.locator("td.num .start-minor").innerText()).toBe("14-mo lease · 12-mo $4,300");
     expect(start.errors).toEqual([]);
     await start.context.close();
+
+    // Elsewhere too, a row's detail names a range advertised for a lease length whole, as its rent cell shows it.
+    const rangedData = compileWorld("ranged-advertised", [
+      [
+        DAY3,
+        {
+          "exhibit-on-superior": { units: [unit("1001", 1, 3100, { priceMax: 3400, leaseTermMonths: 12, availableDate: "2026-12-15" })] },
+          "1225-old-town": { units: [unit("0509", 1, 3100, { priceMax: 3400, leaseTermMonths: 13, availableDate: "2026-12-15" })] },
+        },
+      ],
+    ]);
+    for (const [id, n, words] of [
+      [
+        "exhibit-on-superior",
+        "1001",
+        "$3,100–$3,400 is the building's price for a 12-month lease, the lease length its pricing quotes; it publishes no prices for other lease lengths.",
+      ],
+      ["1225-old-town", "0509", "The site quotes $3,100–$3,400 for a 13-month lease. Its prices for other lease lengths were not recorded in this snapshot."],
+    ] as const) {
+      const ranged = await openApp(noWebgl, site.origin, rangedData, { route: `/b/${id}` });
+      await ranged.page.locator(".chip", { hasText: "All beds" }).click();
+      await ranged.page.locator(`table.units tbody tr:not(.detail-row):has-text("${n}")`).first().click();
+      expect(await say(ranged.page, ".unit-detail")).toContain(words);
+      expect(ranged.errors).toEqual([]);
+      await ranged.context.close();
+    }
   });
 
   it("names a floor as the building does (Exhibit's mezzanine, 4M) and counts it as the storey it is", async () => {

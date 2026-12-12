@@ -7,6 +7,7 @@ import {
   omittedAsListings,
   leaseTermTable,
   priceAtTerm,
+  priceRangeAtTerm,
   shortestTermAtAdvertisedPrice,
   uniformReprice,
 } from "../src/listing";
@@ -85,6 +86,22 @@ describe("lease-term tables", () => {
     expect(priceAtTerm(bare, 12)).toBeNull();
     expect(leaseTermTable(bare)).toEqual(table([14, 2409]));
     expect(leaseTermTable({ price: 2400 })).toEqual([]);
+  });
+
+  it("keeps a range advertised for a length at that length, and gives a lease-table price as one figure", () => {
+    // A range advertised for 12 months, no lease table: at 12 months the price is the advertised rent, range and all.
+    const ranged = { price: 3100, priceMax: 3400, leaseTermMonths: 12 };
+    expect(priceRangeAtTerm(ranged, 12)).toStrictEqual({ price: 3100, priceMax: 3400 });
+    expect(priceAtTerm(ranged, 12)).toBe(3100);
+    expect(priceRangeAtTerm(ranged, 18)).toBeNull();
+    expect(priceAtTerm(ranged, 18)).toBeNull();
+    // The lease table's own price, at the advertised length too, is one figure.
+    const tabled = { ...ranged, leaseTerms: table([12, 3150], [18, 3000]) };
+    expect(priceRangeAtTerm(tabled, 12)).toStrictEqual({ price: 3150 });
+    expect(priceRangeAtTerm(tabled, 18)).toStrictEqual({ price: 3000 });
+    expect(priceRangeAtTerm(unit, 18)).toStrictEqual({ price: 3774 });
+    // One price advertised: one figure.
+    expect(priceRangeAtTerm({ price: 2409, leaseTermMonths: 14 }, 14)).toStrictEqual({ price: 2409 });
   });
 
   it("finds the cheapest term, shortest lease winning ties", () => {

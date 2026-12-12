@@ -1,5 +1,5 @@
 import { listingKey } from "../../../shared/src/delta";
-import { isAvailableNow, priceAtTerm } from "../../../shared/src/listing";
+import { isAvailableNow, priceRangeAtTerm } from "../../../shared/src/listing";
 import { stackFromPlan } from "../../../shared/src/parse";
 import type { Vec2 } from "../../../shared/src/placement";
 import type {
@@ -248,9 +248,10 @@ export function markLabelParts(s: MarkState, leaseTerm: number | null): string[]
   if (s.source === "unit") {
     const u = s.listing;
     parts.push(u.planType ?? bedsLabel(u.beds));
-    const atTerm = leaseTerm !== null ? priceAtTerm(u, leaseTerm) : null;
+    // As the table gives it: an advertised range kept at its own length, a lease-table price one figure.
+    const atTerm = leaseTerm !== null ? priceRangeAtTerm(u, leaseTerm) : null;
     parts.push(
-      atTerm !== null ? `${priceLabel(atTerm)} @${leaseTerm}mo` : priceLabel(u.price, u.priceMax),
+      atTerm !== null ? `${priceLabel(atTerm.price, atTerm.priceMax)} @${leaseTerm}mo` : priceLabel(u.price, u.priceMax),
     );
   } else {
     const a = s.listing;
