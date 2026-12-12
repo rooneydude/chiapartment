@@ -1,14 +1,12 @@
 import type { BuildingConfig, BuildingSnapshot } from "../../shared/src/types";
-import { sameSentence } from "./adapters/smallPrint";
+import { lowestPossibleSentences, sameSentence, SENTENCES_KEPT } from "./adapters/smallPrint";
 
 /** What a run read of the facts buildings.json records under `publishes` (BuildingSnapshot.observed). */
 export type Observed = NonNullable<BuildingSnapshot["observed"]>;
 
-/** Sentences quoted in a warning, at most three, the rest counted: “A”, “B” and “C”, or “A”, “B”, “C” and 2 more. */
+/** Sentences quoted in a warning, every one, for a person to copy: “A”, “B” and “C”. */
 function quoted(sentences: readonly string[]): string {
-  const shown = sentences.slice(0, 3).map((s) => `“${s}”`);
-  const more = sentences.length - shown.length;
-  if (more > 0) return `${shown.join(", ")} and ${more} more`;
+  const shown = sentences.map((s) => `“${s}”`);
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown.join("");
 }
 
@@ -21,9 +19,12 @@ function quoted(sentences: readonly string[]): string {
  * possible rent (lowestPossibleSentences in ./adapters/smallPrint.ts),
  * set against the ones buildings.json records as last read by a person
  * (publishes.lowestPossibleSentences). Where any is gone or new, the
- * warning quotes both and says what the dashboard says
- * (publishes.rentIsLowest), for a person to check the site and bring the
- * settings into line: what the sentences mean is not worked out here.
+ * warning quotes every one gone and every one new, and says what the
+ * dashboard says (publishes.rentIsLowest), for a person to check the site
+ * and bring the settings into line: what the sentences mean is not worked
+ * out here. So a flag taken out while the site still makes the claim, its
+ * sentence still recorded, is not seen: whether a sentence makes the claim
+ * or denies it is for the person who records it.
  *
  * Worked out against the config of the moment wherever it is shown: the
  * building's page, its card and brief.json each time the data is compiled,
@@ -43,9 +44,57 @@ export function siteDisagreements(observed: Observed | undefined, publishes: Bui
   ];
   const dashboard =
     publishes?.rentIsLowest === true
-      ? "The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest)"
-      : "The dashboard does not say rents listed here are the lowest possible (publishes.rentIsLowest is not set)";
+      ? "The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest)"
+      : "The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set)";
+  const said = changes.join(", and ");
+  // A quote that ends its sentence ends this one: no second stop after it, nor after a stop inside the quotation
+  // marks or brackets that close it.
+  const stop = /[.!?…]["')\]]*”$/.test(said) ? "" : ".";
   return [
-    `The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ${changes.join(", and ")}. ${dashboard}: check the site, then bring the settings into line.`,
+    `The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ${said}${stop} ${dashboard}: check the site, then bring the settings into line.`,
   ];
+}
+
+/**
+ * What is wrong with the small print buildings.json records for a building
+ * (publishes.lowestPossibleSentences), as each run will hold the site to it:
+ * nothing, where it records none. Sentences may be recorded only where the
+ * building's adapter reads the site's small print (Adapter.readsSmallPrint:
+ * SightMap's), no more of them than a run reads (20), and each as a run
+ * reads it from the site: one sentence with the claim's words, as the
+ * warning quotes it (lowestPossibleSentences in ./adapters/smallPrint.ts).
+ * Any other would be checked by nothing, or warn on every run that the site
+ * no longer says it. Each problem is one plain sentence naming the field.
+ */
+export function recordedSmallPrintProblems(
+  building: Pick<BuildingConfig, "id" | "adapter" | "publishes">,
+  readsSmallPrint: boolean,
+): string[] {
+  const recorded = building.publishes?.lowestPossibleSentences ?? [];
+  if (recorded.length === 0) return [];
+  const field = `${building.id}: publishes.lowestPossibleSentences`;
+  if (!readsSmallPrint) {
+    return [
+      `${field} records the site's small print, but the "${building.adapter}" adapter does not read it (only SightMap's does), so nothing would check it`,
+    ];
+  }
+  const problems: string[] = [];
+  if (recorded.length > SENTENCES_KEPT) {
+    problems.push(
+      `${field} records ${recorded.length} sentences, but a run reads at most ${SENTENCES_KEPT} from a site, so the rest would always read as gone`,
+    );
+  }
+  recorded.forEach((sentence, i) => {
+    const read = lowestPossibleSentences([sentence]);
+    if (read.length === 0) {
+      problems.push(
+        `${field}[${i}] has none of the claim's words a run looks for ("lowest possible" and the like), so a run would never read it: “${sentence}”`,
+      );
+    } else if (read.length > 1 || !sameSentence(read[0]!, sentence)) {
+      problems.push(
+        `${field}[${i}] is not one sentence as a run reads it, so every run would quote it as gone or the site's as new: from “${sentence}” a run reads ${quoted(read)}`,
+      );
+    }
+  });
+  return problems;
 }

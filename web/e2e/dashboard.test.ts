@@ -550,10 +550,15 @@ describe("the dashboard", () => {
   });
 
   it("says it of each site where two buildings' sites call their rents the lowest possible", async () => {
-    // Exhibit's site taken to say so too: apartments of both are near this start day.
+    // Exhibit's site taken to say so too, in the sentence recorded for it: apartments of both are near this start day.
     const data = compileWorld("two-lowest", ordinary, {
       leaseStart: "2026-12-10",
-      publishes: { "exhibit-on-superior": { rentIsLowest: true } },
+      publishes: {
+        "exhibit-on-superior": {
+          rentIsLowest: true,
+          lowestPossibleSentences: ["Base Rent shown is the lowest possible rental price for the selected apartment home."],
+        },
+      },
     });
     const { page, context, errors } = await openApp(noWebgl, site.origin, data);
     const rows = page.locator(".start-table tbody tr");

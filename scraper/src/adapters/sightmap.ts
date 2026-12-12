@@ -638,6 +638,7 @@ export function unitName(u: SightmapUnit): string | null {
 
 export const sightmap: Adapter = {
   id: "sightmap",
+  readsSmallPrint: true,
   async scrape(building, ctx) {
     const payload = await fetchSightmapPayload(building, ctx);
     const data = payload?.data;

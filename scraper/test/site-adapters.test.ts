@@ -848,10 +848,12 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ";
     const sinclair = buildingById("the-sinclair").publishes;
     expect(await readingOf("the-sinclair", sinclair)).toEqual({ observed: [{ lowestPossibleSentences: [sinclairWords] }], logged: [] });
-    expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: undefined })).toEqual({
+    // Recorded as the site worded it before: the sentence gone and the one in its place quoted, with what the dashboard says.
+    const before = "Base Rent shown is the lowest possible rental price.";
+    expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [before] })).toEqual({
       observed: [{ lowestPossibleSentences: [sinclairWords] }],
       logged: [
-        `${start}it says “${sinclairWords}”. The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+        `${start}it no longer says “${before}”, and it now says “${sinclairWords}” The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
       ],
     });
     // Exhibit's small print has no sentence with the words in it.
@@ -860,7 +862,7 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(await readingOf("exhibit-on-superior", { ...exhibit, lowestPossibleSentences: [sinclairWords] })).toEqual({
       observed: [{ lowestPossibleSentences: [] }],
       logged: [
-        `${start}it no longer says “${sinclairWords}”. The dashboard does not say rents listed here are the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.`,
+        `${start}it no longer says “${sinclairWords}” The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.`,
       ],
     });
   });

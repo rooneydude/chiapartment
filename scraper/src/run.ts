@@ -15,11 +15,11 @@ import {
   type Snapshot,
   type UnitListing,
 } from "../../shared/src/types";
-import { resolveAdapter } from "./adapters/index";
+import { adapters, resolveAdapter } from "./adapters/index";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./adapters/types";
 import { makeFixtureFetch, makeRecorder } from "./fixtures";
 import { httpFetch, sleep } from "./http";
-import { siteDisagreements, type Observed } from "./observed";
+import { recordedSmallPrintProblems, siteDisagreements, type Observed } from "./observed";
 
 export interface RefreshOptions {
   fixtures: boolean;
@@ -34,12 +34,21 @@ const STABILITY_RECHECK_MS = 75_000;
 /** How many of the newest snapshot files to search for a building's last ok run. */
 const PREVIOUS_LOOKBACK_FILES = 12;
 
+/**
+ * buildings.json, checked: its schema (BuildingsConfigSchema), and the small
+ * print it records for each building against what a run can read of it
+ * (recordedSmallPrintProblems in ./observed.ts), so a sentence no run could
+ * read is refused where it is written, not warned of on every run.
+ */
 export function loadConfig(root: string): BuildingsConfig {
   const path = join(root, "buildings.json");
   if (!existsSync(path)) {
     throw new Error(`buildings.json not found at ${path} — run from the repo root`);
   }
-  return BuildingsConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const config = BuildingsConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const problems = config.buildings.flatMap((b) => recordedSmallPrintProblems(b, adapters[b.adapter]?.readsSmallPrint === true));
+  if (problems.length > 0) throw new Error(`buildings.json: ${problems.join("; ")}`);
+  return config;
 }
 
 export type ScrapeResult = Omit<BuildingSnapshot, "buildingId">;

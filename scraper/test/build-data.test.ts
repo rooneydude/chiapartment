@@ -393,7 +393,10 @@ describe("buildData metrics and warnings", () => {
     expect(brief.buildings[0]).not.toHaveProperty("rentIsLowest");
 
     // A building whose site calls each rent it lists the lowest possible is marked so.
-    setup({ publishes: { rentIsLowest: true } });
+    setup({
+      adapter: "sightmap",
+      publishes: { rentIsLowest: true, lowestPossibleSentences: ["Base Rent shown is the lowest possible rental price for the selected apartment home."] },
+    });
     writeSnapshot("2026-09-07T18:00:00Z", "ok", [unit("101", 2000)]);
     writeSnapshot("2026-09-08T18:00:00Z", "ok", [unit("101", 1900), unit("202", 2500)]);
     buildData(ROOT);
@@ -590,12 +593,12 @@ describe("buildData: warnings and notes that must not vanish", () => {
     const start =
       "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ";
     const saysIt =
-      "The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.";
+      "The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.";
     const saysItNot =
-      "The dashboard does not say rents listed here are the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.";
+      "The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.";
     // The sentences each run reads are kept in the snapshot and quoted, so a person can judge them.
-    const unrecorded = `${start}it says “${words}”. ${saysItNot}`;
-    const recorded = { publishes: { rentIsLowest: true, lowestPossibleSentences: [words] } };
+    const unrecorded = `${start}it says “${words}” ${saysItNot}`;
+    const recorded = { adapter: "sightmap", publishes: { rentIsLowest: true, lowestPossibleSentences: [words] } };
     const mismatch = (): DataWarning[] => readHistory().warnings.filter((w) => w.code === "config-mismatch");
     setup();
     write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [words] } });
@@ -620,12 +623,15 @@ describe("buildData: warnings and notes that must not vanish", () => {
     writeConfig();
     buildData(ROOT);
     expect(mismatch()).toEqual([{ code: "config-mismatch", message: unrecorded }]);
+    // The sentence taken out with the flag left on: refused, as no run could then say when the site stops saying it.
+    writeConfig({ adapter: "sightmap", publishes: { rentIsLowest: true } });
+    expect(() => buildData(ROOT)).toThrow("publishes.rentIsLowest is set, but publishes.lowestPossibleSentences records no sentence");
     // The other way round: recorded, and the latest run read a denial in its place.
     writeConfig(recorded);
     const denial = "Base Rent shown is not the lowest possible rental price.";
     write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [denial] } });
     buildData(ROOT);
-    const reworded = `${start}it no longer says “${words}”, and it now says “${denial}”. ${saysIt}`;
+    const reworded = `${start}it no longer says “${words}”, and it now says “${denial}” ${saysIt}`;
     expect(mismatch()).toEqual([{ code: "config-mismatch", message: reworded }]);
     expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: reworded }]);
     // A run that read nothing of it (an older snapshot, a site whose reader does not read its small print) says nothing either way.

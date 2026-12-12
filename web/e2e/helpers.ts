@@ -112,13 +112,13 @@ export function compileWorld(
   {
     leaseStart = LEASE_START,
     publishes = {},
-  }: { leaseStart?: string | null; publishes?: Record<string, Record<string, boolean>> } = {},
+  }: { leaseStart?: string | null; publishes?: Record<string, Record<string, boolean | string[]>> } = {},
 ): string {
   const root = mkdtempSync(join(tmpdir(), `chiapartment-e2e-${name}-`));
   worlds.push(root);
   const config = JSON.parse(readFileSync(join(REPO, "buildings.json"), "utf8")) as {
     focus: Record<string, unknown>;
-    buildings: { id: string; publishes?: Record<string, boolean> }[];
+    buildings: { id: string; publishes?: Record<string, boolean | string[]> }[];
   };
   if (leaseStart === null) delete config.focus.leaseStart;
   else config.focus.leaseStart = leaseStart;

@@ -1010,13 +1010,19 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       await codeBehind.close();
     }
 
-    // The Sinclair's sentence taken out of buildings.json: the data compiled again, with no new scrape, warns on its
-    // page and in the brief, quoting the sentence the run read.
+    // The Sinclair's sentence taken out of buildings.json with its flag left on: refused, as nothing would then say
+    // when the site stops calling its rents the lowest possible. Taken out with its flag: the data compiled again,
+    // with no new scrape, warns on its page and in the brief, quoting the sentence the run read.
     const settingsPath = join(p.root, "buildings.json");
     const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { buildings: { id: string; publishes?: Record<string, unknown> }[] };
     const sinclairSettings = settings.buildings.find((b) => b.id === "the-sinclair")!;
     expect(sinclairSettings.publishes?.["lowestPossibleSentences"]).toEqual([sinclairWords]);
     delete sinclairSettings.publishes!["lowestPossibleSentences"];
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const refused = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain("publishes.rentIsLowest is set, but publishes.lowestPossibleSentences records no sentence of the site's saying so");
+    delete sinclairSettings.publishes!["rentIsLowest"];
     writeFileSync(settingsPath, JSON.stringify(settings));
     const rebuilt = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
     expect(rebuilt.code, rebuilt.stderr).toBe(0);
@@ -1024,7 +1030,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       code: "config-mismatch",
       message:
         "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): " +
-        `it says “${sinclairWords}”. The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest): ` +
+        `it says “${sinclairWords}” The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): ` +
         "check the site, then bring the settings into line.",
     };
     expect(compiled<BuildingHistory>("buildings/the-sinclair.json").warnings).toEqual([unrecorded]);

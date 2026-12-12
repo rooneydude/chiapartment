@@ -57,5 +57,13 @@ export class SiteBlockedError extends Error {
 
 export interface Adapter {
   id: string;
+  /**
+   * Each run reads the site's small print on the lowest possible rent and
+   * records it (AdapterContext.reportObserved). Only at a building whose
+   * adapter does may buildings.json record those sentences, and so say the
+   * site makes the claim (publishes.lowestPossibleSentences, rentIsLowest):
+   * elsewhere nothing would check them.
+   */
+  readsSmallPrint?: true;
   scrape(building: BuildingConfig, ctx: AdapterContext): Promise<UnitListing[]>;
 }

@@ -285,6 +285,15 @@ instead.
 Whether a site makes that claim is for a person to judge, from its own
 words: `lowestPossibleSentences` records the sentences of its small print
 that speak of the lowest possible rent, as a person last read them there.
+`rentIsLowest` is set only with such a sentence recorded, and sentences are
+recorded only for a SightMap building, at most 20 (the most a run reads
+from a site), each one sentence with the claim's words as a run reads it:
+loading `buildings.json` refuses any other, and says why, as no run would
+ever read it or see the claim go. Nothing reads what a sentence means:
+with the site's sentence recorded, the flag taken out while the site still
+makes the claim, or left in where the sentence recorded denies it, is not
+seen. Whether a sentence makes the claim, and so whether the flag is set,
+is for the person who records it.
 Each SightMap run reads its feed's small print (the calculator, map and
 pricing disclaimers and any unit disclaimers; not its fees' own notes nor
 its pictures' captions) for every sentence with the claim's words in it:
@@ -295,8 +304,8 @@ sentence that points back ("It is the lowest possible.") is kept with the
 one before it. The run records them in its snapshot
 (`observed.lowestPossibleSentences`). Where one recorded is gone or
 another is new, the building's page, its card and `brief.json` carry a
-data warning that quotes them and says what the dashboard says, and the
-run's summary lists it, for a person to check the site and bring
+data warning that quotes every one and says what the dashboard says, and
+the run's summary lists it, for a person to check the site and bring
 `lowestPossibleSentences` (and `rentIsLowest`, if the claim has changed)
 into line. Sentences are compared word for word, whatever their case,
 spacing, quotation marks, closing stop or figures (a date or an amount

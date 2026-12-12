@@ -200,7 +200,7 @@ const POINTS_BACK = /^["'(]*(?:it|this|that|these|those|they|which|such|said)\b/
 /** The longest sentence kept, in characters; a longer one is cut at a word, and marked "…". */
 const SENTENCE_KEPT_CHARS = 240;
 /** The most sentences kept from one site's small print. */
-const SENTENCES_KEPT = 20;
+export const SENTENCES_KEPT = 20;
 
 /** A sentence no longer than SENTENCE_KEPT_CHARS: a longer one cut at the last space in its last 40 characters (or else where it reaches it), and marked "…". */
 export function kept(sentence: string): string {

@@ -212,18 +212,25 @@ export const BuildingConfigSchema = z.object({
        * price from a lease table names the advertised rent instead), and on
        * a "Cheapest" tile such a rent wins (on its "regular" line too); the
        * phone alert says so after each such rent, and brief.json marks the
-       * building.
+       * building. Set only with the site's sentence saying so recorded below,
+       * for each run to hold the site to: the config is refused otherwise.
        */
       rentIsLowest: z.boolean().optional(),
       /**
        * The sentences of the site's small print that speak of the lowest
        * possible rent, as a person last read them there: none, where it has
-       * none. Each run reads the ones the site has (observed, below), and
-       * where any of these is gone or another is new, the building's page
-       * and the run's summary quote them, for a person to check the site and
-       * bring this and rentIsLowest into line. Copied as the warning quotes
-       * them; case, spacing, figures, quotation marks and closing stops do
-       * not matter (sameSentence in scraper/src/adapters/smallPrint.ts).
+       * none. Each SightMap run reads the ones the site has (observed,
+       * below), and where any of these is gone or another is new, the
+       * building's page and the run's summary quote them, for a person to
+       * check the site and bring this and rentIsLowest into line. Copied as
+       * the warning quotes them; case, spacing, figures, quotation marks and
+       * closing stops do not matter (sameSentence in
+       * scraper/src/adapters/smallPrint.ts). Recorded only for a building
+       * read through SightMap, the one feed whose small print the tracker
+       * reads, at most 20, and each one sentence a run reads as it is
+       * written: loading buildings.json refuses any other
+       * (recordedSmallPrintProblems in scraper/src/observed.ts), as no run
+       * would ever read it.
        */
       lowestPossibleSentences: z.array(z.string().trim().min(1)).optional(),
     })
@@ -231,6 +238,16 @@ export const BuildingConfigSchema = z.object({
   geometry: BuildingGeometrySchema,
   unitMapping: UnitMappingSchema.optional(),
 }).superRefine((b, ctx) => {
+  // The dashboard repeats the site's claim to the lowest possible rent only where the site's sentence making it is
+  // recorded, for each run to hold the site to: without one, nothing would say when the site stops making it.
+  if (b.publishes?.rentIsLowest === true && (b.publishes.lowestPossibleSentences ?? []).length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["publishes", "rentIsLowest"],
+      message:
+        "publishes.rentIsLowest is set, but publishes.lowestPossibleSentences records no sentence of the site's saying so: record the sentence as its small print has it, so each run can check the site still says it",
+    });
+  }
   // An outline pasted as [lat, lon] pairs — the order most map tools copy —
   // is still in range as [lon, lat], and would put the tower thousands of
   // kilometres away. Every corner must lie near the building's address.
