@@ -1,4 +1,7 @@
-import type { BuildingHistory, UnitListing } from "../../../shared/src/types";
+import { UNREAD_GAP_DAYS } from "../../../shared/src/leaseStart";
+import { chicagoDate, daysBetween } from "../../../shared/src/time";
+import type { BuildingHistory, UnitFirstSeen, UnitListing } from "../../../shared/src/types";
+import { money } from "./format";
 
 /**
  * The card's sparkline: for each run, the lowest rent among the listings
@@ -44,28 +47,90 @@ export function cheapestPerRun(
   return mins;
 }
 
-/**
- * Why a listing's "first seen" day is only the earliest day the tracker could
- * have seen it, when it is: it was in the tracker's first reading of the
- * building, or in the first reading done the way the site is read now
- * (`readSince`; before it, an apartment could be listed inside a floor
- * plan's row). Either way it may have been listed for longer. Null when the
- * tracker watched the listing appear.
- */
-export type FirstSeenBound = "first-reading" | "read-another-way";
+/** Writes a day: the table's short form ("Nov 17") or the row detail's long one ("Nov 17, 2026"). */
+type DayWords = (iso: string) => string;
 
-export function firstSeenBound(
-  history: Pick<BuildingHistory, "runs" | "readSince">,
-  firstSeen: string,
-): FirstSeenBound | null {
-  if (firstSeen === history.runs[0]) return "first-reading";
-  if (history.readSince !== undefined && firstSeen === history.readSince) return "read-another-way";
-  return null;
+const sentence = (clause: string): string => clause.charAt(0).toUpperCase() + clause.slice(1);
+
+/**
+ * Why the day a unit was first seen may not be the day it was first listed
+ * (UnitFirstSeen.bound, worked out when the data is compiled), as a clause;
+ * null when the tracker watched it appear.
+ */
+export function firstSeenReason(first: Pick<UnitFirstSeen, "firstSeen" | "bound" | "readBefore">, day: DayWords): string | null {
+  switch (first.bound) {
+    case "first-reading":
+      return "it was in the tracker’s first reading of this building";
+    case "read-another-way":
+      return "the reading before it was done another way (a dashed line on the price chart) and may have recorded it differently";
+    case "unread-gap":
+      return first.readBefore
+        ? `the building’s last successful reading before it was ${day(first.readBefore)}, ${daysBetween(chicagoDate(first.readBefore), chicagoDate(first.firstSeen))} days earlier`
+        : `the building had gone ${UNREAD_GAP_DAYS} days or more without a successful reading`;
+    default:
+      return null;
+  }
 }
 
-/** How the table says it (firstSeenBound). */
-export const FIRST_SEEN_BOUND_WORDS: Record<FirstSeenBound, string> = {
-  "first-reading": "in the tracker’s first reading of this building, so it may have been listed for longer",
-  "read-another-way":
-    "in the first reading of this building done the way it is now (the dashed line on the price chart), so it may have been listed for longer",
-};
+/**
+ * Whether the days since a unit was first seen are only a lower bound of how
+ * long it has been listed ("≥"): it may have been listed before it was first
+ * seen, and it has not been missing from the tracker’s readings since. A
+ * unit that went missing and came back was not listed all those days.
+ */
+export const listedAtLeast = (first: Pick<UnitFirstSeen, "bound" | "away">): boolean =>
+  first.bound !== undefined && first.away === undefined;
+
+/** The unit's last time missing from the tracker’s readings (UnitFirstSeen.away), as a clause; null when it never was. */
+export function missingWords(first: Pick<UnitFirstSeen, "away">, day: DayWords): string | null {
+  const away = first.away;
+  if (!away) return null;
+  return `missing from the tracker’s readings ${away.times > 1 ? `${away.times} times, the last from` : "from"} ${day(away.from)}; listed again ${day(away.back)}`;
+}
+
+const mayBeLonger = (reason: string | null, extra = ""): string =>
+  reason ? ` — ${reason}, so it may have been listed before then${extra}` : "";
+
+/** The Listed cell's title: when the tracker first saw the unit, why it may have been listed before, and its last time missing. */
+export function listedTitle(first: UnitFirstSeen, day: DayWords): string {
+  const missing = missingWords(first, day);
+  return [
+    `First seen ${day(first.firstSeen)}${mayBeLonger(firstSeenReason(first, day))}`,
+    ...(first.firstPricedAt ? [`Listed with no price or no bed count until ${day(first.firstPricedAt)}`] : []),
+    ...(missing ? [sentence(missing)] : []),
+  ].join(". ");
+}
+
+/** The row detail's sentences on the same, with the unit's first rent in the table. */
+export function firstSeenFacts(first: UnitFirstSeen, day: DayWords): string[] {
+  const rent = `${money(first.firstPrice)}${first.firstTerm ? ` (${first.firstTerm}-mo lease)` : ""}`;
+  const missing = missingWords(first, day);
+  return [
+    `First seen ${day(first.firstSeen)}${first.firstPricedAt ? "" : ` at ${rent}`}${mayBeLonger(firstSeenReason(first, day))}`,
+    ...(first.firstPricedAt ? [`Listed with no price or no bed count until ${day(first.firstPricedAt)}, when it was ${rent}`] : []),
+    ...(missing ? [sentence(missing)] : []),
+  ];
+}
+
+/**
+ * The Σ mark's title: the rent it is measured against, the unit's first in
+ * the table. When that was its first sighting and the unit may have been
+ * listed before, it may have been listed at another rent.
+ */
+export function firstRentTitle(first: UnitFirstSeen, day: DayWords): string {
+  const reason = first.firstPricedAt ? null : firstSeenReason(first, day);
+  return `vs ${money(first.firstPrice)}${first.firstTerm ? ` (${first.firstTerm}-month lease)` : ""} on ${day(first.firstPricedAt ?? first.firstSeen)}, its first rent in this table${mayBeLonger(reason, ", at another rent")}`;
+}
+
+/** The BACK badge's title; `asOf` is the run the table shows, so a unit that came back in it says since when it was missing. */
+export function backTitle(first: UnitFirstSeen | undefined, asOf: string, day: DayWords): string {
+  if (!first) return "Back on the leasing site";
+  const reason = firstSeenReason(first, day);
+  const missingFrom = first.away && Date.parse(first.away.back) === Date.parse(asOf) ? first.away.from : null;
+  return `Back on the leasing site — first seen ${day(first.firstSeen)}${reason ? ` (${reason}, so it may have been listed before then)` : ""}${
+    missingFrom ? `; missing from the tracker’s readings from ${day(missingFrom)}` : ""
+  }`;
+}
+
+/** The Listed column's header title. */
+export const LISTED_HEADER = `Days since the tracker first saw this unit listed, with a price or without. ≥: it may have been listed before then, as it was in the tracker’s first reading of this building, the reading before was done another way (a dashed line on the price chart), or the building’s last successful reading before was ${UNREAD_GAP_DAYS} days or more earlier. A unit that went missing from the tracker’s readings and came back has no ≥, as it was not listed all those days; its own title says when.`;

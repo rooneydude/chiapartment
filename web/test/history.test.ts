@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { BuildingHistory } from "../../shared/src/types";
-import { cheapestPerRun, firstSeenBound } from "../src/lib/history";
+import type { BuildingHistory, UnitFirstSeen } from "../../shared/src/types";
+import { longDate, shortDate } from "../src/lib/format";
+import {
+  backTitle,
+  cheapestPerRun,
+  firstRentTitle,
+  firstSeenFacts,
+  firstSeenReason,
+  LISTED_HEADER,
+  listedAtLeast,
+  listedTitle,
+} from "../src/lib/history";
 
 type Sparkline = Pick<BuildingHistory, "runs" | "perUnit" | "perFloorplan" | "readSince">;
 
@@ -74,15 +84,85 @@ describe("the card's sparkline", () => {
 });
 
 describe("how long a listing has been listed", () => {
-  it("is only a lower bound for a listing seen in the tracker's first reading, or in the first done the way it is now", () => {
-    // Stead 220: watched since 11 Dec, read apartment by apartment since 13 Dec.
-    const watched = { runs: [t1, t2, t3, t4], readSince: t3 };
-    expect(firstSeenBound(watched, t1)).toBe("first-reading"); // a penthouse listed by number all along
-    expect(firstSeenBound(watched, t2)).toBeNull(); // a penthouse that appeared on 12 Dec
-    expect(firstSeenBound(watched, t3)).toBe("read-another-way"); // 701, inside its plan's row before
-    expect(firstSeenBound(watched, t4)).toBeNull(); // 1501, listed on 14 Dec
-    // Read the same way throughout: only the first reading.
-    expect(firstSeenBound({ runs: [t1, t2, t3] }, t1)).toBe("first-reading");
-    expect(firstSeenBound({ runs: [t1, t2, t3] }, t3)).toBeNull();
+  // Old Town Park I #2603: in the tracker's first reading on 3 Aug, missing from its readings from 21 Nov, listed
+  // again on 6 Dec. Old Town Park II #3004: listed at "$-1" on 2 Dec, with a price from 3 Dec.
+  const firstReading: UnitFirstSeen = { firstSeen: "2026-08-03T15:24:15Z", firstPrice: 3809, firstTerm: 12, bound: "first-reading" };
+  const away = { from: "2026-11-21T20:34:13Z", back: "2026-12-06T21:54:50Z", times: 1 };
+  const backAgain: UnitFirstSeen = { ...firstReading, away };
+  const pricedLater: UnitFirstSeen = { firstSeen: "2026-12-02T12:30:21Z", firstPrice: 3400, firstTerm: 13, firstPricedAt: "2026-12-03T16:38:36Z" };
+  const watched: UnitFirstSeen = { firstSeen: t3, firstPrice: 3000 };
+
+  it("gives the reason the unit may have been listed before the tracker first saw it, counting Chicago days", () => {
+    expect(firstSeenReason(firstReading, shortDate)).toBe("it was in the tracker’s first reading of this building");
+    expect(firstSeenReason({ firstSeen: t3, bound: "read-another-way" }, shortDate)).toBe(
+      "the reading before it was done another way (a dashed line on the price chart) and may have recorded it differently",
+    );
+    // The Leo's real gap: 26 Nov at 5 pm to 30 Nov at 10:44 pm in Chicago is 4 days (5 by the UTC dates).
+    expect(firstSeenReason({ firstSeen: "2026-12-01T04:44:00Z", bound: "unread-gap", readBefore: "2026-11-26T23:01:00Z" }, shortDate)).toBe(
+      "the building’s last successful reading before it was Nov 26, 4 days earlier",
+    );
+    expect(firstSeenReason({ firstSeen: t3, bound: "unread-gap" }, shortDate)).toBe(
+      "the building had gone 4 days or more without a successful reading",
+    );
+    expect(firstSeenReason(watched, shortDate)).toBeNull();
+  });
+
+  it("says “at least” only of a unit that may have been listed before and has not been missing since", () => {
+    expect(listedAtLeast(firstReading)).toBe(true);
+    expect(listedAtLeast({ bound: "unread-gap" })).toBe(true);
+    expect(listedAtLeast(backAgain)).toBe(false);
+    expect(listedAtLeast({ away })).toBe(false);
+    expect(listedAtLeast(watched)).toBe(false);
+  });
+
+  it("words the Listed cell's title, the row detail and the Σ and BACK titles from what was compiled", () => {
+    expect(listedTitle(firstReading, shortDate)).toBe(
+      "First seen Aug 3 — it was in the tracker’s first reading of this building, so it may have been listed before then",
+    );
+    expect(listedTitle(backAgain, shortDate)).toBe(
+      "First seen Aug 3 — it was in the tracker’s first reading of this building, so it may have been listed before then. Missing from the tracker’s readings from Nov 21; listed again Dec 6",
+    );
+    expect(listedTitle({ ...watched, away: { ...away, times: 2 } }, shortDate)).toBe(
+      "First seen Dec 13. Missing from the tracker’s readings 2 times, the last from Nov 21; listed again Dec 6",
+    );
+    expect(listedTitle(pricedLater, shortDate)).toBe("First seen Dec 2. Listed with no price or no bed count until Dec 3");
+    expect(listedTitle(watched, shortDate)).toBe("First seen Dec 13");
+
+    expect(firstSeenFacts(backAgain, longDate)).toEqual([
+      "First seen Aug 3, 2026 at $3,809 (12-mo lease) — it was in the tracker’s first reading of this building, so it may have been listed before then",
+      "Missing from the tracker’s readings from Nov 21, 2026; listed again Dec 6, 2026",
+    ]);
+    expect(firstSeenFacts(pricedLater, longDate)).toEqual([
+      "First seen Dec 2, 2026",
+      "Listed with no price or no bed count until Dec 3, 2026, when it was $3,400 (13-mo lease)",
+    ]);
+    expect(firstSeenFacts(watched, longDate)).toEqual(["First seen Dec 13, 2026 at $3,000"]);
+
+    // Σ: against the first rent in the table, which may not be the first the unit was listed at.
+    expect(firstRentTitle(firstReading, shortDate)).toBe(
+      "vs $3,809 (12-month lease) on Aug 3, its first rent in this table — it was in the tracker’s first reading of this building, so it may have been listed before then, at another rent",
+    );
+    expect(firstRentTitle({ ...pricedLater, bound: "first-reading" }, shortDate)).toBe(
+      "vs $3,400 (13-month lease) on Dec 3, its first rent in this table",
+    );
+    expect(firstRentTitle(watched, shortDate)).toBe("vs $3,000 on Dec 13, its first rent in this table");
+
+    // BACK: since when it was missing, when it came back in the run shown (however that instant is written).
+    expect(backTitle(backAgain, "2026-12-06T21:54:50.000Z", shortDate)).toBe(
+      "Back on the leasing site — first seen Aug 3 (it was in the tracker’s first reading of this building, so it may have been listed before then); missing from the tracker’s readings from Nov 21",
+    );
+    expect(backTitle(backAgain, t4, shortDate)).toBe(
+      "Back on the leasing site — first seen Aug 3 (it was in the tracker’s first reading of this building, so it may have been listed before then)",
+    );
+    expect(backTitle({ ...watched, away: { from: t3, back: t4, times: 1 } }, t4, shortDate)).toBe(
+      "Back on the leasing site — first seen Dec 13; missing from the tracker’s readings from Dec 13",
+    );
+    expect(backTitle(undefined, t4, shortDate)).toBe("Back on the leasing site");
+  });
+
+  it("explains “at least” and its absence in the column header", () => {
+    expect(LISTED_HEADER).toContain("≥: it may have been listed before then");
+    expect(LISTED_HEADER).toContain("the building’s last successful reading before was 4 days or more earlier");
+    expect(LISTED_HEADER).toContain("A unit that went missing from the tracker’s readings and came back has no ≥");
   });
 });

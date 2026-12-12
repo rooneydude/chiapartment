@@ -332,7 +332,6 @@ export default function BuildingPage() {
             delta={history.delta}
             mapping={building.unitMapping}
             meta={history.perUnitMeta ?? {}}
-            watched={history}
             asOf={history.latest?.timestamp ?? new Date().toISOString()}
             compareTerm={config.focus?.compareLeaseTermMonths ?? 12}
             alsoListed={history.alsoListed ?? []}

@@ -31,7 +31,7 @@ import {
   priceLabel,
   shortDate,
 } from "../lib/format";
-import { FIRST_SEEN_BOUND_WORDS, firstSeenBound, type FirstSeenBound } from "../lib/history";
+import { backTitle, firstRentTitle, firstSeenFacts, LISTED_HEADER, listedAtLeast, listedTitle } from "../lib/history";
 import { useStore } from "../state/store";
 
 type SortKey = "unit" | "floor" | "type" | "sqft" | "price" | "lease" | "movein" | "start" | "listed";
@@ -144,13 +144,10 @@ function UnitDetail({
   dateChange,
   leaseStart,
   today,
-  bound,
 }: {
   u: UnitListing;
   asOf: string;
   compareTerm: number;
-  /** Set when "first seen" is only the earliest day the tracker could have seen it (firstSeenBound). */
-  bound: FirstSeenBound | null;
   /** The day the reader's lease is to start, or null when none is set. */
   leaseStart: string | null;
   /** The reader's today in Chicago: an apartment that is free now is free from it. */
@@ -221,11 +218,8 @@ function UnitDetail({
   if (u.unitNumber !== null && u.floorplanName !== (u.planType ?? bedsLabel(u.beds))) {
     facts.push(`Plan ${u.floorplanName}`);
   }
-  if (meta) {
-    facts.push(
-      `First seen ${longDate(meta.firstSeen)} at ${money(meta.firstPrice)}${meta.firstTerm ? ` (${meta.firstTerm}-mo lease)` : ""}${bound ? ` — ${FIRST_SEEN_BOUND_WORDS[bound]}` : ""}`,
-    );
-  }
+  // When the tracker first saw it, why it may have been listed before, and its last time missing.
+  if (meta) facts.push(...firstSeenFacts(meta, longDate));
 
   return (
     <div className="unit-detail">
@@ -441,14 +435,11 @@ export default function AvailabilityTable({
   hasSnapshot,
   leaseStart = null,
   today,
-  watched,
 }: {
   units: UnitListing[];
   delta: SnapshotDelta | null;
   mapping: UnitMapping | undefined;
   meta: BuildingHistory["perUnitMeta"];
-  /** The building's runs, and since when it has been read the way it is now: what "first seen" is measured against. */
-  watched: Pick<BuildingHistory, "runs" | "readSince">;
   /** Timestamp of the snapshot the units come from. */
   asOf: string;
   /** Lease length shown as a comparison next to the advertised one. */
@@ -655,14 +646,14 @@ export default function AvailabilityTable({
               )}
               {header("lease", "Lease", false, "Lease length the shown rent is for")}
               {header("movein", "Move-in", false, "Earliest move-in date")}
-              <th className="num hide-sm" title="Change since the previous scrape (like-for-like lease length), and since the unit was first listed (Σ)">
+              <th className="num hide-sm" title="Change since the previous scrape (like-for-like lease length), and since the unit’s first rent in this table (Σ)">
                 Δ
               </th>
               {header(
                 "listed",
                 "Listed",
                 true,
-                "Days since the tracker first saw this unit. ≥: it was there when the tracker first read the building, or first read it the way it does now, so it may have been listed for longer",
+                LISTED_HEADER,
                 true,
               )}
             </tr>
@@ -701,8 +692,7 @@ export default function AvailabilityTable({
                   ? priceAtTerm(u, compareTerm)
                   : null;
               const first = meta[metaKey(u)];
-              const bound = first ? firstSeenBound(watched, first.firstSeen) : null;
-              // Since-first-listing change, only when it is like for like.
+              // Change since its first rent in the table (Σ), only when it is like for like.
               const nowAtFirstTerm =
                 first === undefined
                   ? null
@@ -773,7 +763,7 @@ export default function AvailabilityTable({
                         ) : relistedSet.has(listingKey(u)) ? (
                           <span
                             className="badge back"
-                            title={`Back on the leasing site${first ? ` — first listed ${shortDate(first.firstSeen)}` : ""}`}
+                            title={backTitle(first, asOf, shortDate)}
                           >
                             BACK
                           </span>
@@ -941,7 +931,7 @@ export default function AvailabilityTable({
                       {first && sigmaComparable && nowAtFirstTerm !== null && nowAtFirstTerm !== first.firstPrice && (
                         <span
                           className={nowAtFirstTerm < first.firstPrice ? "delta-down" : "delta-up"}
-                          title={`vs first listing ${shortDate(first.firstSeen)} at ${money(first.firstPrice)}${first.firstTerm ? ` (${first.firstTerm}-month lease)` : ""}`}
+                          title={firstRentTitle(first, shortDate)}
                           style={{ marginLeft: change ? 6 : 0, opacity: 0.75 }}
                         >
                           Σ{nowAtFirstTerm < first.firstPrice ? "▼" : "▲"}
@@ -951,13 +941,9 @@ export default function AvailabilityTable({
                     </td>
                     <td
                       className="num hide-sm"
-                      title={
-                        first
-                          ? `first seen ${shortDate(first.firstSeen)}${bound ? ` — ${FIRST_SEEN_BOUND_WORDS[bound]}` : ""}`
-                          : undefined
-                      }
+                      title={first ? listedTitle(first, shortDate) : undefined}
                     >
-                      {first ? `${bound ? "≥" : ""}${daysSince(first.firstSeen)}d` : "—"}
+                      {first ? `${listedAtLeast(first) ? "≥" : ""}${daysSince(first.firstSeen)}d` : "—"}
                     </td>
                   </tr>
                   {isOpen && (
@@ -975,7 +961,6 @@ export default function AvailabilityTable({
                           dateChange={dateChange}
                           leaseStart={leaseStart}
                           today={today}
-                          bound={bound}
                         />
                       </td>
                     </tr>
