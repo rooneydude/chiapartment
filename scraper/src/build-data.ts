@@ -57,6 +57,14 @@ export interface OkRun {
 /** How far back a "this detail used to be there" check looks. */
 const PARTIAL_DATA_LOOKBACK_RUNS = 14;
 
+/** The most recent run before the latest (the last of `okRuns`), within the look-back, read the way it was (sameReader). */
+function lastReadSameWay(okRuns: OkRun[], latest: OkRun): OkRun | null {
+  for (let i = okRuns.length - 2; i >= Math.max(0, okRuns.length - 1 - PARTIAL_DATA_LOOKBACK_RUNS); i--) {
+    if (sameReader(okRuns[i]!, latest)) return okRuns[i]!;
+  }
+  return null;
+}
+
 const share = (units: UnitListing[], has: (u: UnitListing) => boolean): number =>
   units.length === 0 ? 0 : units.filter(has).length / units.length;
 
@@ -113,9 +121,15 @@ export function computeWarnings(
   // Judged against the same baseline the daily brief uses — the last run of
   // an earlier Chicago day — so a second run on the same day does not erase
   // a warning the morning run raised. (No earlier day yet: the previous run.)
-  // A run read another way than that one (sameReader) is still held to it:
-  // these checks are there to catch a reading that lost what the one before had.
-  const prev = latest ? (priorChicagoDayRun(okRuns, latest) ?? okRuns[okRuns.length - 2]) : undefined;
+  // When that run was read another way (sameReader), the latest is held to
+  // the most recent earlier run read the way it was, within the look-back: a
+  // second run on the day a site comes to be read another way is then
+  // checked against the first, not against rows of another kind, and a run
+  // back on an old reader is held to that reader's last run. Only with no such
+  // run is it held to the other reading: these checks are there to catch a
+  // reading that lost what the one before had.
+  const prior = latest ? (priorChicagoDayRun(okRuns, latest) ?? okRuns[okRuns.length - 2]) : undefined;
+  const prev = latest && prior && !sameReader(prior, latest) ? (lastReadSameWay(okRuns, latest) ?? prior) : prior;
   if (!latest || !prev) return warnings;
 
   if (latest.units.length === 0 && prev.units.length > 0) {

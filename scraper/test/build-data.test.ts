@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData, computeWarnings, readSinceOf } from "../src/build-data";
+import { buildData, computeWarnings, readSinceOf, type OkRun } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -900,6 +900,42 @@ describe("buildData: a building read another way from one run to the next", () =
       computeWarnings(null, [run("2026-12-12T15:00:00Z", "plans", 1), run("2026-12-13T15:00:00Z", adapter, 0.8)]).map((w) => w.code);
     expect(codes("plans")).toEqual(["price-jump", "uniform-reprice"]);
     expect(codes("apartments")).toEqual(["price-jump"]);
+  });
+
+  it("holds a later run on the day of the change to the first run read the new way, and a run back on an old reader to that reader's last run", () => {
+    const run = (timestamp: string, adapter: string, units: object[]) => ({ timestamp, adapter, units }) as OkRun;
+    const apartments = (prices: number[]) => prices.map((p, i) => unit(String(101 + i), p));
+    const plans = (prices: number[]) => prices.map((p, i) => plan(`Plan ${"ABCDEFGHIJ"[i]}`, p));
+    const codes = (...runs: OkRun[]) => computeWarnings(null, runs).map((w) => w.code);
+    const rents = [2000, 2100, 2200, 2300];
+    // 9am and 2pm in Chicago on 13 Dec: the change of reader, then a later run that day.
+    const before = run("2026-12-12T15:00:00Z", "plans", plans(rents));
+    const change = run("2026-12-13T15:00:00Z", "apartments", apartments(rents));
+    const later = (units: object[]) => run("2026-12-13T20:00:00Z", "apartments", units);
+    expect(codes(before, change)).toEqual([]);
+    // Every apartment 20% down at once: a concession, said of two readings made the same way.
+    expect(codes(before, change, later(apartments(rents.map((r) => r * 0.8))))).toEqual(["price-jump", "uniform-reprice"]);
+    // Down by about 20%, not all alike: a misreading to verify.
+    expect(codes(before, change, later(apartments([1600, 1700, 1750, 1850])))).toEqual(["price-jump"]);
+    // Four apartments where the first reading that day had ten: a partial read, whatever the old reading had.
+    const ten = [...rents, ...rents, 2000, 2100];
+    const changeOfTen = run("2026-12-13T15:00:00Z", "apartments", apartments(ten));
+    expect(codes(before, changeOfTen, later(apartments(rents)))).toEqual(["count-drop"]);
+
+    // Read by plans, by apartments, and by plans again: the plan rows are held to the plan rows.
+    const byApartments = run("2026-12-13T15:00:00Z", "apartments", apartments(ten));
+    const back = run("2026-12-14T15:00:00Z", "plans", plans(rents));
+    expect(codes(before, byApartments)).toEqual([]);
+    expect(codes(before, byApartments, back)).toEqual([]);
+    expect(codes(before, byApartments, run(back.timestamp, "plans", plans([1600, 1700, 1750, 1850])))).toEqual(["price-jump"]);
+    // The look-back is the 14 runs before: with no run read that way among
+    // them, held to the reading before, four rows where it had ten.
+    const fourteen = Array.from({ length: 14 }, (_, i) =>
+      run(`2026-11-${String(10 + i).padStart(2, "0")}T15:00:00Z`, "apartments", apartments(ten)),
+    );
+    const plansLong = run("2026-11-09T15:00:00Z", "plans", plans(rents));
+    expect(codes(plansLong, ...fourteen, back)).toEqual(["count-drop"]);
+    expect(codes(plansLong, ...fourteen.slice(1), back)).toEqual([]);
   });
 
   it("marks the change of reader on the price chart, saying what changed", () => {
