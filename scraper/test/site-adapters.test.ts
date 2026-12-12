@@ -33,7 +33,14 @@ import {
   parseMarketingPage,
   sightmap,
 } from "../src/adapters/sightmap";
-import { announcementBar, extractSsrData, parseSteadFloorplans, stead220 } from "../src/adapters/stead220";
+import {
+  announcementBar,
+  extractSsrData,
+  parseSteadFloorplans,
+  readPlanRents,
+  stead220,
+  type PlanRents,
+} from "../src/adapters/stead220";
 import { SiteBlockedError, type AdapterContext } from "../src/adapters/types";
 import { makeFixtureFetch } from "../src/fixtures";
 
@@ -2428,93 +2435,447 @@ describe("leo adapter (legacy Aug 2026 capture)", () => {
 // Stead 220
 // ---------------------------------------------------------------------------
 
-describe("stead220 adapter (captured 2026-11-15)", () => {
-  it("parses the floorplan catalogue honestly: stacks stay stacks, penthouses are units", async () => {
-    const { listings, alsoListed } = await run(stead220, "stead-220");
-    expectSaneListings(listings);
-    expect(listings).toHaveLength(13);
-    // No fabricated unit numbers below the penthouse floor.
-    expect(listings.filter((l) => l.unitNumber !== null).map((l) => l.unitNumber).sort()).toEqual([
-      "2802",
-      "2803",
-      "2809",
+/** The moment the Stead 220 fixtures were captured (12 Dec 2026, 7:42 am Chicago). */
+const STEAD_CAPTURED = new Date("2026-12-12T13:42:08Z");
+const STEAD_DIR = join(ROOT, "scraper", "fixtures", "stead-220");
+const steadList = (): string => readFileSync(join(STEAD_DIR, "00-floorplans.html"), "utf8");
+const steadManifest = (): { match: string; file: string }[] =>
+  JSON.parse(readFileSync(join(STEAD_DIR, "manifest.json"), "utf8")) as { match: string; file: string }[];
+/** The captured page of plan `n` ("10", "2802"). */
+const steadPlanPage = (n: string): string =>
+  readFileSync(join(STEAD_DIR, steadManifest().find((e) => e.match === `https://stead220.com/floorplans/${n}`)!.file), "utf8");
+const htmlResponse = (body: string, status = 200): Response =>
+  new Response(body, { status, headers: { "content-type": "text/html" } });
+
+/** A captured page with its data blob changed by `edit`. */
+function withBlob(page: string, edit: (data: Record<string, unknown>) => void): string {
+  const data = extractSsrData(page)!;
+  edit(data);
+  const out = page.replace(/window\.__SSR_DATA__=[\s\S]*?<\/script>/, () => `window.__SSR_DATA__=${JSON.stringify(data)};</script>`);
+  expect(out).not.toBe(page);
+  return out;
+}
+
+interface SteadRun extends Run {
+  gaps: string[];
+  requests: string[];
+  pauses: number[];
+  recorded: string[];
+}
+
+/**
+ * Scrape Stead 220 from the captured pages. `list` stands in for the list
+ * page; `serve` answers any URL it wants to (a refusal, an error, another page).
+ */
+async function steadRun(
+  opts: { list?: string; serve?: (url: string) => Response | undefined; now?: Date } = {},
+): Promise<SteadRun> {
+  const replay = makeFixtureFetch(STEAD_DIR);
+  const out: SteadRun = { listings: [], alsoListed: [], notices: [], logs: [], gaps: [], requests: [], pauses: [], recorded: [] };
+  const ctx: AdapterContext = {
+    fetch: (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      out.requests.push(url);
+      const own = opts.serve?.(url);
+      if (own) return own;
+      if (opts.list !== undefined && url === "https://stead220.com/floorplans") return htmlResponse(opts.list);
+      return replay(input);
+    }) as typeof fetch,
+    log: (m) => out.logs.push(m),
+    now: () => opts.now ?? STEAD_CAPTURED,
+    pause: async (ms) => {
+      out.pauses.push(ms);
+    },
+    record: (url) => out.recorded.push(url),
+    reportAlsoListed: (row) => out.alsoListed.push(row),
+    reportNotice: (text) => out.notices.push(text),
+    reportGap: (text) => out.gaps.push(text),
+  };
+  out.listings = await stead220.scrape(buildingById("stead-220"), ctx);
+  for (const l of out.listings) UnitListingSchema.parse(l);
+  for (const a of out.alsoListed) AlsoListedSchema.parse(a);
+  return out;
+}
+
+/** A list page whose data blob holds these plans, and no cards. */
+const steadBlob = (plans: object[]): string =>
+  `<script>window.__SSR_DATA__=${JSON.stringify({ "availability.today": "2026-12-12", "units.list": plans })};</script>`;
+const steadPlan = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: 10,
+  unitNumber: 10,
+  unitName: "Medium 1BR - Unit 10",
+  bedrooms: "1 Bed",
+  bathrooms: 1,
+  startingPrice: 3150,
+  priceDisplay: "$3,150",
+  isActive: true,
+  availability: [],
+  ...over,
+});
+const apt = (apartmentNumber: string, floorLevel: number, status = "now", availableOn: string | null = null) => ({
+  apartmentNumber,
+  floorLevel,
+  status,
+  availableOn,
+});
+/** What plan `key`'s page gives when its price list is `pricing`, read as the reader reads it. */
+const rentsFor = (key: string, pricing: unknown): Map<string, PlanRents> =>
+  new Map([[key, readPlanRents(`<script>window.__SSR_DATA__=${JSON.stringify({ [`units.pricing.${key}`]: pricing })};</script>`, key)]]);
+
+describe("stead220 adapter (captured 2026-12-12)", () => {
+  it("records each apartment the site lists, with its own floor's rent and move-in day", async () => {
+    const { listings, alsoListed, notices, logs } = await steadRun();
+    expectSaneListings(listings, "2026-12-12");
+    // [apartment, plan, beds, baths, rent, move-in] — as the plan pages' own tables show them.
+    expect(listings.map((l) => [l.unitNumber, l.floorplanName, l.beds, l.baths, l.price, l.availableDate])).toEqual([
+      ["701", "Large Studio - Unit 01", 0, 1, 2575, "2026-12-12"],
+      ["1302", "Large 1BR + Den - Unit 02", 1, 1, 3795, "2026-12-12"],
+      ["1502", "Large 1BR + Den - Unit 02", 1, 1, 3825, "2026-12-12"],
+      ["1902", "Large 1BR + Den - Unit 02", 1, 1, 3885, "2026-12-12"],
+      ["2503", "Medium 1BR - Unit 03", 1, 1, 3165, "2026-12-12"],
+      ["2204", "Medium 1BR - Unit 04", 1, 1, 3325, "2026-12-12"],
+      ["2404", "Medium 1BR - Unit 04", 1, 1, 3355, "2026-12-12"],
+      ["2704", "Medium 1BR - Unit 04", 1, 1, 3400, "2026-12-12"],
+      ["2206", "Large 1BR - Unit 06", 1, 1, 3780, "2026-12-12"],
+      ["2207", "Large 1BR - Unit 07", 1, 1, 3610, "2026-12-12"],
+      ["2407", "Large 1BR - Unit 07", 1, 1, 3630, "2026-12-12"],
+      ["2308", "Large Studio - Unit 08", 0, 1, 2640, "2026-12-12"],
+      ["2508", "Large Studio - Unit 08", 0, 1, 2670, "2026-12-12"],
+      ["2708", "Large Studio - Unit 08", 0, 1, 2700, "2026-12-12"],
+      ["2209", "Medium 2BR - Unit 09", 2, 2, 4785, "2026-12-12"],
+      ["2309", "Medium 2BR - Unit 09", 2, 2, 4800, "2026-12-12"],
+      ["2409", "Medium 2BR - Unit 09", 2, 2, 4815, "2026-12-12"],
+      ["1210", "Medium 1BR - Unit 10", 1, 1, 3150, "2026-12-30"],
+      ["2410", "Medium 1BR - Unit 10", 1, 1, 3275, "2026-12-12"],
+      ["2710", "Medium 1BR - Unit 10", 1, 1, 3495, "2026-12-12"],
+      ["1612", "Large 2BR - Unit 12", 2, 2, 5135, "2026-12-12"],
+      ["1812", "Large 2BR - Unit 12", 2, 2, 5165, "2026-12-12"],
+      ["2012", "Large 2BR - Unit 12", 2, 2, 5195, "2026-12-12"],
+      ["2802", "PH Medium 1BR - Unit 2802", 1, 1, 3785, "2026-12-12"],
+      ["2803", "PH Medium 1BR - Unit 2803", 1, 1, 3805, "2026-12-12"],
+      ["2809", "PH Medium Studio - Unit 2809", 0, 1, 3410, "2026-12-12"],
     ]);
-    expect(listings.find((l) => l.floorplanName === "Large Studio - Unit 01")).toMatchObject({
-      unitNumber: null,
-      beds: 0,
-      baths: 1,
-      price: 2475,
-      availableDate: "2026-11-15",
-      availableNow: true,
-      url: "https://stead220.com/floorplans/1",
-    });
-    expect(listings.find((l) => l.floorplanName === "Medium 2BR - Unit 09")).toMatchObject({
-      beds: 2,
-      baths: 2,
-      price: 4670,
-    });
-    // A one-bed with a den is labelled as the site labels it.
-    expect(listings.find((l) => l.floorplanName === "Large 1BR + Den - Unit 02")).toMatchObject({
-      beds: 1,
-      planType: "1 Bed + Den",
-    });
-    expect(listings.filter((l) => l.planType !== undefined)).toHaveLength(1);
-    // "Contact for Pricing" plans are reported, not dropped.
-    expect(alsoListed.map((a) => [a.floorplanName, a.note, a.beds])).toEqual([
-      ["Medium Studio - Unit 05", "Contact for Pricing", 0],
-      ["Large Studio - Unit 13", "Contact for Pricing", 0],
+    // The plan once read as one "$3,150, available now" row: $3,150 is apartment
+    // 1210's rent, and 1210 is free from 30 Dec; the two free now cost more.
+    expect(listings.filter((l) => l.floorplanName === "Medium 1BR - Unit 10").map((l) => [l.unitNumber, l.price, l.availableNow])).toEqual([
+      ["1210", 3150, false],
+      ["2410", 3275, true],
+      ["2710", 3495, true],
     ]);
+    expect(listings.find((l) => l.unitNumber === "2410")!.url).toBe("https://stead220.com/floorplans/10");
+    // Within each plan the rent rises with the floor, as the site prices it.
+    const byPlan = new Map<string, UnitListing[]>();
+    for (const l of listings) byPlan.set(l.floorplanName, [...(byPlan.get(l.floorplanName) ?? []), l]);
+    for (const [plan, rows] of byPlan) {
+      const rents = [...rows].sort((a, b) => Number(a.unitNumber) - Number(b.unitNumber)).map((l) => l.price);
+      expect(rents, plan).toEqual([...rents].sort((a, b) => a - b));
+    }
+    // Apartment 701's plan keys its price list "701", not by floor 7: the site's
+    // own table then shows the plan's starting price, and so does the tracker.
+    expect(logs).toContain(
+      "apartment 701: the price list on “Large Studio - Unit 01”’s page has no rent for floor 7 — recorded at the plan’s starting price, as the site’s own table shows it",
+    );
+    // A one-bed with a den is labelled as the site labels it, on each of its apartments.
+    expect(listings.filter((l) => l.planType !== undefined).map((l) => [l.unitNumber, l.planType])).toEqual([
+      ["1302", "1 Bed + Den"],
+      ["1502", "1 Bed + Den"],
+      ["1902", "1 Bed + Den"],
+    ]);
+    // Neither of the site's dates dates a change of price.
+    expect(listings.every((l) => l.sourceUpdatedAt === undefined)).toBe(true);
+    // Plans that withhold their price and list no apartment are reported as plans, not dropped.
+    expect(alsoListed.map((a) => [a.unitNumber, a.floorplanName, a.note, a.beds, a.price])).toEqual([
+      [null, "Medium Studio - Unit 05", "Contact for pricing", 0, undefined],
+      [null, "Medium Studio - Unit 11", "Contact for pricing", 0, undefined],
+      [null, "Large Studio - Unit 13", "Contact for pricing", 0, undefined],
+    ]);
+    expect(notices).toEqual(["UP TO 8 WEEKS FREE on select apartments"]);
+    expect(logs.at(-1)).toBe("26 apartments priced from 13 plan pages, 3 listed without a rent or not available");
   });
 
-  it("records when the building last edited each price (its catalogue is hand-maintained)", async () => {
-    const { listings } = await run(stead220, "stead-220");
-    expect(listings.every((l) => typeof l.sourceUpdatedAt === "string")).toBe(true);
-    expect(listings.find((l) => l.unitNumber === "2802")!.sourceUpdatedAt).toBe("2026-07-09T21:40:11.000Z");
+  it("reads the list, then each plan with apartments to price on its own page, a second apart", async () => {
+    const r = await steadRun();
+    // Plans 05, 11 and 13 withhold their price and list no apartment: their pages are not asked for.
+    expect(r.requests).toEqual([
+      "https://stead220.com/floorplans",
+      ...["1", "2", "3", "4", "6", "7", "8", "9", "10", "12", "2802", "2803", "2809"].map((n) => `https://stead220.com/floorplans/${n}`),
+    ]);
+    expect(r.pauses).toEqual(Array.from({ length: 13 }, () => 1000));
+    expect(r.recorded).toEqual(r.requests);
+    // Each page asked for is in the capture under its own address, so a replay never serves another plan's page.
+    const page = parseSteadFloorplans(steadList(), "https://stead220.com/", STEAD_CAPTURED);
+    const matches = steadManifest().map((e) => e.match);
+    expect(page.rentPages.map((p) => p.url)).toEqual(r.requests.slice(1));
+    for (const p of page.rentPages) expect(matches, p.url).toContain(p.url);
   });
 
-  it("makes exactly one request (the plan pages carry no extra data)", async () => {
-    let requests = 0;
-    const base = makeFixtureFetch(join(ROOT, "scraper", "fixtures", "stead-220"));
-    const ctx: AdapterContext = {
-      fetch: (async (input: string | URL | Request) => {
-        requests++;
-        return base(input);
-      }) as typeof fetch,
-      log: () => {},
-      now: () => CAPTURED,
+  it("takes each apartment's move-in day as the site's own table shows it", () => {
+    const floors = [12, 14, 15, 16, 17, 18, 19, 20, 21];
+    const list = steadBlob([
+      steadPlan({
+        availability: [
+          apt("1210", 12, "on_date", "2026-12-30"), // a day to come
+          apt("1410", 14, "on_date", "2026-12-01"), // a day gone by: Now
+          apt("1510", 15, "on_date", "2026-12-12"), // today: Now
+          apt("1610", 16, "on_date", null), // no day: "Contact for availability"
+          apt("1710", 17, "on_date", "2026-02-31"), // no such day: the same
+          apt("1810", 18, "unknown"), // "Contact for availability"
+          apt("1910", 19, "now"),
+          apt("2010", 20, "not_marketed"), // "Not listed": left out
+          apt("2110", 21, "leased"), // a status the site's own code does not have
+        ],
+      }),
+    ]);
+    const rents = rentsFor("10", Object.fromEntries(floors.map((f) => [String(f), { monthlyRent: 3000 + f }])));
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rents);
+    expect(page.listings.map((l) => [l.unitNumber, l.price, l.availableDate, l.availableNow])).toEqual([
+      ["1210", 3012, "2026-12-30", false],
+      ["1410", 3014, "2026-12-12", true],
+      ["1510", 3015, "2026-12-12", true],
+      ["1610", 3016, null, undefined],
+      ["1710", 3017, null, undefined],
+      ["1810", 3018, null, undefined],
+      ["1910", 3019, "2026-12-12", true],
+    ]);
+    expectSaneListings(page.listings, "2026-12-12");
+    expect(page.notMarketed).toBe(1);
+    expect(page.alsoListed).toEqual([
+      expect.objectContaining({ unitNumber: "2110", price: 3021, availableDate: null, note: "The site marks it “leased”" }),
+    ]);
+    expect(page.remarks).toEqual(["apartment 2110 has a status this reader does not know (“leased”) — listed apart"]);
+    expect(page.rentPages).toEqual([{ key: "10", name: "Medium 1BR - Unit 10", url: "https://stead220.com/floorplans/10" }]);
+  });
+
+  it("prices an apartment as the site's table does: its floor's rent, else the plan's starting price", () => {
+    const list = steadBlob([
+      steadPlan({ startingPrice: 2500, priceDisplay: "$2,500", availability: [12, 13, 14, 15, 16, 17].map((f) => apt(`${f}10`, f)) }),
+    ]);
+    const rents = rentsFor("10", {
+      "12": { monthlyRent: 2600, parkingFee: 450, petFee: 50 }, // optional fees are not rent
+      // 13: no entry — the plan's starting price, as the site shows it
+      "14": { monthlyRent: null }, // the same
+      "15": { monthlyRent: 0 }, // "Contact for pricing" on the site
+      "16": { monthlyRent: "2700" }, // digits are a rent to the site
+      "17": { monthlyRent: 99999 }, // shown by the site, but no plausible monthly rent
+    });
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rents);
+    expect(page.listings.map((l) => [l.unitNumber, l.price])).toEqual([
+      ["1210", 2600],
+      ["1310", 2500],
+      ["1410", 2500],
+      ["1610", 2700],
+    ]);
+    expect(page.alsoListed.map((a) => [a.unitNumber, a.note, a.price])).toEqual([
+      ["1510", "Contact for pricing", undefined],
+      ["1710", "The rent shown for it ($99,999) is not a plausible monthly rent", undefined],
+    ]);
+    expect(page.remarks).toEqual([
+      "apartment 1310: the price list on “Medium 1BR - Unit 10”’s page has no rent for floor 13 — recorded at the plan’s starting price, as the site’s own table shows it",
+      "apartment 1410: the price list on “Medium 1BR - Unit 10”’s page has no rent for floor 14 — recorded at the plan’s starting price, as the site’s own table shows it",
+    ]);
+    expect([page.apartmentsToPrice, page.apartmentsPriced]).toEqual([6, 4]);
+    // Not yet read, or read without a price list: listed without a rent — never at the starting price.
+    const unread = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED);
+    expect(unread.listings).toEqual([]);
+    expect(new Set(unread.alsoListed.map((a) => a.note))).toEqual(new Set(["Its plan’s page was not read this run"]));
+    const empty = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rentsFor("10", {}));
+    expect(empty.listings).toEqual([]);
+    expect(new Set(empty.alsoListed.map((a) => a.note))).toEqual(new Set(["Its plan’s page published no rents this run"]));
+  });
+
+  it("reads a plan page's price list by floor, and says when the page has none or is another plan's", () => {
+    const page = (data: object) => `<script>window.__SSR_DATA__=${JSON.stringify(data)};</script>`;
+    const read = readPlanRents(page({ "units.pricing.10": { "12": { monthlyRent: 3150 }, "07": { monthlyRent: 2400 }, x: { monthlyRent: 1 } } }), "10");
+    expect("floors" in read && [...read.floors.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+      [7, 2400],
+      [12, 3150],
+    ]);
+    expect(readPlanRents(page({ "units.pricing.10": {} }), "10")).toEqual({ problem: "the page publishes an empty price list" });
+    expect(readPlanRents(page({ "units.pricing.10": null }), "10")).toEqual({ problem: "the page publishes an empty price list" });
+    expect(readPlanRents(page({ "units.list": [] }), "10")).toEqual({ problem: "the page carries no price list" });
+    expect(readPlanRents(page({ "units.pricing.1": { "7": { monthlyRent: 2575 } } }), "10")).toEqual({
+      problem: "the page served is plan 1’s, not plan 10’s",
+      fatal: true,
+    });
+    expect(readPlanRents("<html><body>no data</body></html>", "10")).toEqual({ problem: "the page carries no data blob", fatal: true });
+    // From the capture: plan 1's price list is keyed by its apartment ("701"), plan 10's by floor, a penthouse's by its floor.
+    const keysOf = (n: string) => {
+      const r = readPlanRents(steadPlanPage(n), n);
+      return "floors" in r ? [...r.floors.keys()] : r;
     };
-    await stead220.scrape(buildingById("stead-220"), ctx);
-    expect(requests).toBe(1);
+    expect(keysOf("1")).toEqual([701]);
+    expect(keysOf("10")).toEqual([12, 24, 27]);
+    expect(keysOf("2802")).toEqual([28]);
+  });
+
+  it("keeps an apartment listed under two plans once, and leaves out one with no readable number", () => {
+    const list = steadBlob([
+      steadPlan({ availability: [apt("2410", 24), apt("", 25)] }),
+      steadPlan({ id: 4, unitNumber: 4, unitName: "Medium 1BR - Unit 04", startingPrice: 3325, priceDisplay: "$3,325", availability: [apt("2410", 24), apt("2404", 24)] }),
+    ]);
+    const rents = new Map([...rentsFor("10", { "24": { monthlyRent: 3275 } }), ...rentsFor("4", { "24": { monthlyRent: 3355 } })]);
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rents);
+    expect(page.listings.map((l) => [l.unitNumber, l.floorplanName, l.price])).toEqual([
+      ["2410", "Medium 1BR - Unit 10", 3275],
+      ["2404", "Medium 1BR - Unit 04", 3355],
+    ]);
+    expect(page.remarks).toEqual([
+      "an apartment under “Medium 1BR - Unit 10” has no readable number — left out",
+      "apartment 2410 is listed under both “Medium 1BR - Unit 10” and “Medium 1BR - Unit 04” — kept under “Medium 1BR - Unit 10”",
+    ]);
+  });
+
+  it("withholds a price where the site does, and keeps plans it switched off on the record", () => {
+    const list = steadBlob([
+      // The data says "contact" (the site's own test), whatever number it still carries.
+      steadPlan({ id: 5, unitNumber: 5, unitName: "Medium Studio - Unit 05", bedrooms: "Studio", startingPrice: 2250, priceDisplay: "Contact for pricing", availability: [apt("905", 9)] }),
+      // No starting price, no apartment.
+      steadPlan({ id: 11, unitNumber: 11, unitName: "Medium Studio - Unit 11", bedrooms: "Studio", startingPrice: null, priceDisplay: null }),
+      // Switched off by the site: one row, as before, whatever it lists.
+      steadPlan({ id: 18, unitNumber: 2805, unitName: "PH Large 1BR - Unit 2805", startingPrice: 4150, priceDisplay: "$4,150", isActive: false, availability: [apt("2805", 28)] }),
+    ]);
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED);
+    expect(page.planCount).toBe(3);
+    expect(page.listings).toEqual([]);
+    expect(page.rentPages).toEqual([]);
+    expect(page.alsoListed.map((a) => [a.unitNumber, a.floorplanName, a.note, a.price, a.availableDate])).toEqual([
+      ["905", "Medium Studio - Unit 05", "Contact for pricing", undefined, "2026-12-12"],
+      [null, "Medium Studio - Unit 11", "No price published", undefined, null],
+      ["2805", "PH Large 1BR - Unit 2805", "Unavailable", 4150, null],
+    ]);
+  });
+
+  it("believes the card when it withholds a price or waitlists the plan", () => {
+    const card = (n: number, label: string, price: string): string =>
+      `<div class="floorplan-card"><a href="/floorplans/${n}" class="fp-card-cta-stretch"></a>
+       <span class="fp-availability-label">${label}</span><h3 class="fp-card-name">STUDIO</h3>
+       <p class="fp-card-meta">Medium · Unit 0${n} · 1 bath</p>${price}</div>`;
+    const studio = (n: number, startingPrice: number, availability: object[]) =>
+      steadPlan({ id: n, unitNumber: n, unitName: `Medium Studio - Unit 0${n}`, bedrooms: "Studio", startingPrice, priceDisplay: `$${startingPrice}`, availability });
+    const list =
+      steadBlob([studio(5, 2250, [apt("905", 9)]), studio(6, 2300, [apt("906", 9)]), studio(7, 2350, [])]) +
+      card(5, "Available now", '<p class="fp-card-price-contact">Contact for pricing</p>') +
+      card(6, "Join Waitlist", '<span class="fp-card-price-amount">$2,300</span>') +
+      card(7, "Contact for availability", '<span class="fp-card-price-amount">$2,350</span>');
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED);
+    expect(page.listings).toEqual([]);
+    expect(page.rentPages).toEqual([]);
+    expect(page.alsoListed.map((a) => [a.unitNumber, a.note, a.price])).toEqual([
+      ["905", "Contact for pricing", undefined],
+      ["906", "Join Waitlist", undefined],
+      // A priced plan that lists no apartment: the card's own words, and its price.
+      [null, "Contact for availability", 2350],
+    ]);
+    expect(page.remarks).toEqual([]);
+  });
+
+  it("says when the page judges availability as of another day", () => {
+    expect(parseSteadFloorplans(steadList(), "https://stead220.com/", STEAD_CAPTURED).remarks).toEqual([]);
+    expect(parseSteadFloorplans(steadList(), "https://stead220.com/", new Date("2026-12-13T15:00:00Z")).remarks).toEqual([
+      "the page judges availability as of 2026-12-12, not today (2026-12-13) — it may be an old copy",
+    ]);
+  });
+
+  it("lists a plan's apartments without a rent when its page publishes none, and says so on the building's page", async () => {
+    const plan10 = "https://stead220.com/floorplans/10";
+    const r = await steadRun({
+      serve: (url) => (url === plan10 ? htmlResponse(withBlob(steadPlanPage("10"), (d) => void (d["units.pricing.10"] = {}))) : undefined),
+    });
+    expect(r.listings).toHaveLength(23);
+    expect(r.alsoListed.filter((a) => a.floorplanName === "Medium 1BR - Unit 10").map((a) => [a.unitNumber, a.note, a.availableDate])).toEqual([
+      ["1210", "Its plan’s page published no rents this run", "2026-12-30"],
+      ["2410", "Its plan’s page published no rents this run", "2026-12-12"],
+      ["2710", "Its plan’s page published no rents this run", "2026-12-12"],
+    ]);
+    expect(r.gaps).toEqual([
+      "The page for Medium 1BR - Unit 10 published no rents this run, so its apartments are listed without one — the building has not necessarily stopped pricing them.",
+    ]);
+    expect(r.logs).toContain("the page for “Medium 1BR - Unit 10” gave no rents: the page publishes an empty price list");
+  });
+
+  it("fails the run when a plan page cannot be read, and records a refusal as one", async () => {
+    const plan1 = "https://stead220.com/floorplans/1";
+    const failure = (serve: (url: string) => Response | undefined): Promise<Error> =>
+      steadRun({ serve }).then(
+        () => {
+          throw new Error("expected the run to fail");
+        },
+        (e: unknown) => e as Error,
+      );
+    await expect(steadRun({ serve: (u) => (u === plan1 ? htmlResponse("Forbidden", 403) : undefined) })).rejects.toBeInstanceOf(SiteBlockedError);
+    const broken = await failure((u) => (u === plan1 ? htmlResponse("Internal Server Error", 500) : undefined));
+    expect(broken).not.toBeInstanceOf(SiteBlockedError);
+    expect(broken.message).toBe("failed to fetch https://stead220.com/floorplans/1 (HTTP 500)");
+    const offline = await failure((u) => {
+      if (u === plan1) throw new TypeError("fetch failed");
+      return undefined;
+    });
+    expect(offline.message).toBe("failed to fetch https://stead220.com/floorplans/1 (fetch failed)");
+    // Another plan's page in its place (a redirect, or a replay that lacks the page): never read as this plan's.
+    const swapped = await failure((u) => (u === "https://stead220.com/floorplans/10" ? htmlResponse(steadPlanPage("1")) : undefined));
+    expect(swapped.message).toBe("could not read the rents on https://stead220.com/floorplans/10: the page served is plan 1’s, not plan 10’s");
+    // No plan page with a price list at all: the pages have changed, not every rent.
+    const bare = `<html><body><script>window.__SSR_DATA__={"units.list":[]};</script>${"<p>plan</p>".repeat(3000)}</body></html>`;
+    const none = await failure((u) => (u.startsWith("https://stead220.com/floorplans/") ? htmlResponse(bare) : undefined));
+    expect(none.message).toBe(
+      "none of the 13 plan pages gave a rent for its apartments (the page carries no price list) — page structure may have changed",
+    );
+  });
+
+  it("does not go on to read more than 40 plan pages", async () => {
+    const plans = Array.from({ length: 41 }, (_, i) =>
+      steadPlan({ id: i + 1, unitNumber: i + 1, unitName: `Plan ${i + 1}`, availability: [apt(`${i + 1}01`, i + 1)] }),
+    );
+    const r = await steadRun({ list: steadBlob(plans) }).catch((e: unknown) => e as Error);
+    expect(r).toBeInstanceOf(Error);
+    expect((r as Error).message).toMatch(/has 41 floor plans with apartments to price, more than the 40 this reader reads/);
+  });
+
+  it("refuses a page without lists of apartments instead of reading plan rows from it", async () => {
+    // The site's form in August 2026 (and still on 15 Nov): plans with a starting price, no apartments.
+    await expect(run(stead220, "stead-220", "legacy-2026-09/stead-220")).rejects.toThrow(
+      "https://stead220.com/floorplans lists no apartments under its floor plans — page structure may have changed",
+    );
+    // Today's page with the lists taken out of its data blob.
+    const noLists = withBlob(steadList(), (d) => {
+      for (const p of d["units.list"] as Record<string, unknown>[]) delete p["availability"];
+    });
+    expect(parseSteadFloorplans(noLists, "https://stead220.com/", STEAD_CAPTURED)).toMatchObject({
+      planCount: 16,
+      listsApartments: false,
+      listings: [],
+      alsoListed: [],
+      rentPages: [],
+    });
+    await expect(steadRun({ list: noLists })).rejects.toThrow(/lists no apartments under its floor plans/);
+    // No data blob at all: the cards name no apartments.
+    const cardsOnly = steadList().replace("window.__SSR_DATA__=", "window.__NOPE__=");
+    expect(extractSsrData(cardsOnly)).toBeNull();
+    expect(parseSteadFloorplans(cardsOnly, "https://stead220.com/", STEAD_CAPTURED)).toMatchObject({
+      planCount: 16,
+      listsApartments: false,
+      listings: [],
+    });
+    expect(parseSteadFloorplans("<html></html>", "https://stead220.com/", STEAD_CAPTURED).planCount).toBe(0);
   });
 
   it("records an offer in the bar across the top of the page, and only logs a slogan there", async () => {
-    // 15 Nov 2026, as captured: the bar said "Now leasing in Fulton Market". Not an offer.
-    const captured = readFileSync(join(ROOT, "scraper/fixtures/stead-220/00-floorplans.html"), "utf8");
-    expect(announcementBar(captured)).toEqual({ offers: [], other: ["Now leasing in Fulton Market"] });
-    const quiet = await run(stead220, "stead-220");
-    expect(quiet.notices).toEqual([]);
-    expect(quiet.logs.join("\n")).toContain("the bar across the top of the page says “Now leasing in Fulton Market” — not an offer, so not recorded as a notice");
+    // 12 Dec 2026, as captured: the bar offers up to eight weeks free.
+    const captured = steadList();
+    expect(announcementBar(captured)).toEqual({ offers: ["UP TO 8 WEEKS FREE on select apartments"], other: [] });
+    expect((await steadRun()).notices).toEqual(["UP TO 8 WEEKS FREE on select apartments"]);
 
-    // 23 Nov 2026: the same bar, as the site wrote it that day.
-    const offer = captured.replace(
+    // 15 Nov 2026: the same bar read "Now leasing in Fulton Market". Not an offer.
+    const slogan = captured.replace(
+      '<span class="announce-bar__msg"><strong>UP TO 8 WEEKS FREE</strong> on select apartments</span>',
       '<span class="announce-bar__msg">Now leasing in Fulton Market</span>',
-      '<span class="announce-bar__msg"><strong>6 WEEKS FREE</strong> on select apartments</span>',
     );
-    expect(offer).not.toBe(captured);
-    expect(announcementBar(offer)).toEqual({ offers: ["6 WEEKS FREE on select apartments"], other: [] });
-    const page = parseSteadFloorplans(offer, "https://stead220.com/", CAPTURED);
-    expect(page.notices).toEqual(["6 WEEKS FREE on select apartments"]);
-    expect(page.listings).toHaveLength(13); // the plans themselves are read as before
-
-    // The adapter hands the offer to the run as a notice.
-    const notices: string[] = [];
-    await stead220.scrape(buildingById("stead-220"), {
-      fetch: (async () => new Response(offer, { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch,
-      log: () => {},
-      now: () => CAPTURED,
-      reportNotice: (n) => notices.push(n),
-    });
-    expect(notices).toEqual(["6 WEEKS FREE on select apartments"]);
+    expect(slogan).not.toBe(captured);
+    expect(announcementBar(slogan)).toEqual({ offers: [], other: ["Now leasing in Fulton Market"] });
+    const quiet = await steadRun({ list: slogan });
+    expect(quiet.notices).toEqual([]);
+    expect(quiet.listings).toHaveLength(26); // the apartments are read as before
+    expect(quiet.logs.join("\n")).toContain("the bar across the top of the page says “Now leasing in Fulton Market” — not an offer, so not recorded as a notice");
 
     // What is recorded, and what is only logged. The rule leans towards
     // recording: whatever the bar says is a notice unless it is only an invitation.
@@ -2588,139 +2949,11 @@ describe("stead220 adapter (captured 2026-11-15)", () => {
     expect(announcementBar("<html><body>no bar here</body></html>")).toEqual({ offers: [], other: [] });
   });
 
-  it("falls back to card markup when the embedded data is missing, and vice versa", () => {
-    const html = readFileSync(join(ROOT, "scraper/fixtures/stead-220/00-floorplans.html"), "utf8");
-    expect(extractSsrData(html)).not.toBeNull();
-    const cardsOnly = html.replace("window.__SSR_DATA__=", "window.__NOPE__=");
-    expect(extractSsrData(cardsOnly)).toBeNull();
-    const a = parseSteadFloorplans(cardsOnly, "https://stead220.com/", CAPTURED);
-    expect(a.listings).toHaveLength(13);
-    expect(a.alsoListed).toHaveLength(2);
-    expect(a.listings.every((l) => l.sourceUpdatedAt === undefined)).toBe(true);
-    const full = parseSteadFloorplans(html, "https://stead220.com/", CAPTURED);
-    expect(a.listings.map((l) => [l.floorplanName, l.price, l.beds])).toEqual(
-      full.listings.map((l) => [l.floorplanName, l.price, l.beds]),
-    );
-    expect(parseSteadFloorplans("<html></html>", "https://stead220.com/", CAPTURED).planCount).toBe(0);
-  });
-
-  it("keeps a plan the site has switched off on the record as unavailable", () => {
-    const html = `<script>window.__SSR_DATA__=${JSON.stringify({
-      "units.list": [
-        { id: 1, unitNumber: 1, unitName: "Large Studio - Unit 01", bedrooms: "Studio", bathrooms: 1, startingPrice: 2475, priceDisplay: "$2,475", isActive: true, updatedAt: "2026-09-17T20:57:40.000Z" },
-        { id: 18, unitNumber: 2805, unitName: "PH Large 1BR - Unit 2805", bedrooms: "1 Bed", bathrooms: 1, startingPrice: 4150, priceDisplay: "$4,150", isPenthouse: true, isActive: false, updatedAt: "2026-05-29T23:10:50.000Z" },
-      ],
-    })};</script>`;
-    const page = parseSteadFloorplans(html, "https://stead220.com/", CAPTURED);
-    expect(page.planCount).toBe(2);
-    expect(page.listings.map((l) => l.floorplanName)).toEqual(["Large Studio - Unit 01"]);
-    expect(page.alsoListed).toEqual([
-      expect.objectContaining({ unitNumber: "2805", beds: 1, price: 4150, note: "Unavailable" }),
-    ]);
-  });
-
-  it("reads the first dollar amount of a card price, never the digits run together", () => {
-    const card = (price: string): string =>
-      `<div class="floorplan-card"><div aria-label="Large Studio - Unit 01 preview gallery"></div>
-       <span class="fp-availability-label">Available Now</span><h3 class="fp-card-name">STUDIO</h3>
-       <p class="fp-card-meta">LARGE · UNIT 01 · 1 BATH</p>${price}<a href="/floorplans/1">View</a></div>`;
-    const priceOf = (price: string) =>
-      parseSteadFloorplans(card(price), "https://stead220.com/", CAPTURED).listings[0]?.price;
-    expect(priceOf('<span class="fp-card-price-amount">$2,475</span>')).toBe(2475);
-    expect(priceOf('<span class="fp-card-price-amount">$2,475 - $2,700</span>')).toBe(2475);
-    expect(priceOf('<span class="fp-card-price-amount">$2,475.50</span>')).toBe(2475);
-    const unpriced = parseSteadFloorplans(
-      card('<p class="fp-card-price-contact">Contact for Pricing</p>'),
-      "https://stead220.com/",
-      CAPTURED,
-    );
-    expect(unpriced.listings).toEqual([]);
-    expect(unpriced.alsoListed).toEqual([expect.objectContaining({ note: "Contact for Pricing", beds: 0 })]);
-  });
-
-  it("reports waitlist plans as not available instead of listing them", () => {
-    const html = `<div class="floorplan-card"><div class="fp-card-carousel" aria-label="Large Studio - Unit 01 preview gallery"></div>
-      <span class="fp-availability-label">Join Waitlist</span><h3 class="fp-card-name">STUDIO</h3>
-      <p class="fp-card-meta">LARGE · UNIT 01 · 1 BATH</p><span class="fp-card-price-amount">$2,475</span>
-      <a href="/floorplans/1">View</a></div>`;
-    const page = parseSteadFloorplans(html, "https://stead220.com/", CAPTURED);
-    expect(page.listings).toEqual([]);
-    expect(page.alsoListed).toEqual([
-      expect.objectContaining({ floorplanName: "Large Studio - Unit 01", note: "Join Waitlist", price: 2475 }),
-    ]);
-  });
-});
-
-describe("stead220 adapter (plan identity survives front-end tweaks)", () => {
-  const real = (): string => readFileSync(join(ROOT, "scraper/fixtures/stead-220/00-floorplans.html"), "utf8");
-  const keys = (html: string): string[] =>
-    parseSteadFloorplans(html, "https://stead220.com/", CAPTURED).listings.map(
-      (l) => `${l.unitNumber ?? ""}|${l.floorplanName}|${l.beds}|${l.price}`,
-    );
-
-  it("takes plan names from the page's data, whatever the cards' first labelled element is", () => {
-    const html = real();
-    const want = keys(html);
-    expect(want).toHaveLength(13);
-    // (a) the card's stretch link gets the label its carousel link has.
-    const a = html.replaceAll('class="fp-card-cta-stretch"', 'aria-label="View this plan" class="fp-card-cta-stretch"');
-    expect(a).not.toBe(html);
-    expect(keys(a)).toEqual(want);
-    // (b) a favourites button becomes the first element of every card.
-    const b = html.replaceAll('<div class="fp-card-media">', '<button aria-label="Save to favorites"></button><div class="fp-card-media">');
-    expect(b).not.toBe(html);
-    expect(keys(b)).toEqual(want);
-    // (c) the meta line says "RESIDENCE 01" instead of "UNIT 01": cards still join their records by link.
-    const c = html.replace(/· UNIT (\d+) ·/g, "· RESIDENCE $1 ·");
-    expect(c).not.toBe(html);
-    const page = parseSteadFloorplans(c, "https://stead220.com/", CAPTURED);
-    expect(keys(c)).toEqual(want);
-    expect(page.alsoListed).toHaveLength(2);
-    expect(page.remarks).toEqual([]);
-    // Penthouses are still single units with their availability label.
-    expect(page.listings.filter((l) => l.unitNumber !== null).map((l) => [l.unitNumber, l.availableNow])).toEqual([
-      ["2802", true],
-      ["2803", true],
-      ["2809", true],
-    ]);
-  });
-
-  it("reads names from the cards themselves when the page carries no data blob", () => {
-    const cardsOnly = real().replace("window.__SSR_DATA__=", "window.__NOPE__=");
-    const b = cardsOnly.replaceAll('<div class="fp-card-media">', '<button aria-label="Save to favorites"></button><div class="fp-card-media">');
-    expect(keys(b)).toEqual(keys(real()));
-  });
-
-  it("reports a card that matches no data record instead of listing a plan twice", () => {
-    const html = real().replace('href="/floorplans/1" class="fp-card-cta-stretch"', 'href="/floorplans/99" class="fp-card-cta-stretch"');
-    const page = parseSteadFloorplans(html, "https://stead220.com/", CAPTURED);
-    expect(page.listings).toHaveLength(13);
-    expect(page.planCount).toBe(15);
-    expect(page.remarks.join("\n")).toMatch(/1 floor-plan card\(s\) match no record in the page's data \(99\)/);
-  });
-
-  it("believes the card when it withholds a price the data record still carries", () => {
-    const html = `<script>window.__SSR_DATA__=${JSON.stringify({
-      "units.list": [
-        { id: 5, unitNumber: 5, unitName: "Medium Studio - Unit 05", bedrooms: "Studio", bathrooms: 1, startingPrice: 2250, priceDisplay: "$2,250", isActive: true },
-      ],
-    })};</script>
-    <div class="floorplan-card"><a href="/floorplans/5" class="fp-card-cta-stretch"></a>
-      <span class="fp-availability-label">Available Now</span><h3 class="fp-card-name">STUDIO</h3>
-      <p class="fp-card-meta">MEDIUM · UNIT 05 · 1 BATH</p><p class="fp-card-price-contact">Contact for Pricing</p></div>`;
-    const page = parseSteadFloorplans(html, "https://stead220.com/", CAPTURED);
-    expect(page.listings).toEqual([]);
-    expect(page.alsoListed).toEqual([
-      expect.objectContaining({ floorplanName: "Medium Studio - Unit 05", beds: 0, note: "Contact for Pricing" }),
-    ]);
-    expect(page.alsoListed[0]!.price).toBeUndefined();
-  });
-
   it("records a bot-protection page as a refusal", async () => {
     const serve = (body: string, status: number): AdapterContext => ({
-      fetch: async () => new Response(body, { status, headers: { "content-type": "text/html" } }),
+      fetch: async () => htmlResponse(body, status),
       log: () => {},
-      now: () => CAPTURED,
+      now: () => STEAD_CAPTURED,
     });
     const b = buildingById("stead-220");
     await expect(stead220.scrape(b, serve("Forbidden", 403))).rejects.toBeInstanceOf(SiteBlockedError);
@@ -2733,15 +2966,38 @@ describe("stead220 adapter (plan identity survives front-end tweaks)", () => {
   });
 });
 
-describe("stead220 adapter (legacy Aug 2026 capture)", () => {
-  it("still parses the old floorplan cards", async () => {
-    const { listings } = await run(stead220, "stead-220", "legacy-2026-09/stead-220");
-    expect(listings.length).toBeGreaterThanOrEqual(10);
-    expect(listings.every((l) => l.unitNumber === null || /^\d{3,4}[A-Z]?$/i.test(l.unitNumber))).toBe(true);
-    expect(listings.some((l) => /unit\s*\d+/i.test(l.floorplanName))).toBe(true);
-    const studio = listings.find((l) => l.beds === 0);
-    expect(studio).toBeDefined();
-    expect(studio!.price).toBeGreaterThanOrEqual(2000);
+describe("stead220 adapter (apartments survive front-end tweaks)", () => {
+  const keys = (r: Run): string[] => r.listings.map((l) => `${l.unitNumber}|${l.floorplanName}|${l.beds}|${l.price}|${l.availableDate}`);
+
+  it("takes plan names from the page's data, whatever the cards' first labelled element is", async () => {
+    const html = steadList();
+    const want = keys(await steadRun());
+    expect(want).toHaveLength(26);
+    // (a) the card's stretch link gets the label its carousel link has.
+    const a = html.replaceAll('class="fp-card-cta-stretch"', 'aria-label="View this plan" class="fp-card-cta-stretch"');
+    expect(a).not.toBe(html);
+    expect(keys(await steadRun({ list: a }))).toEqual(want);
+    // (b) a favourites button becomes the first element of every card.
+    const b = html.replaceAll('<div class="fp-card-media">', '<button aria-label="Save to favorites"></button><div class="fp-card-media">');
+    expect(b).not.toBe(html);
+    expect(keys(await steadRun({ list: b }))).toEqual(want);
+    // (c) the meta line says "Residence 01" instead of "Unit 01": cards still join their records by link.
+    const c = html.replace(/· Unit (\d+) ·/g, "· Residence $1 ·");
+    expect(c).not.toBe(html);
+    const rc = await steadRun({ list: c });
+    expect(keys(rc)).toEqual(want);
+    expect(rc.alsoListed).toHaveLength(3);
+    expect(rc.logs.filter((l) => l.includes("match no record"))).toEqual([]);
+  });
+
+  it("reports a card that matches no data record instead of listing a plan twice", async () => {
+    const list = steadList().replace('href="/floorplans/1" class="fp-card-cta-stretch"', 'href="/floorplans/99" class="fp-card-cta-stretch"');
+    expect(list).not.toBe(steadList());
+    const page = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED);
+    expect(page.planCount).toBe(16);
+    expect(page.remarks.join("\n")).toMatch(/1 floor-plan card\(s\) match no record in the page's data \(99\)/);
+    const r = await steadRun({ list });
+    expect(keys(r)).toEqual(keys(await steadRun()));
   });
 });
 
