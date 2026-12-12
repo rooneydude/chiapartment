@@ -2642,7 +2642,13 @@ describe("stead220 adapter (captured 2026-12-12)", () => {
     expect(page.alsoListed).toEqual([
       expect.objectContaining({ unitNumber: "2110", price: 3021, availableDate: null, note: "The site marks it “leased”" }),
     ]);
-    expect(page.remarks).toEqual(["apartment 2110 has a status this reader does not know (“leased”) — listed apart"]);
+    // The site's own form refuses "on_date" without a real day: a day that cannot be read is said, not only shown as none.
+    expect(page.undated).toEqual(["1610", "1710"]);
+    expect(page.remarks).toEqual([
+      "apartment 1610 is marked free from a given day, but the day (none given) cannot be read — listed with no move-in day, as the site shows it",
+      "apartment 1710 is marked free from a given day, but the day (“2026-02-31”) cannot be read — listed with no move-in day, as the site shows it",
+      "apartment 2110 has a status this reader does not know (“leased”) — listed apart",
+    ]);
     expect(page.rentPages).toEqual([{ key: "10", name: "Medium 1BR - Unit 10", url: "https://stead220.com/floorplans/10" }]);
   });
 
@@ -2673,14 +2679,14 @@ describe("stead220 adapter (captured 2026-12-12)", () => {
       "apartment 1310: the price list on “Medium 1BR - Unit 10”’s page has no rent for floor 13 — recorded at the plan’s starting price, as the site’s own table shows it",
       "apartment 1410: the price list on “Medium 1BR - Unit 10”’s page has no rent for floor 14 — recorded at the plan’s starting price, as the site’s own table shows it",
     ]);
-    expect([page.apartmentsToPrice, page.apartmentsPriced]).toEqual([6, 4]);
+    expect([page.apartmentsToPrice, page.apartmentsPriced, page.fellBack]).toEqual([6, 4, 2]);
     // Not yet read, or read without a price list: listed without a rent — never at the starting price.
     const unread = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED);
     expect(unread.listings).toEqual([]);
     expect(new Set(unread.alsoListed.map((a) => a.note))).toEqual(new Set(["Its plan’s page was not read this run"]));
     const empty = parseSteadFloorplans(list, "https://stead220.com/", STEAD_CAPTURED, rentsFor("10", {}));
     expect(empty.listings).toEqual([]);
-    expect(new Set(empty.alsoListed.map((a) => a.note))).toEqual(new Set(["Its plan’s page published no rents this run"]));
+    expect(new Set(empty.alsoListed.map((a) => a.note))).toEqual(new Set(["Its plan’s page gave no rent the tracker could read this run"]));
   });
 
   it("reads a plan page's price list by floor, and says when the page has none or is another plan's", () => {
@@ -2783,14 +2789,14 @@ describe("stead220 adapter (captured 2026-12-12)", () => {
     });
     expect(r.listings).toHaveLength(23);
     expect(r.alsoListed.filter((a) => a.floorplanName === "Medium 1BR - Unit 10").map((a) => [a.unitNumber, a.note, a.availableDate])).toEqual([
-      ["1210", "Its plan’s page published no rents this run", "2026-12-30"],
-      ["2410", "Its plan’s page published no rents this run", "2026-12-12"],
-      ["2710", "Its plan’s page published no rents this run", "2026-12-12"],
+      ["1210", "Its plan’s page gave no rent the tracker could read this run", "2026-12-30"],
+      ["2410", "Its plan’s page gave no rent the tracker could read this run", "2026-12-12"],
+      ["2710", "Its plan’s page gave no rent the tracker could read this run", "2026-12-12"],
     ]);
     expect(r.gaps).toEqual([
-      "The page for Medium 1BR - Unit 10 published no rents this run, so its apartments are listed without one — the building has not necessarily stopped pricing them.",
+      "The page for Medium 1BR - Unit 10 gave no rent the tracker could read this run (the page publishes an empty price list), so its apartments are listed without one — the building has not necessarily stopped pricing them.",
     ]);
-    expect(r.logs).toContain("the page for “Medium 1BR - Unit 10” gave no rents: the page publishes an empty price list");
+    expect(r.logs).toContain("the page for “Medium 1BR - Unit 10” gave no rent the tracker could read: the page publishes an empty price list");
   });
 
   it("fails the run when a plan page cannot be read, and records a refusal as one", async () => {
@@ -2998,6 +3004,164 @@ describe("stead220 adapter (apartments survive front-end tweaks)", () => {
     expect(page.remarks.join("\n")).toMatch(/1 floor-plan card\(s\) match no record in the page's data \(99\)/);
     const r = await steadRun({ list });
     expect(keys(r)).toEqual(keys(await steadRun()));
+  });
+});
+
+describe("stead220 adapter (a change in the site's data fails the run or is said, never read as news)", () => {
+  /** The run's error; the test fails if the run succeeds. */
+  const runError = (opts: Parameters<typeof steadRun>[0]): Promise<Error> =>
+    steadRun(opts).then(
+      () => {
+        throw new Error("expected the run to fail");
+      },
+      (e: unknown) => e as Error,
+    );
+  /** Today's list page with every apartment entry changed by `edit`, or replaced by what it returns. */
+  const everyApartment = (edit: (a: Record<string, unknown>) => unknown): string =>
+    withBlob(steadList(), (d) => {
+      for (const p of d["units.list"] as Record<string, unknown>[]) {
+        const list = p["availability"];
+        if (Array.isArray(list)) p["availability"] = list.map((a: Record<string, unknown>) => edit(a) ?? a);
+      }
+    });
+  /** Every plan page served with its data blob changed by `edit`. */
+  const everyPlanPage =
+    (edit: (data: Record<string, unknown>, key: string) => void) =>
+    (url: string): Response | undefined => {
+      const m = /^https:\/\/stead220\.com\/floorplans\/(\d+)$/.exec(url);
+      return m ? htmlResponse(withBlob(steadPlanPage(m[1]!), (d) => edit(d, m[1]!))) : undefined;
+    };
+  const LIST = "https://stead220.com/floorplans";
+
+  it("reads a floor written in plain digits as the site's own table does, and prices no apartment whose floor it cannot read", async () => {
+    const want = (await steadRun()).listings.map((l) => [l.unitNumber, l.price]);
+    // "12" finds floor 12 in the site's table just as 12 does: the same 26 rents.
+    const digits = await steadRun({ list: everyApartment((a) => void (a["floorLevel"] = String(a["floorLevel"]))) });
+    expect(digits.listings.map((l) => [l.unitNumber, l.price])).toEqual(want);
+    expect(digits.gaps).toEqual([]);
+    // One floor in a form the site's own lookup misses ("024"): that apartment gets no rent, and the page says why.
+    const one = await steadRun({ list: everyApartment((a) => void (a["apartmentNumber"] === "2410" && (a["floorLevel"] = "024"))) });
+    expect(one.listings).toHaveLength(25);
+    const row = one.alsoListed.find((a) => a.unitNumber === "2410")!;
+    expect([row.note, row.price, row.availableDate]).toEqual(["The tracker could not read its floor, which its rent depends on", undefined, "2026-12-12"]);
+    expect(one.gaps).toEqual(["The tracker could not read the floor of apartment 2410, which its rent depends on, so it is listed without one."]);
+    // No apartment's floor readable (the field renamed, say): the run fails before any plan page is asked for.
+    const asked: string[] = [];
+    const renamed = everyApartment((a) => {
+      a["floor"] = a["floorLevel"];
+      delete a["floorLevel"];
+    });
+    expect((await runError({ list: renamed, serve: (u) => void asked.push(u) })).message).toBe(
+      `${LIST} lists 26 apartments to price, none on a floor the tracker can read — page structure may have changed`,
+    );
+    expect(asked).toEqual([LIST]);
+  });
+
+  it("fails rather than price every apartment at its plan's starting price when the price lists change form", async () => {
+    // A list in which no floor gives a monthlyRent is no list this reader knows; one withholding a floor's rent (null) is.
+    const page = (pricing: unknown) => `<script>window.__SSR_DATA__=${JSON.stringify({ "units.pricing.10": pricing })};</script>`;
+    const unknownForm = { problem: "its price list gives no monthlyRent for any floor" };
+    expect(readPlanRents(page({ "12": { rent: 3150 } }), "10")).toEqual(unknownForm);
+    expect(readPlanRents(page({ "12": 3150 }), "10")).toEqual(unknownForm);
+    expect(readPlanRents(page({ "12": [3150] }), "10")).toEqual(unknownForm);
+    const known = readPlanRents(page({ "12": { monthlyRent: null }, "14": { rent: 3200 } }), "10");
+    expect("floors" in known && [...known.floors.entries()]).toEqual([
+      [12, null],
+      [14, undefined],
+    ]);
+    // monthlyRent renamed on every plan page: no page gives a rent, and the run fails.
+    const renamed = everyPlanPage((d, key) => {
+      for (const entry of Object.values(d[`units.pricing.${key}`] as Record<string, Record<string, unknown>>)) {
+        entry["rent"] = entry["monthlyRent"];
+        delete entry["monthlyRent"];
+      }
+    });
+    expect((await runError({ serve: renamed })).message).toBe(
+      "none of the 13 plan pages gave a rent for its apartments (its price list gives no monthlyRent for any floor) — page structure may have changed",
+    );
+    // …on plan 10's page alone: its apartments are listed without a rent, and the building's page says why.
+    const one = await steadRun({ serve: (u) => (u === "https://stead220.com/floorplans/10" ? renamed(u) : undefined) });
+    expect(one.listings).toHaveLength(23);
+    expect(one.alsoListed.filter((a) => a.floorplanName === "Medium 1BR - Unit 10").map((a) => [a.unitNumber, a.note])).toEqual([
+      ["1210", "Its plan’s page gave no rent the tracker could read this run"],
+      ["2410", "Its plan’s page gave no rent the tracker could read this run"],
+      ["2710", "Its plan’s page gave no rent the tracker could read this run"],
+    ]);
+    expect(one.gaps).toEqual([
+      "The page for Medium 1BR - Unit 10 gave no rent the tracker could read this run (its price list gives no monthlyRent for any floor), so its apartments are listed without one — the building has not necessarily stopped pricing them.",
+    ]);
+    // Every list keyed so that no apartment's floor is in it: each apartment would take its plan's starting price.
+    const rekeyed = everyPlanPage((d, key) => {
+      const list = d[`units.pricing.${key}`] as Record<string, unknown>;
+      d[`units.pricing.${key}`] = Object.fromEntries(Object.entries(list).map(([floor, entry]) => [String(Number(floor) + 1000), entry]));
+    });
+    expect((await runError({ serve: rekeyed })).message).toBe(
+      "the price lists on the plan pages give no rent for the floor of any of the 26 apartments, so each would take its plan’s starting price — page structure may have changed",
+    );
+  });
+
+  it("fails rather than record the building emptied, or most of it set apart, by a change in its lists of apartments", async () => {
+    // apartmentNumber renamed: the run fails on the list page, before any plan page is asked for.
+    const asked: string[] = [];
+    const unnamed = everyApartment((a) => {
+      a["number"] = a["apartmentNumber"];
+      delete a["apartmentNumber"];
+    });
+    const noNumbers = `${LIST} lists 26 apartments, none with a number the tracker can read — page structure may have changed`;
+    expect((await runError({ list: unnamed, serve: (u) => void asked.push(u) })).message).toBe(noNumbers);
+    expect(asked).toEqual([LIST]);
+    // The lists hold bare apartment numbers instead of records.
+    expect((await runError({ list: everyApartment((a) => a["apartmentNumber"]) })).message).toBe(noNumbers);
+    // The status left out, or "now" written another way.
+    expect((await runError({ list: everyApartment((a) => void delete a["status"]) })).message).toBe(
+      `${LIST} gives 26 of its 26 apartments a status this reader does not know (no status) — page structure may have changed`,
+    );
+    expect((await runError({ list: everyApartment((a) => void (a["status"] === "now" && (a["status"] = "available_now"))) })).message).toBe(
+      `${LIST} gives 25 of its 26 apartments a status this reader does not know (“available_now”) — page structure may have changed`,
+    );
+    // One apartment without a readable number: left out, and the building's page says so.
+    const one = await steadRun({ list: everyApartment((a) => void (a["apartmentNumber"] === "2410" && (a["apartmentNumber"] = "24/10"))) });
+    expect(one.listings.map((l) => l.unitNumber)).not.toContain("2410");
+    expect(one.listings).toHaveLength(25);
+    expect(one.gaps).toEqual([
+      "1 apartment the site lists has no number the tracker can read, so it is left out — the site may have changed how it lists apartments.",
+    ]);
+    // An apartment with no status at all is set apart under words that say so.
+    const quiet = await steadRun({ list: everyApartment((a) => void (a["apartmentNumber"] === "2410" && delete a["status"])) });
+    expect(quiet.alsoListed.find((a) => a.unitNumber === "2410")).toMatchObject({ note: "The site gives it no status", price: 3275 });
+    expect(quiet.logs).toContain("apartment 2410 has no status — listed apart");
+    // A building that lists no apartment at all is empty, not a changed page.
+    const empty = withBlob(steadList(), (d) => {
+      for (const p of d["units.list"] as Record<string, unknown>[]) p["availability"] = [];
+    });
+    const none = await steadRun({ list: empty });
+    expect([none.listings.length, none.alsoListed.length, none.gaps]).toEqual([0, 16, []]);
+  });
+
+  it("says on the building's page when it cannot read the day an apartment is free from", async () => {
+    const gap = "Apartment 1210 is marked free from a given day, but the tracker cannot read the day the site gives, so it is listed with no move-in day.";
+    // The day written as a timestamp: the site's own table shows "Contact for availability" for it, and so does the tracker.
+    const stamped = await steadRun({
+      list: everyApartment((a) => void (a["status"] === "on_date" && (a["availableOn"] = `${String(a["availableOn"])}T00:00:00.000Z`))),
+    });
+    expect(stamped.listings).toHaveLength(26);
+    expect(stamped.listings.find((l) => l.unitNumber === "1210")).toMatchObject({ price: 3150, availableDate: null });
+    expect(stamped.gaps).toEqual([gap]);
+    // The field renamed: the same.
+    const renamed = everyApartment((a) => {
+      a["availableFrom"] = a["availableOn"];
+      delete a["availableOn"];
+    });
+    expect((await steadRun({ list: renamed })).gaps).toEqual([gap]);
+    // Several are named together.
+    const list = steadBlob([
+      steadPlan({ availability: [apt("1210", 12, "on_date", "soon"), apt("2410", 24, "on_date", null), apt("2710", 27, "on_date", "2026-13-01")] }),
+    ]);
+    expect((await steadRun({ list })).gaps).toEqual([
+      "Apartments 1210, 2410 and 2710 are marked free from given days, but the tracker cannot read the days the site gives, so they are listed with no move-in day.",
+    ]);
+    // As captured: nothing to say.
+    expect((await steadRun()).gaps).toEqual([]);
   });
 });
 

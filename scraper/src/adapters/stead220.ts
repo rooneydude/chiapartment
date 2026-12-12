@@ -55,6 +55,18 @@ import type { Adapter } from "./types";
  *     is refused, not read plan by plan: a plan row and an apartment are
  *     different things, and mixing them would make every apartment look new
  *     and every plan look gone.
+ *
+ * Data in a form this reader does not know fails the run rather than being
+ * read as news (a building emptied, apartments set apart, every rent cut to
+ * its plan's starting price): lists in which no apartment has a number it
+ * can read, or most have a status it does not know, or no apartment to price
+ * is on a floor it can read (`listsProblem`); price lists in which no floor
+ * gives a monthlyRent (that plan's apartments are listed without a rent, and
+ * the run fails when no plan page gives one); and price lists in which no
+ * apartment's floor has an entry, two apartments or more. What touches only
+ * some apartments is said on the building's page instead: an apartment with
+ * no readable number (left out), floor (no rent) or day it is free from (no
+ * move-in day).
  */
 
 /** One apartment a plan lists, as the site gives it. */
@@ -134,22 +146,31 @@ function isSiteDay(day: string): boolean {
   return isIsoDay(day) && day >= "2000-01-01" && day <= "2199-12-31";
 }
 
+/**
+ * An apartment's floor as the site's own table finds its rent by it
+ * (`Y[floorLevel]`, where Y's keys are whole numbers): a whole number, or one
+ * written in plain digits ("12", never "012" or " 12", which the site's
+ * lookup misses). The site's own form takes 1 to 200.
+ */
+function floorOf(raw: unknown): number | null {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^[1-9]\d{0,2}$/.test(raw) ? Number(raw) : Number.NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : null;
+}
+
 function apartmentsOf(raw: unknown): Apartment[] | null {
   if (!Array.isArray(raw)) return null;
-  return raw.flatMap((entry): Apartment[] => {
-    if (entry === null || typeof entry !== "object") return [];
-    const r = entry as Record<string, unknown>;
+  // Every entry is kept, even one that is no record at all: it is counted as
+  // an apartment without a readable number, never dropped unseen.
+  return raw.map((entry): Apartment => {
+    const r = entry !== null && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : {};
     const n = r["apartmentNumber"];
     const number = typeof n === "string" || typeof n === "number" ? String(n).trim().toUpperCase() : "";
-    const floor = r["floorLevel"];
-    return [
-      {
-        number: /^[A-Z0-9-]{1,12}$/.test(number) ? number : null,
-        floor: typeof floor === "number" && Number.isInteger(floor) && floor >= 1 && floor <= 200 ? floor : null,
-        status: typeof r["status"] === "string" ? r["status"].trim() : "",
-        availableOn: typeof r["availableOn"] === "string" ? r["availableOn"].trim() : null,
-      },
-    ];
+    return {
+      number: /^[A-Z0-9-]{1,12}$/.test(number) ? number : null,
+      floor: floorOf(r["floorLevel"]),
+      status: typeof r["status"] === "string" ? r["status"].trim() : "",
+      availableOn: typeof r["availableOn"] === "string" ? r["availableOn"].trim() : null,
+    };
   });
 }
 
@@ -251,15 +272,23 @@ export function readPlanRents(html: string, key: string): PlanRents {
   }
   // The site's table reads the list as {floor: {monthlyRent}}, floors by parseInt; a later entry for a floor wins.
   const floors = new Map<number, unknown>();
+  let inKnownForm = false;
   if (pricing !== null && typeof pricing === "object" && !Array.isArray(pricing)) {
     for (const [floor, entry] of Object.entries(pricing as Record<string, unknown>)) {
       const level = Number.parseInt(floor, 10);
       if (Number.isNaN(level)) continue;
-      floors.set(level, entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>)["monthlyRent"] : undefined);
+      const record = entry !== null && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+      if (record !== null && "monthlyRent" in record) inKnownForm = true;
+      floors.set(level, record?.["monthlyRent"]);
     }
   }
   // An empty list: the site fills its table from built-in placeholder figures, which are no one's rent.
-  return floors.size > 0 ? { floors } : { problem: "the page publishes an empty price list" };
+  if (floors.size === 0) return { problem: "the page publishes an empty price list" };
+  // A list in which no floor gives a monthlyRent is in a form this reader does
+  // not know. Read as it is, every apartment would take its plan's "starting
+  // from" price, though the site's own table may well show each floor's rent.
+  if (!inKnownForm) return { problem: "its price list gives no monthlyRent for any floor" };
+  return { floors };
 }
 
 /** A rent as the site's own `m()` takes it: a positive number, or digits; else none. */
@@ -292,8 +321,22 @@ export interface SteadPage {
   /** Apartments that need a rent from their plan's page, and how many got one. */
   apartmentsToPrice: number;
   apartmentsPriced: number;
+  /** Of those priced, how many took their plan's starting price: their floor has no rent in the price list. */
+  fellBack: number;
   /** Apartments the site marks "not listed" (not_marketed): left out, as the site leaves them out. */
   notMarketed: number;
+  /** Entries in the plans' lists of apartments (those not marked "not listed"), whatever they hold. */
+  apartmentEntries: number;
+  /** Of those, how many have no number the tracker can read: left out. */
+  unnumbered: number;
+  /** Apartments with a readable number, read for their status. */
+  apartmentsRead: number;
+  /** Of those, the ones with a status this reader does not know: listed apart. */
+  unknownStatus: { number: string; status: string }[];
+  /** Apartments to price whose floor cannot be read, so neither can their rent: listed without one. */
+  floorless: string[];
+  /** Apartments marked free from a given day that cannot be read: listed with no move-in day. */
+  undated: string[];
   /** The building's current leasing offer(s), from the bar across the top of the page. */
   notices: string[];
   /** What that bar says when it is not an offer ("Now leasing in Fulton Market"): logged, not recorded. */
@@ -302,7 +345,10 @@ export interface SteadPage {
   remarks: string[];
 }
 
-type MoveIn = { kind: "listed"; date: string | null; now: boolean } | { kind: "not-marketed" } | { kind: "status"; status: string };
+type MoveIn =
+  | { kind: "listed"; date: string | null; now: boolean; unreadDay?: true }
+  | { kind: "not-marketed" }
+  | { kind: "status"; status: string };
 
 /** What the site shows for an apartment's status (its own `p()`), as a move-in day. */
 function moveInOf(a: Apartment, today: string): MoveIn {
@@ -317,7 +363,10 @@ function moveInOf(a: Apartment, today: string): MoveIn {
           ? { kind: "listed", date: today, now: true }
           : { kind: "listed", date: a.availableOn, now: false };
       }
-      return { kind: "listed", date: null, now: false }; // "Contact for availability"
+      // "Contact for availability", as the site shows it. Its own form refuses
+      // this status without a real day, so the day is in a form this reader
+      // does not know: said on the building's page, not only shown as no day.
+      return { kind: "listed", date: null, now: false, unreadDay: true };
     case "unknown":
       return { kind: "listed", date: null, now: false }; // "Contact for availability"
     default:
@@ -364,7 +413,14 @@ export function parseSteadFloorplans(
     rentPages: [],
     apartmentsToPrice: 0,
     apartmentsPriced: 0,
+    fellBack: 0,
     notMarketed: 0,
+    apartmentEntries: 0,
+    unnumbered: 0,
+    apartmentsRead: 0,
+    unknownStatus: [],
+    floorless: [],
+    undated: [],
     notices: bar.offers,
     announcements: bar.other,
     remarks,
@@ -438,7 +494,9 @@ export function parseSteadFloorplans(
     const planRents = needsRents ? rents.get(s.key) : undefined;
     let toPrice = 0;
     for (const a of shown) {
+      page.apartmentEntries++;
       if (a.number === null) {
+        page.unnumbered++;
         remarks.push(`an apartment under “${name}” has no readable number — left out`);
         continue;
       }
@@ -450,14 +508,19 @@ export function parseSteadFloorplans(
       placed.set(a.number, name);
       const move = moveInOf(a, today);
       if (move.kind === "not-marketed") continue; // filtered above
+      page.apartmentsRead++;
 
       // The rent the plan page's table shows for it: its floor's entry in the
       // price list, else the plan's starting price (the site's
-      // `m(Y[floorLevel] ?? startingPrice)`), when that page was read.
+      // `m(Y[floorLevel] ?? startingPrice)`), when that page was read. An
+      // apartment whose floor cannot be read gets no rent at all: the site's
+      // own form requires a floor, so that is a change of form, not a floor
+      // the price list happens to lack.
       const floors = planRents && "floors" in planRents ? planRents.floors : null;
+      const priceable = floors !== null && a.floor !== null;
       const given = floors !== null && a.floor !== null ? floors.get(a.floor) : undefined;
-      const fallsBack = floors !== null && (given === undefined || given === null);
-      const shown = floors !== null ? siteRent(fallsBack ? price : given) : null;
+      const fallsBack = priceable && (given === undefined || given === null);
+      const shown = priceable ? siteRent(fallsBack ? price : given) : null;
       const rent = sanePrice(shown);
       const row = {
         unitNumber: a.number,
@@ -469,12 +532,31 @@ export function parseSteadFloorplans(
         url,
       };
       if (move.kind === "status") {
-        remarks.push(`apartment ${a.number} has a status this reader does not know (“${move.status}”) — listed apart`);
-        page.alsoListed.push({ ...row, ...(rent !== null ? { price: rent } : {}), note: `The site marks it “${move.status}”` });
+        page.unknownStatus.push({ number: a.number, status: move.status });
+        remarks.push(
+          `apartment ${a.number} has ${move.status === "" ? "no status" : `a status this reader does not know (“${move.status}”)`} — listed apart`,
+        );
+        page.alsoListed.push({
+          ...row,
+          ...(rent !== null ? { price: rent } : {}),
+          note: move.status === "" ? "The site gives it no status" : `The site marks it “${move.status}”`,
+        });
         continue;
+      }
+      if (move.unreadDay) {
+        page.undated.push(a.number);
+        remarks.push(
+          `apartment ${a.number} is marked free from a given day, but the day (${a.availableOn === null ? "none given" : `“${a.availableOn.slice(0, 40)}”`}) cannot be read — listed with no move-in day, as the site shows it`,
+        );
       }
       if (!needsRents) {
         page.alsoListed.push({ ...row, note: planWhy! });
+        continue;
+      }
+      if (a.floor === null) {
+        page.floorless.push(a.number);
+        remarks.push(`apartment ${a.number} under “${name}” has no floor the tracker can read — listed without a rent`);
+        page.alsoListed.push({ ...row, note: "The tracker could not read its floor, which its rent depends on" });
         continue;
       }
       toPrice++;
@@ -483,7 +565,7 @@ export function parseSteadFloorplans(
           planRents === undefined
             ? "Its plan’s page was not read this run"
             : floors === null
-              ? "Its plan’s page published no rents this run"
+              ? "Its plan’s page gave no rent the tracker could read this run"
               : shown === null
                 ? "Contact for pricing" // what the site's table shows for a rent that is no positive number
                 : `The rent shown for it (${usd(shown)}) is not a plausible monthly rent`;
@@ -491,8 +573,9 @@ export function parseSteadFloorplans(
         continue;
       }
       if (fallsBack) {
+        page.fellBack++;
         remarks.push(
-          `apartment ${a.number}: the price list on “${name}”’s page has no rent for ${a.floor === null ? "its floor" : `floor ${a.floor}`} — recorded at the plan’s starting price, as the site’s own table shows it`,
+          `apartment ${a.number}: the price list on “${name}”’s page has no rent for floor ${a.floor} — recorded at the plan’s starting price, as the site’s own table shows it`,
         );
       }
       page.apartmentsPriced++;
@@ -550,6 +633,34 @@ export function announcementBar(html: string): { offers: string[]; other: string
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** "1610", "1610 and 1710", "1610, 1710 and 1810"; past six, how many more. */
+function numbersInWords(numbers: readonly string[]): string {
+  const named = numbers.slice(0, 6);
+  const parts = numbers.length > named.length ? [...named, `${numbers.length - named.length} more`] : named;
+  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!}`;
+}
+
+/**
+ * Why the page's lists of apartments are not in the form this reader knows,
+ * if they are not. Read as they are, they would record a building with no
+ * apartments, or with most of them set apart, and the next good reading
+ * would announce them all as back.
+ */
+export function listsProblem(page: SteadPage): string | null {
+  if (page.apartmentEntries > 0 && page.unnumbered === page.apartmentEntries) {
+    return `lists ${page.apartmentEntries} apartment${page.apartmentEntries === 1 ? "" : "s"}, none with a number the tracker can read`;
+  }
+  const unknown = page.unknownStatus;
+  if (unknown.length >= 2 && unknown.length * 2 > page.apartmentsRead) {
+    const said = [...new Set(unknown.map((u) => (u.status === "" ? "no status" : `“${u.status}”`)))].slice(0, 3).join(", ");
+    return `gives ${unknown.length} of its ${page.apartmentsRead} apartments a status this reader does not know (${said})`;
+  }
+  if (page.floorless.length > 0 && page.apartmentsToPrice === 0) {
+    return `lists ${page.floorless.length} apartment${page.floorless.length === 1 ? "" : "s"} to price, none on a floor the tracker can read`;
+  }
+  return null;
+}
+
 export const stead220: Adapter = {
   // A new name for a new way of reading. Until 12 Dec 2026 this reader
   // recorded one "starting from" row per floor plan; it now records
@@ -578,6 +689,8 @@ export const stead220: Adapter = {
     if (!first.listsApartments) {
       throw new Error(`${listUrl} lists no apartments under its floor plans — page structure may have changed`);
     }
+    const broken = listsProblem(first);
+    if (broken !== null) throw new Error(`${listUrl} ${broken} — page structure may have changed`);
     if (first.rentPages.length > MAX_PLAN_PAGES) {
       throw new Error(
         `${listUrl} has ${first.rentPages.length} floor plans with apartments to price, more than the ${MAX_PLAN_PAGES} this reader reads — page structure may have changed`,
@@ -611,12 +724,42 @@ export const stead220: Adapter = {
         `none of the ${first.rentPages.length} plan pages gave a rent for its apartments${problem ? ` (${problem})` : ""} — page structure may have changed`,
       );
     }
+    // Every apartment at its plan's starting price: the price lists are no
+    // longer keyed the way this reader reads them, while the site's own
+    // table may well still show each floor's rent. One such apartment is an
+    // ordinary case (701 on 12 Dec 2026); all of them, two or more, is not.
+    if (page.apartmentsPriced >= 2 && page.fellBack === page.apartmentsPriced) {
+      throw new Error(
+        `the price lists on the plan pages give no rent for the floor of any of the ${page.apartmentsPriced} apartments, so each would take its plan’s starting price — page structure may have changed`,
+      );
+    }
     for (const plan of first.rentPages) {
       const read = rents.get(plan.key);
       if (read === undefined || !("problem" in read)) continue;
-      ctx.log(`the page for “${plan.name}” gave no rents: ${read.problem}`);
+      ctx.log(`the page for “${plan.name}” gave no rent the tracker could read: ${read.problem}`);
       ctx.reportGap?.(
-        `The page for ${plan.name} published no rents this run, so its apartments are listed without one — the building has not necessarily stopped pricing them.`,
+        `The page for ${plan.name} gave no rent the tracker could read this run (${read.problem}), so its apartments are listed without one — the building has not necessarily stopped pricing them.`,
+      );
+    }
+    if (page.unnumbered > 0) {
+      ctx.reportGap?.(
+        page.unnumbered === 1
+          ? "1 apartment the site lists has no number the tracker can read, so it is left out — the site may have changed how it lists apartments."
+          : `${page.unnumbered} apartments the site lists have no number the tracker can read, so they are left out — the site may have changed how it lists apartments.`,
+      );
+    }
+    if (page.floorless.length > 0) {
+      ctx.reportGap?.(
+        page.floorless.length === 1
+          ? `The tracker could not read the floor of apartment ${page.floorless[0]!}, which its rent depends on, so it is listed without one.`
+          : `The tracker could not read the floors of apartments ${numbersInWords(page.floorless)}, which their rents depend on, so they are listed without one.`,
+      );
+    }
+    if (page.undated.length > 0) {
+      ctx.reportGap?.(
+        page.undated.length === 1
+          ? `Apartment ${page.undated[0]!} is marked free from a given day, but the tracker cannot read the day the site gives, so it is listed with no move-in day.`
+          : `Apartments ${numbersInWords(page.undated)} are marked free from given days, but the tracker cannot read the days the site gives, so they are listed with no move-in day.`,
       );
     }
     for (const remark of page.remarks) ctx.log(remark);
