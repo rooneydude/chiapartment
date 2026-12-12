@@ -298,8 +298,8 @@ Each SightMap run reads its feed's small print (the calculator, map and
 pricing disclaimers and any unit disclaimers; not its fees' own notes nor
 its pictures' captions), as a page shows it (not its comments, scripts,
 styles or struck-out text, though words a style hides are still read; and
-each paragraph as one, however its lines are wrapped), for every
-sentence with the claim's words in it: "lowest possible", or "least",
+each paragraph as one, however its lines are wrapped), for the first 20
+different sentences with the claim's words in them: "lowest possible", or "least",
 "minimum" or "cheapest possible", run together or set apart by spaces,
 hyphens, commas, brackets or quotation marks, with up to three words
 between, figures and signs among them ("lowest rent possible", "lowest
@@ -311,16 +311,18 @@ snapshot (`observed.lowestPossibleSentences`, and any it cut short in
 `observed.cutSentences`). Where one recorded is gone or
 another is new, the building's page, its card and `brief.json` carry a
 data warning that quotes every one and says what the dashboard says, and
-the run's summary lists it, for a person to check the site and bring
+the run's summary lists it (each sentence set as code, as it is written),
+for a person to check the site and bring
 `lowestPossibleSentences` (and `rentIsLowest`, if the claim has changed)
 into line. Sentences are compared word for word, whatever their case,
 spacing, quotation marks, closing stop (a sentence's own "…" among them)
 or figures (a date or an amount may change from day to day); one the run
 cut short matches one that starts with its words, and the warning quotes
-it as far as it was read, with "…" after it. So any rewording of a
-sentence with the claim's words, in its first 2,000 characters, raises
-the warning, whatever it means; a claim made in other words ("lowest
-available", "starting price") is not seen. The warning is worked out
+it as far as it was read, with "…" after it. So any rewording of one of
+the first 20 different sentences with the claim's words, in its first 2,000
+characters, raises the warning, whatever it means; a sentence after the
+20th, or a claim made in other words ("lowest available", "starting
+price"), is not seen. The warning is worked out
 against `buildings.json` each time the data is compiled, so it goes as
 soon as the two agree, whichever is brought into line.
 `scraper/src/adapters/smallPrint.ts` sets out how the small print is

@@ -150,6 +150,32 @@ describe("siteDisagreements", () => {
       `${start}it no longer says “${bare}”, and it now says “${sinclair}” ${saysItNot}`,
     ]);
   });
+
+  it("sets out each sentence it quotes as asked, with a stop after the last only where it has none of its own", () => {
+    // As the run's summary sets them out, each as code.
+    const angled = (sentence: string) => `<${sentence}>`;
+    const bare = "Rent shown is the lowest possible";
+    expect(siteDisagreements({ lowestPossibleSentences: [bare] }, { lowestPossibleSentences: [sinclair] }, angled)).toEqual([
+      `${start}it no longer says <${sinclair}>, and it now says <${bare}>. ${saysItNot}`,
+    ]);
+    expect(siteDisagreements({ lowestPossibleSentences: [sinclair, plans[0]!] }, undefined, angled)).toEqual([
+      `${start}it says <${sinclair}> and <${plans[0]}> ${saysItNot}`,
+    ]);
+    // The last sentence quoted decides, not the first: among those it says, and among those it no longer says.
+    expect(siteDisagreements({ lowestPossibleSentences: [sinclair, bare] }, undefined, angled)).toEqual([
+      `${start}it says <${sinclair}> and <${bare}>. ${saysItNot}`,
+    ]);
+    expect(siteDisagreements({ lowestPossibleSentences: [] }, { lowestPossibleSentences: [bare, sinclair] }, angled)).toEqual([
+      `${start}it no longer says <${bare}> and <${sinclair}> ${saysItNot}`,
+    ]);
+    // Its own stop may sit inside a quotation mark or a bracket, curly or straight.
+    for (const own of ["“the lowest possible.”", "‘the lowest possible.’", '"the lowest possible."', "(the lowest possible.)"]) {
+      const sentence = `Rent shown is ${own}`;
+      expect(siteDisagreements({ lowestPossibleSentences: [sentence] }, undefined, angled), own).toEqual([
+        `${start}it says <${sentence}> ${saysItNot}`,
+      ]);
+    }
+  });
 });
 
 describe("recordedSmallPrintProblems", () => {

@@ -363,29 +363,54 @@ describe("describeRun (the CI summary and health check)", () => {
       ],
     );
     expect(run.markdown).toContain("| a | ok | 1 listed |");
-    // As text: each "(" and ")" escaped, so nothing in a line is taken for a link.
+    // The tracker's words as text, each "(" and ")" escaped, so nothing in a line is taken for a link; the sentences it
+    // quotes as code.
     expect(run.markdown).toContain(
       "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n" +
         "- a: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
-        "it says “Rent shown is the lowest possible.” The dashboard does not say the site calls the rents it lists here the lowest possible \\(publishes.rentIsLowest is not set\\): " +
+        "it says “`Rent shown is the lowest possible.`” The dashboard does not say the site calls the rents it lists here the lowest possible \\(publishes.rentIsLowest is not set\\): " +
         "check the site, then bring the settings into line.\n" +
         "- b: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
-        "it no longer says “Rent shown is the lowest possible.” The dashboard says the site calls each rent it lists here the lowest possible for the apartment " +
+        "it no longer says “`Rent shown is the lowest possible.`” The dashboard says the site calls each rent it lists here the lowest possible for the apartment " +
         "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.\n",
     );
     expect(run.markdown).not.toContain("- c:");
     expect(run.markdown).not.toContain("- d:");
   });
 
-  it("quotes a site's own words in the summary as text: no link, picture, tag or table they make up works there", () => {
-    const said = "See [the terms](https://example.com/t) ![x](y) <img src=x> | a | *lowest* possible_rent #1 ~~gone~~ `code` {x} +1 \\ and\nmore.";
-    const run = describeRun(snap([{ buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } }]), [{ id: "a" }]);
-    const lines = run.markdown.split("\n").filter((line) => line.startsWith("- a: "));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(
-      "it says “See \\[the terms\\]\\(https://example.com/t\\) \\!\\[x\\]\\(y\\) \\<img src=x\\> \\| a \\| \\*lowest\\* possible\\_rent \\#1 " +
-        "\\~\\~gone\\~\\~ \\`code\\` \\{x\\} \\+1 \\\\ and more.”",
+  it("quotes the site's words and the config's in the summary as code: they show as written, and nothing in them works there", () => {
+    // A link, a picture, a tag, a table, emphasis, maths, an emoji, a web and an e-mail address, a mention, an entity
+    // and backticks: as text, each would work in the summary, or need escaping, and not all of them can be.
+    const said =
+      "See [the terms](https://example.com/t) ![x](y) <img src=x> | a | *lowest* possible_rent #1 ~~gone~~ {x} +1 \\ " +
+      "$1,500-$2,000 and $x$ :tada: www.example.com/terms leasing@example.com @someone &amp; ``` a `b` and \n more.";
+    const recorded = "Base Rent is the *lowest* possible: see www.example.com.";
+    const run = describeRun(snap([{ buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } }]), [
+      { id: "a", publishes: { rentIsLowest: true, lowestPossibleSentences: [recorded] } },
+    ]);
+    // Each in a code span whose fence is one backtick more than any run of them in it, each run of space in it, a line
+    // break among them, one space; the tracker's own words around them as text.
+    expect(run.markdown.split("\n").filter((line) => line.startsWith("- a: "))).toEqual([
+      "- a: The site's small print on the lowest possible rent is not what the tracker's settings record " +
+        "\\(buildings.json, publishes.lowestPossibleSentences\\): it no longer says “`" +
+        recorded +
+        "`”, and it now says “````" +
+        said.replace(/\s+/g, " ") +
+        "````” The dashboard says the site calls each rent it lists here the lowest possible for the apartment " +
+        "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.",
+    ]);
+    // Where one starts or ends with a backtick, a space keeps it apart from its fence (and Markdown takes it off).
+    const ticked = describeRun(
+      snap([
+        {
+          buildingId: "a",
+          ...ok([unit("101", 2000)]),
+          observed: { lowestPossibleSentences: ["`lowest possible` is shown", "Rent is the ``lowest`` possible `"] },
+        },
+      ]),
+      [{ id: "a" }],
     );
+    expect(ticked.markdown).toContain("it says “`` `lowest possible` is shown ``” and “``` Rent is the ``lowest`` possible ` ```”.");
   });
 
   it("reports a run in which nothing could be read", () => {

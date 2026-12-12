@@ -4,9 +4,13 @@ import { readSmallPrint, sameSentence, SENTENCES_KEPT, type SmallPrintReading } 
 /** What a run read of the facts buildings.json records under `publishes` (BuildingSnapshot.observed). */
 export type Observed = NonNullable<BuildingSnapshot["observed"]>;
 
+/** How a warning sets out a sentence it quotes (siteDisagreements): by default in quotation marks, as written. */
+export type Quote = (sentence: string) => string;
+const inQuotationMarks: Quote = (sentence) => `“${sentence}”`;
+
 /** Sentences quoted in a warning, every one, for a person to copy: “A”, “B” and “C”. */
-function quoted(sentences: readonly string[]): string {
-  const shown = sentences.map((s) => `“${s}”`);
+function quoted(sentences: readonly string[], quote: Quote = inQuotationMarks): string {
+  const shown = sentences.map((sentence) => quote(sentence));
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown.join("");
 }
 
@@ -35,9 +39,16 @@ function shown(reading: SmallPrintReading): string[] {
  * Worked out against the config of the moment wherever it is shown: the
  * building's page, its card and brief.json each time the data is compiled,
  * and the run's summary at the end of the run. So a warning goes as soon as
- * buildings.json is brought into line, without waiting for a scrape.
+ * buildings.json is brought into line, without waiting for a scrape. Each
+ * sentence is quoted as `quote` sets it out: in quotation marks, as
+ * written, but for the run's summary, which sets each as code (describeRun
+ * in ./run.ts).
  */
-export function siteDisagreements(observed: Observed | undefined, publishes: BuildingConfig["publishes"]): string[] {
+export function siteDisagreements(
+  observed: Observed | undefined,
+  publishes: BuildingConfig["publishes"],
+  quote: Quote = inQuotationMarks,
+): string[] {
   const read = observed?.lowestPossibleSentences;
   if (read === undefined) return [];
   const reading: SmallPrintReading = { sentences: read, cut: observed?.cutSentences ?? [] };
@@ -46,17 +57,18 @@ export function siteDisagreements(observed: Observed | undefined, publishes: Bui
   const added = shown(reading).filter((_, i) => !recorded.some((r) => sameSentence(read[i]!, r, reading.cut.includes(i))));
   if (gone.length === 0 && added.length === 0) return [];
   const changes = [
-    ...(gone.length > 0 ? [`it no longer says ${quoted(gone)}`] : []),
-    ...(added.length > 0 ? [`it ${gone.length > 0 ? "now " : ""}says ${quoted(added)}`] : []),
+    ...(gone.length > 0 ? [`it no longer says ${quoted(gone, quote)}`] : []),
+    ...(added.length > 0 ? [`it ${gone.length > 0 ? "now " : ""}says ${quoted(added, quote)}`] : []),
   ];
   const dashboard =
     publishes?.rentIsLowest === true
       ? "The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest)"
       : "The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set)";
   const said = changes.join(", and ");
-  // A quote that ends its sentence ends this one: no second stop after it, nor after a stop inside the quotation
-  // marks or brackets that close it.
-  const stop = /[.!?…]["')\]]*”$/.test(said) ? "" : ".";
+  // A quote that ends its sentence (the last one quoted) ends this one: no second stop after it, nor after a stop
+  // inside the quotation marks or brackets that close it.
+  const last = added.length > 0 ? added[added.length - 1]! : gone[gone.length - 1]!;
+  const stop = /[.!?…]["'”’)\]]*$/.test(last) ? "" : ".";
   return [
     `The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ${said}${stop} ${dashboard}: check the site, then bring the settings into line.`,
   ];
