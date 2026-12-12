@@ -46,6 +46,8 @@ describe("plainWords", () => {
   it("takes out tags, however long, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
     expect(plainWords("<p>Base <b>Rent</b></p><br/>shown")).toBe("Base Rent\nshown");
     expect(plainWords("<div class='x'>Rent</div><span>shown</span><!-- note -->")).toBe("Rent\nshown");
+    // A "/" straight after a tag's name, with more after it, is still part of the tag.
+    expect(plainWords('Rent <a/href="x">shown</a> <b//>note')).toBe("Rent shown note");
     expect(plainWords("the [lowest possible](https://example.com/terms) rent")).toBe("the lowest possible rent");
     expect(plainWords("![a pixel](https://example.com/p.png) Rent")).toBe("a pixel Rent");
     // A "<" that starts no tag stays, and so does markup written as entities: the page shows it as text.

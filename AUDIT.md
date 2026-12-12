@@ -1765,15 +1765,16 @@ in the browser:
     sentence by sentence, and takes the claim only where it is said of
     a rent, price or rate and not denied. The warning quotes the
     sentence it rests on, where one has the claim's words (not where a
-    site words the claim otherwise). It is held to 180 sentences. The
-    next check found it still misread claims and denials; it now leaves
-    what a sentence means to a person (see the next entry).
+    site words the claim otherwise). It was held to 180 sentences. The
+    next check found it still misread claims and denials. It now leaves
+    what a sentence means to a person (see the next entry), and the test
+    of 180 sentences went with the old reader.
   - The caveat now goes with The Sinclair's rent on a Cheapest tile's
     "regular … from" line, and into the title of its lease cell, which
     said only that the rent shown is for a 12-month lease. The titles
     on such rents share one wording; the lease cell, the card, the row
-    detail, the lease-start note and the phone alert each word it for
-    their place.
+    detail, the Cheapest tile's line, the lease-start note and the phone
+    alert each word it for their place.
   - The halo's outline join merged any two corners under 25 cm apart,
     two of one outline's among them: a narrow neck was cut, and a strip
     narrower than 25 cm lost. Where only a corner of a tower reached a
@@ -1832,9 +1833,9 @@ in the browser:
   against the code, the data and the captured feeds, and looked for new
   faults; for each part a second agent tried to refute every finding.
   Of 26 findings, all low, 25 held. The one refuted said this file's
-  "held to 180 sentences" was loose; it is exact. The commit message
+  "held to 180 sentences" was loose; it was exact. The commit message
   behind it (adc9820) is the loose one: of "the independent check's 140
-  sentences" it names, 20 are in no test.
+  sentences" it names, 20 were in no test of that reader.
 
   What changed.
 
@@ -1844,7 +1845,9 @@ in the browser:
     orders of the corners the ground fell back to the convex hull, and
     the halo reached up to 13.5 m from the building on one side instead
     of 5 m. The ground now tries a third join before the hull, at 25 cm
-    with each part's own corners that near taken as one. The band round
+    with each part's own corners that near taken as one. (The next check
+    found that this join dropped a fin or strip narrower than 25 cm, and
+    pinched shut a neck that narrow; see the next entry.) The band round
     the ground joined its strips by the same rule, so two corners a few
     millimetres apart (a chamfer) could leave it in two, or with a
     sliver of a hole drawn twice; it now takes a strip's own corners
@@ -1852,11 +1855,16 @@ in the browser:
     with two corners in a row under 1 cm apart, or a closing point a few
     millimetres off the first, and names the distance: such a corner
     threw the floor band and the parapet off by up to a metre, as an
-    exact repeat, refused since the round above, did. In the check's own
-    probes the ground is now never the hull in 400 random cases (13
-    before), the halo reaches at most 5.21 m (13.54 m before), and none
-    of 810 chamfered bands falls back or has a gap (161 and 16 before).
-    No tracked building's halo changed.
+    exact repeat, refused since the third check's round and named since
+    the round above, did. (1 cm was too close: `buildings.json` writes
+    seven decimals, and one unit of the seventh is 11 mm of latitude, so
+    a corner copied one unit north was accepted, and the floor band then
+    stood up to 1.8 m from the walls instead of 0.85 m. The next round
+    set 3 cm.) In the check's own probes the ground is now never the
+    hull in 400 random cases (13 before), the halo reaches at most
+    5.21 m (13.54 m before), and none of 810 chamfered bands falls back
+    or has a gap (161 and 16 before). No tracked building's halo
+    changed.
   - The floor tests. The test of a floor clicked twice at once waited
     between the clicks, so whether it caught the old fault depended on
     timing; it now double-clicks, and caught it in 4 runs of 4. The
@@ -1877,10 +1885,16 @@ in the browser:
     escapes Markdown and HTML in a quote (an entity-encoded link or
     image in the small print became a live one there). Its patterns are
     bounded: some shapes of feed text took seconds at 100,000 characters
-    or less, and now take under 40 ms. A sentence that points back
-    ("It is the lowest possible.") is quoted with the one before, the
-    Latin-1 names are decoded, and a quote is cut at a space, never
-    inside a character.
+    or less, and now take under 40 ms. (The bounds left in the words a
+    tag with over 1,000 characters after its name, or a name of over 31
+    letters. The next round dropped them: what keeps the patterns fast
+    is that no part of one runs past the mark that would end it, such as
+    the next "<" or ">".) A sentence that points back ("It is the lowest
+    possible.") is quoted with the one before, the Latin-1 names are
+    decoded, and a quote is cut at a space where there is one in its
+    last 40 characters, and otherwise inside a word, but never inside a
+    character. (The next round reads each sentence whole, up to 2,000
+    characters.)
   - The caveat. At a building whose site makes the claim and gives a
     lease table (none does today), a price from the table was titled as
     the rent the site calls the lowest possible. Its title now names the
@@ -1899,20 +1913,170 @@ in the browser:
   Checked. Typecheck, 697 unit tests, the build and 35 browser tests
   pass. Each fix's tests were run against copies of its code broken on
   purpose: the halo's on 27, the floor tests' on 3, the small print's
-  on 47 and the caveat's on 10. All but four failed a test. The four
-  change nothing the tests can see: the band's join at 2 mm instead of
-  5 mm, which no probe told apart; the ground check's grid starting at
-  its box's corner instead of half a metre in, which moves the grid but
-  not what it finds; and two of the small print's patterns put back as
-  they were, which only run slower, still within a second. Limits that
-  stay: a slot exactly as wide as a join's snap (to about 1e-12 m) can
-  still leave a sliver in the band, as before; a base whose neck,
-  narrower than 25 cm, has both corners within 25 cm of one tower
-  corner still falls back to the hull in 4 of 32 orders of the corners
-  (no tracked building has one); a bare web address in a quoted
-  sentence is still made a link in the run's summary by GitHub; and a
-  claim in other words ("lowest available", "starting price") is not
-  read as one, though the sentence it replaced is quoted as gone.
+  on 47 and the caveat's on 10. All but four failed a test. Of the four,
+  the band's join at 2 mm instead of 5 mm leaves no gap or fallback in
+  any probe, but moves the band 1 to 5 mm in 14 of the 400 random cases;
+  the ground check's grid starting at its box's corner instead of half a
+  metre in changes which strips under about 1 m deep it finds, either
+  way, but not the 2 m wing it promises to find; and two of the small
+  print's patterns as first drafted in this round run slower, still
+  within a second, and read some rare texts otherwise: the tag pattern
+  left in the words a tag with a "/" and more straight after its name,
+  and the link pattern took a "[" into a link's words. (This said at
+  first that the four change nothing the tests can see, and that the two
+  patterns were put back as they were, which only run slower. As they
+  were before this round, they fail a timing test and a content test.
+  Tests in the next round catch both drafts.) Limits that stay: a slot
+  exactly as wide as a join's snap (to about 1e-12 m) can still leave a
+  sliver in the band, as before; a base whose neck, narrower than 25 cm,
+  has both corners within 25 cm of one tower corner still falls back to
+  the hull in 4 of 32 orders of the corners (no tracked building has
+  one); and a claim in other words ("lowest available", "starting
+  price") is not read as one, though the sentence it replaced is quoted
+  as gone. (The next check found the neck limit wider: a neck narrower
+  than 25 cm anywhere on either part gave the hull wherever the parts
+  needed the third join, in 60 of 72 orders of one case. The next round
+  fixed that; the neck beside a tower corner still gives the hull in 4
+  of 32. This also said that GitHub still made a bare web address in a
+  quoted sentence a link in the run's summary; the next round quotes
+  each sentence as code.)
+
+- **12 Dec 2026 — a sixth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo and the
+  outlines; the small print; the caveat and the page on a phone; the
+  docs), checked it against the code, the data and the captured feeds,
+  and looked for new faults; for each part a second agent tried to
+  refute every finding. All 31 findings held, one only in part: of its
+  points on the warning's wording, the one that it speaks in the present
+  of a reading that may be days old was refuted, as the page shows the
+  reading's date beside it. One was filed as medium and judged low; the
+  rest are low. What they found in commit messages, which cannot be
+  changed, is put right here.
+
+  What changed.
+
+  - The outlines. `buildings.json` writes seven decimals, and one unit
+    of the seventh is 11 mm of latitude here but 8.3 mm of longitude, so
+    the 1 cm limit on a corner written again let through a corner copied
+    one unit north, and the floor band then stood up to 1.8 m from the
+    walls instead of 0.85 m. The limit is now 3 cm (the shortest edge
+    tracked is 1.873 m, on Exhibit's base). The distance named is
+    rounded down, and "under 0.1 mm" below that, so a corner refused
+    never reads as at the limit (it read "10.0 mm" at 9.95 mm).
+  - The halo. The third join took a part's own corners under 25 cm apart
+    as one wherever they lay. That dropped any fin or strip narrower
+    than 25 cm, which then stood up to 7.97 m out of the ground in the
+    check's random cases, past the 5 m halo; and it pinched shut any
+    neck that narrow, so where the parts needed that join the halo
+    ringed the hull (in 60 of 72 orders of one case). It now takes them
+    as one only where the other part has a corner within 25 cm, and no
+    join may leave a corner of either part more than half a metre out of
+    the ground. In all 6,000 of the check's random cases, in every order
+    of both parts, none now gives the hull (2,936 orders did), and no
+    part stands more than 34 cm out of the ground (a chamfer's corner,
+    as before). One shape gives the hull in 4 orders more than before: a
+    step 24.9 cm deep whose base corner lies 3 cm from the step's outer
+    corner (of 486 step shapes beside the base's corner, each in 24
+    orders, 1,192 orders give the hull against 1,188). A rule that
+    joined it would give the hull in 20 of 28 orders of a chamfered
+    tower in the check's cases, which this rule joins in all 28. The
+    tests now fail with the third join at 20, 24 or 30 cm, or with the
+    ground check's grid 1.2 m apart or 65 or 70 cm in from the walls.
+  - The small print's flag. `publishes.rentIsLowest` was no longer held
+    to the site: with no sentence recorded, the dashboard could go on
+    saying the site makes the claim, and no warning would show (filed as
+    medium and judged low: each such path needs a mistaken edit of the
+    settings first). `buildings.json` now refuses the flag without a
+    recorded sentence of the site's saying so, and refuses small print
+    no run could read: sentences at a building not read through
+    SightMap, more than the 20 a run reads, or words a run would read
+    otherwise. The warning quotes every sentence gone and every one new
+    (it quoted three and a count), and its wording has the dashboard
+    report the site's claim, not make it.
+  - The small print, as read. A comment, a script, a style and struck
+    text are left out, as a page leaves them: their words were read, so
+    a claim the site commented out still counted. Claim words may have
+    figures, signs or commas between them ("the lowest 12-month rent
+    possible" was missed). A paragraph reads as one however its lines
+    are wrapped: 1225's small print comes wrapped at about 80
+    characters, The Sinclair's is from the same template, and a wrap
+    before a capital split the claim's sentence, so the warning would
+    quote a fragment as gone. Each sentence is read whole, up to 2,000
+    characters, and a cut is recorded apart from its words
+    (`cutSentences`); a change past the old 240-character cut went
+    unseen. The tag and link patterns take markup however long. Tests
+    now catch the reader's breaks that passed every test in the check,
+    but for dropping the tag pattern's limits, which is now the code,
+    and catch the fifth round's two drafted patterns.
+  - The run's summary quotes each sentence as Markdown code. Escaped
+    text still let marks work there: read as GitHub Markdown by pandoc,
+    a test summary had four links, two maths spans and an emoji, so a
+    quote was not the site's words. The README now says the check reads
+    the first 20 sentences with the claim's words, and that one after
+    the 20th is not seen.
+  - The caveat. The phone alert and `brief.json` put the claim on any
+    drop's new price, though a drop can end at a price from the lease
+    table. Now only the advertised rent carries it: after a drop to
+    another price the alert names the advertised rent, and the brief
+    marks the drop `"advertised": false`. The card, the lease-start
+    note, the run's summary, the README and the docs said "each rent it
+    lists", which takes a lease-table price back in; they now say "the
+    rent it advertises for each apartment". A row whose apartment has a
+    lease table says the claim in a line under it, and an advertised
+    range shows whole at its own length in the table, the row detail and
+    the 3D label. None of this shows today: The Sinclair's feed gives no
+    lease table.
+  - The page on a phone. The sites' own words (types, plan names, notes,
+    specials, fees) wrap, and the dashboard's cards fit 320 px (they ran
+    40 px off it). A long unbroken run in a site's name no longer
+    scrolls the page sideways (by up to 728 px) from the tiles, the
+    cards' prices, the lease-start table or the chart's legend. The
+    chart's Floorplans / Units switch is never cut off: on a building
+    read once or never, the Units view could not be reached on a phone
+    at all, a fault on the live page. The unit tables fit their box on a
+    phone, from 641 to 767 px, and from 768 px up: 1225's ran up to
+    72 px past on a phone, 67 at 641 and 61 at 768, and priced for 12
+    months even a desktop had to scroll it. Lease and move-in stay on
+    one line where there is room, and Stead 220's plan names stay inside
+    their button.
+  - Docs. Statements in the two entries above were corrected in place:
+    that the test of 180 sentences went with the old reader, the
+    Cheapest tile's own wording of the caveat, what the third join
+    dropped, since when an exact repeat was refused, that 1 cm was too
+    close, what the tag patterns' bounds left in, how a quote was cut,
+    what the four surviving breaks change, how far the neck limit
+    reached, and that a bare web address in a quote is no longer made a
+    link. Two commit messages read wrongly on their own. The "old" times
+    in 58c15af's are a draft's: the reader it replaced took 1.3 to 5.4 s
+    on brackets, links and tag starts, and 4 to 8 ms on the other three
+    shapes listed, where the new one takes 1 to 40 ms. In 6d9d31b's,
+    "HEAD" is 47bd904 and "the parent" is ea0e4ce, as the check it
+    answers used the words; its own parent is 47bd904.
+
+  Checked. Typecheck, 727 unit tests, the build and 41 browser tests
+  pass. The browser tests added in this round have not run in CI, which
+  runs them only on a pull request and the default branch. Each fix's
+  tests were run against copies of its code broken on purpose: 262
+  breaks, of which 257 failed a test (a8e8179's phone rules were each
+  taken out too, and are not counted). The five that pass: a part's own
+  corners that meet kept apart, which the schema never lets happen; the
+  ground check's grid from its box's corner, which misses no 2 m wing in
+  900,000 cut; the "…" taken out of the reader's stops, which changed
+  nothing and is now gone; and the narrow phone's page margin, or its
+  cell padding, left off alone, caught in DejaVu Sans, the font CI most
+  likely uses, but not in this machine's Inter. Limits that stay: a
+  corner copied from a coarser source more than 3 cm off is taken as a
+  corner, and can still throw the band out; the 24.9 cm step above, and
+  a neck narrower than 25 cm beside the other part's corner (the hull in
+  4 of 32 orders); nothing reads what a sentence means, so a flag left
+  with a denial recorded, a claim in other words and a sentence after
+  the 20th go unseen; words a style hides are read; the quotes were
+  checked with pandoc's reading of GitHub Markdown, not GitHub's own;
+  where 1225's table has a PRICED row and a Convertible, it runs 12 and
+  3 px past its box at 320 and 360 px in DejaVu Sans (it fits in Inter);
+  and from 641 to 767 px Stead 220's plan names take two lines, which
+  its table needs at 641 px (at 667 px too in DejaVu Sans), and which
+  elsewhere cost it 20 px of height.
 
 ---
 
