@@ -275,6 +275,18 @@ function readerChanges(okRuns: OkRun[]): MethodChange[] {
   return out;
 }
 
+/**
+ * The first run of the unbroken stretch read the way the latest run was
+ * (sameReader), or undefined when every run was read that way.
+ */
+export function readSinceOf(okRuns: readonly OkRun[]): string | undefined {
+  const latest = okRuns[okRuns.length - 1];
+  if (!latest) return undefined;
+  let i = okRuns.length - 1;
+  while (i > 0 && sameReader(okRuns[i - 1]!, latest)) i--;
+  return i > 0 ? okRuns[i]!.timestamp : undefined;
+}
+
 /** The old lease cap's switches (see findMethodChanges). */
 function leaseCapChanges(okRuns: OkRun[]): MethodChange[] {
   const switches: { t: string; capped: boolean }[] = [];
@@ -467,6 +479,8 @@ export function buildData(root: string): void {
 
     const methodChanges = findMethodChanges(okRuns);
     if (methodChanges.length > 0) history.methodChanges = methodChanges;
+    const readSince = readSinceOf(okRuns);
+    if (readSince) history.readSince = readSince;
 
     // How far ahead of its move-in day this building has listed an apartment,
     // as far as the runs show it: what tells the owner when listings for the

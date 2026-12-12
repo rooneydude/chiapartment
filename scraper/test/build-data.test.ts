@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData, computeWarnings } from "../src/build-data";
+import { buildData, computeWarnings, readSinceOf } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -961,5 +961,28 @@ describe("buildData: a building read another way from one run to the next", () =
       "In this stretch runs read the site one way or the other, so its points are not all like for like. After it: the site read another way (by “apartments”).",
     );
     expect(changes[1]!.note).toMatch(/14 months or less/);
+  });
+
+  it("says from which run on the site has been read the way it is now", () => {
+    const run = (timestamp: string, adapter?: string) => ({ timestamp, units: [], ...(adapter ? { adapter } : {}) });
+    const [a, b, c, d] = ["2026-12-01T15:00:00Z", "2026-12-02T15:00:00Z", "2026-12-03T15:00:00Z", "2026-12-04T15:00:00Z"];
+    expect(readSinceOf([])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans")])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans"), run(b, "plans")])).toBeUndefined();
+    expect(readSinceOf([run(a, "plans"), run(b, "apartments"), run(c, "apartments")])).toBe(b);
+    expect(readSinceOf([run(a, "plans"), run(b, "apartments"), run(c, "plans"), run(d, "apartments")])).toBe(d);
+    expect(readSinceOf([run(a), run(b, "apartments")])).toBeUndefined();
+
+    setup();
+    write(a, "stead220", [plan("Plan A", 2000)]);
+    write(b, "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    write(c, "stead220-apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().readSince).toBe(b);
+    setup();
+    write(a, "apartments", [apt("701", "Plan A", 2000)]);
+    write(b, "apartments", [apt("701", "Plan A", 2000)]);
+    buildData(ROOT);
+    expect(readHistory().readSince).toBeUndefined();
   });
 });

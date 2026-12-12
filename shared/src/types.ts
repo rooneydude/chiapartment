@@ -906,6 +906,13 @@ export interface BuildingHistory {
   gaps?: string[];
   /** Where the meaning of the stored prices changed — see MethodChange. */
   methodChanges?: MethodChange[];
+  /**
+   * The first run of the unbroken stretch read the way the latest run was
+   * (sameReader in shared/src/delta.ts). Absent when every run was read
+   * that way. Before it the site was read another way: an apartment listed
+   * now may have been part of a floor plan's row then. Additive.
+   */
+  readSince?: string;
   /** How far ahead of its move-in day this building lists an apartment — see ListingLead. Additive. */
   listingLead?: ListingLead;
 }
