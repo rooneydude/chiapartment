@@ -43,7 +43,7 @@ function capturedSmallPrint(): [string, string][] {
 }
 
 describe("plainWords", () => {
-  it("takes out tags, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
+  it("takes out tags, however long, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
     expect(plainWords("<p>Base <b>Rent</b></p><br/>shown")).toBe("Base Rent\nshown");
     expect(plainWords("<div class='x'>Rent</div><span>shown</span><!-- note -->")).toBe("Rent\nshown");
     expect(plainWords("the [lowest possible](https://example.com/terms) rent")).toBe("the lowest possible rent");
@@ -51,6 +51,14 @@ describe("plainWords", () => {
     // A "<" that starts no tag stays, and so does markup written as entities: the page shows it as text.
     expect(plainWords("Rent < $2,000 (fees > $100) a<b")).toBe("Rent < $2,000 (fees > $100) a<b");
     expect(plainWords("&lt;b&gt;Rent&lt;/b&gt;")).toBe("<b>Rent</b>");
+    // However long a tag's name or what follows it, or a link's words or address.
+    const long = "x".repeat(1_200);
+    expect(plainWords(`Rent <a title="${long}">shown</a> <${"a".repeat(43)}>here</${"a".repeat(43)}>`)).toBe("Rent shown here");
+    expect(plainWords(`Rent varies<p style="${long}">Lowest possible rent is shown.`)).toBe("Rent varies\nLowest possible rent is shown.");
+    const words = "lowest possible ".repeat(30).trim();
+    expect(plainWords(`the [${words}](https://example.com/${long}) rent`)).toBe(`the ${words} rent`);
+    // A link's words hold no square bracket, as Markdown reads them: the link here is "[a](u)".
+    expect(plainWords("x[y[a](u) z")).toBe("x[ya z");
   });
 
   it("decodes entities by number, and by name the Latin-1 signs and letters and the marks small print uses", () => {
@@ -173,6 +181,14 @@ describe("plainWords", () => {
     // A script or a style holds text, not tags, nor comments: its own closing tag ends it.
     expect(plainWords("<script>var a = '<s>'; if (a < b) {}</script>Rent<style>p > a { }</style> shown")).toBe("Rent shown");
     expect(plainWords("<script>var a = '<!--';</script>Rent <SCRIPT type='x'>a</Script >shown<style>b</style foo>.")).toBe("Rent shown.");
+    // Its closing tag is its name and then a space, a "/" or a ">", and runs on to the next ">", whatever it holds.
+    expect(plainWords("<script>a</scripts>b</script>Rent <style>c</styles>e</style\n<i>shown<script>d</script <b>.")).toBe("Rent shown.");
+    // However long their tags.
+    const long = "x".repeat(1_200);
+    expect(plainWords(`Rent <script data-x="${long}">var a = 'the lowest possible rent';</script ${long}>shown`)).toBe("Rent shown");
+    expect(plainWords(`Rent <style media="${long}">p::after { content: 'not' }</style ${long}>shown <del title="${long}">not </del>here`)).toBe(
+      "Rent shown here",
+    );
     // A comment holds no tags; struck text holds comments, scripts and styles, and its own kind's closing tag in
     // one of them does not end it.
     expect(plainWords("<!-- <del> -->Rent <!-- <script> -->shown")).toBe("Rent shown");
@@ -201,17 +217,24 @@ describe("plainWords", () => {
   });
 
   it("reads any text in well under a second, however it is made up", () => {
-    // Runs of what starts a tag, a link or an entity, or of claims alike, each to the 100,000 characters read. Each
-    // pattern is bounded, or matches its text one way only, so each of these takes a few milliseconds: the second
-    // is room for a slow machine, and is passed by nothing that takes time growing with the square of the text.
+    // Runs of what starts a tag, a link or an entity, or of claims alike, each to the 100,000 characters read. No
+    // pattern runs past what ends its part (a tag's past a "<" or a ">", a link's words past a square bracket, its
+    // address past a round one or a space), or each matches its text one way only, so each of these takes a few
+    // milliseconds: the second is room for a slow machine, and is passed by nothing that takes time growing with
+    // the square of the text.
     for (const [name, text] of [
       ["tag starts", "< a ".repeat(25_000)],
       ["names after <", "<a".repeat(50_000)],
       ["tags left open", `<a${" ".repeat(998)}`.repeat(100)],
       ["a tag left open", `<a${" ".repeat(99_998)}`],
       ["line breaks left open", `<br${" ".repeat(997)}`.repeat(100)],
+      ["tags begun", "<a ".repeat(33_000)],
+      ["line breaks begun", "<br ".repeat(25_000)],
+      ["a long tag name left open", `<${"a".repeat(99_999)}`],
       ["brackets", "[a ".repeat(33_400)],
       ["links begun", "[a](".repeat(25_000)],
+      ["a link's words left open", `[${"a".repeat(99_999)}`],
+      ["a link's address left open", `[a](${"b".repeat(99_996)}`],
       ["open brackets", "[".repeat(100_000)],
       ["ampersands", "&a".repeat(50_000)],
       ["claims", "Rent is not the lowest possible ".repeat(3_200)],
@@ -230,6 +253,8 @@ describe("plainWords", () => {
       ["scripts", "<script>a</script>".repeat(5_500)],
       ["struck tags begun", "<s".repeat(50_000)],
       ["struck tags left open", `<s${" ".repeat(998)}`.repeat(100)],
+      ["struck tags begun, with a space", "<s ".repeat(33_000)],
+      ["script closings begun", `<script>${"</script ".repeat(11_000)}`],
       ["struck text of two kinds", `${"<s>".repeat(10_000)}${"</del>".repeat(14_000)}`],
       ["claim words apart, by commas and brackets", "lowest (, ".repeat(10_000)],
       ["tildes", "~~".repeat(50_000)],
@@ -279,7 +304,13 @@ describe("sentencesOf", () => {
   it("does not end one at an abbreviation's full stop, nor before a word in lower case or a figure, nor at an entity's ;", () => {
     expect(sentencesOf("Rent is approx. the lowest possible.")).toEqual(["Rent is approx. the lowest possible."]);
     expect(sentencesOf("Rents start at approx. $1,500. Fees vary.")).toEqual(["Rents start at approx. $1,500.", "Fees vary."]);
-    // After a word not listed as an abbreviation: a figure or a word in lower case follows on.
+    // After a word not listed as an abbreviation, a figure or a word in lower case follows on, and after one listed
+    // (as "Dec." and "Nov." are), anything.
+    expect(sentencesOf("Rent for Rm. 3 is the lowest possible. Fees vary.")).toEqual(["Rent for Rm. 3 is the lowest possible.", "Fees vary."]);
+    expect(sentencesOf("Rent for the Pkg. fee is the lowest possible. Fees vary.")).toEqual([
+      "Rent for the Pkg. fee is the lowest possible.",
+      "Fees vary.",
+    ]);
     expect(sentencesOf("Specials end Dec. 31. Pricing as of Nov. and Dec. may vary.")).toEqual([
       "Specials end Dec. 31.",
       "Pricing as of Nov. and Dec. may vary.",
@@ -359,6 +390,8 @@ describe("lowestPossibleSentences", () => {
       "The lowest rent is shown where possible.",
       "The lowest 12 month base rent possible.",
       "The lowest rent possibly shown.",
+      // "possible" a word of its own, not the start of one.
+      "Rent shown is the lowest possibleness.",
     ]) {
       expect(lowestPossibleSentences([sentence]), sentence).toEqual([]);
     }
@@ -432,6 +465,24 @@ describe("lowestPossibleSentences", () => {
       "Base Rent shown varies by move-in date. It is the lowest possible.",
     ]);
     expect(lowestPossibleSentences(["This is the lowest possible rent."])).toEqual(["This is the lowest possible rent."]);
+    // Whatever word points back, in a quotation mark or a bracket or not; a word that only starts like one does not.
+    for (const pointer of [
+      "It is the lowest possible.",
+      "This is the lowest possible.",
+      "That is the lowest possible.",
+      "These are the lowest possible.",
+      "Those are the lowest possible.",
+      "They are the lowest possible.",
+      "Which is the lowest possible.",
+      "Such rent is the lowest possible.",
+      "Said rent is the lowest possible.",
+      "(It is the lowest possible.)",
+      '"It is the lowest possible."',
+      "'It is the lowest possible.'",
+    ]) {
+      expect(lowestPossibleSentences([`Base Rent shown varies. ${pointer}`]), pointer).toEqual([`Base Rent shown varies. ${pointer}`]);
+    }
+    expect(lowestPossibleSentences(["Base Rent shown varies. Items shown are the lowest possible."])).toEqual(["Items shown are the lowest possible."]);
   });
 
   it("reads a sentence whole, the claim's words and any change in it past 240 characters too", () => {
@@ -480,6 +531,15 @@ describe("lowestPossibleSentences", () => {
     // Up to 2,000 characters, whole; a sentence's own "..." is no cut.
     expect(bounded("x".repeat(2_000))).toEqual({ text: "x".repeat(2_000), cut: false });
     expect(bounded("Rent is the lowest possible\u2026")).toEqual({ text: "Rent is the lowest possible\u2026", cut: false });
+    // Its last space 40 characters back or nearer: cut there; further back, cut where it reaches 2,000.
+    expect(bounded(`${"a".repeat(1_960)} ${"b".repeat(100)}`)).toEqual({ text: "a".repeat(1_960), cut: true });
+    expect(bounded(`${"a".repeat(1_959)} ${"b".repeat(100)}`)).toEqual({ text: `${"a".repeat(1_959)} ${"b".repeat(40)}`, cut: true });
+    // As a run reads it: a claim of 2,000 characters whole, of 2,001 cut.
+    const claim2000 = `Rent is the lowest possible ${"x".repeat(1_971)}.`;
+    expect(Array.from(claim2000).length).toBe(2_000);
+    expect(readSmallPrint([claim2000])).toEqual({ sentences: [claim2000], cut: [] });
+    const claim2001 = `${claim2000.slice(0, -1)}x.`;
+    expect(readSmallPrint([claim2001])).toEqual({ sentences: [claim2001.slice(0, 2_000)], cut: [0] });
   });
 
   it("keeps each sentence once, and no more than 20", () => {
@@ -519,6 +579,10 @@ describe("sameSentence", () => {
     expect(sameSentence(sinclair, "Base Rent shown is the lowest&nbsp;possible rental price for the selected apartment home.")).toBe(true);
     expect(sameSentence(sinclair, "Base Rent shown is the lowest possible rental price for this apartment home.")).toBe(false);
     expect(sameSentence(sinclair, "Base Rent shown is not the lowest possible rental price for the selected apartment home.")).toBe(false);
+    // Letters written another way: full width, or with an accent as a mark of its own.
+    const fullWidth = "\uff22\uff41\uff53\uff45 \uff32\uff45\uff4e\uff54 shown is the lowest possible rental price for the selected apartment home.";
+    expect(sameSentence(fullWidth, sinclair)).toBe(true);
+    expect(sameSentence("Rent at the Cafe\u0301 is the lowest possible.", "Rent at the Caf\u00e9 is the lowest possible.")).toBe(true);
   });
 
   it("is the same whatever figures they hold: a date or an amount may change from day to day", () => {

@@ -105,28 +105,55 @@ const TEXT_READ_CHARS = 100_000;
 
 /** An HTML entity: by number, decimal or hexadecimal, or by name. */
 const ENTITY = /&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi;
-/** Elements that start a new line where a page shows them. */
-const BLOCK_TAG = /<\/?(?:br|p|div|li|ul|ol|h[1-6]|tr|table|section|article|header|footer|blockquote|dl|dt|dd|hr)(?:[\s/][^<>]{0,1000})?>/gi;
+/**
+ * Elements that start a new line where a page shows them. Like every tag
+ * pattern here, it takes a tag however long, and runs past no "<" or ">"
+ * (TAG says why).
+ */
+const BLOCK_TAG = /<\/?(?:br|p|div|li|ul|ol|h[1-6]|tr|table|section|article|header|footer|blockquote|dl|dt|dd|hr)(?:[\s/][^<>]*)?>/gi;
 /**
  * Any other tag: "<", a name, and what may follow it, as markup has them
- * ("rent < $2,000" is no tag). Each part matches its own characters, and
- * what follows a name is bounded, so no run of text takes long to read.
+ * ("rent < $2,000" is no tag), however long. Each part matches its own
+ * characters, and none runs past a "<" or a ">": so each "<" is looked at
+ * only as far as the next, and no run of text takes long to read.
  */
-const TAG = /<\/?[a-z][a-z0-9-]{0,30}(?:[\s/][^<>]{0,1000})?>|<!--|-->/gi;
-/** A Markdown link or picture: its text (or picture's words) stands for it. */
-const LINK = /!?\[([^[\]\n]{0,300})\]\([^()\s]{0,500}\)/g;
+const TAG = /<\/?[a-z][a-z0-9-]*(?:[\s/][^<>]*)?>|<!--|-->/gi;
+/**
+ * A Markdown link or picture: its text (or picture's words) stands for it,
+ * however long. Its words hold no square bracket, as Markdown reads them
+ * (in "x[y[a](u)" the link is "[a](u)"), nor a line break, and its address
+ * no round bracket or space: so, as with a tag, no run of text takes long
+ * to read.
+ */
+const LINK = /!?\[([^[\]\n]*)\]\([^()\s]*\)/g;
 
 /**
  * What hides words on a page, in the order a page reads it: a comment's
  * "<!--", or the opening or closing tag of a script or a style (whose words
  * a page does not show) or of struck-out text (del, s, strike).
  */
-const HIDING = /<!--|<(\/?)(script|style|del|s|strike)(?:[\s/][^<>]{0,1000})?>/gi;
-/** The closing tag of a script and of a style: each holds text, not tags, so its first closing tag ends it. */
-const TEXT_ENDS = new Map([
-  ["script", /<\/script(?:[\s/][^<>]{0,1000})?>/gi],
-  ["style", /<\/style(?:[\s/][^<>]{0,1000})?>/gi],
+const HIDING = /<!--|<(\/?)(script|style|del|s|strike)(?:[\s/][^<>]*)?>/gi;
+/** How a script's and a style's closing tag starts: its name, then a space, a "/" or a ">" (textEnd). */
+const TEXT_CLOSES = new Map([
+  ["script", /<\/script(?=[\s/>])/gi],
+  ["style", /<\/style(?=[\s/>])/gi],
 ]);
+
+/**
+ * Where a script's or a style's text ends, looking from `from`: after its
+ * first closing tag, which runs on to the next ">" whatever it holds, as a
+ * page reads it (a script or a style holds text, not tags); -1 where none
+ * closes it. A closing tag with no ">" after it ends nothing, nor can any
+ * after it: so the text is looked through once.
+ */
+function textEnd(text: string, kind: string, from: number): number {
+  const close = TEXT_CLOSES.get(kind)!;
+  close.lastIndex = from;
+  const start = close.exec(text);
+  if (!start) return -1;
+  const end = text.indexOf(">", close.lastIndex);
+  return end < 0 ? -1 : end + 1;
+}
 
 /**
  * A text without what a page does not show, nor what it shows struck out,
@@ -168,9 +195,7 @@ function withoutHidden(text: string): string {
       const close = text.indexOf("-->", m.index + 2);
       if (close >= 0) end = close + 3;
     } else {
-      const ends = TEXT_ENDS.get(kind)!;
-      ends.lastIndex = HIDING.lastIndex;
-      if (ends.exec(text)) end = ends.lastIndex;
+      end = textEnd(text, kind, HIDING.lastIndex);
     }
     if (end < 0) return out;
     HIDING.lastIndex = end;
