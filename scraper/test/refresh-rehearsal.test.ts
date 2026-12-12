@@ -1030,7 +1030,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       code: "config-mismatch",
       message:
         "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): " +
-        `it says “${sinclairWords}” The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): ` +
+        `it says “${sinclairWords}” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set): ` +
         "check the site, then bring the settings into line.",
     };
     expect(compiled<BuildingHistory>("buildings/the-sinclair.json").warnings).toEqual([unrecorded]);

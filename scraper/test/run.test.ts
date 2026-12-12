@@ -368,10 +368,10 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.markdown).toContain(
       "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n" +
         "- a: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
-        "it says “`Rent shown is the lowest possible.`” The dashboard does not say the site calls the rents it lists here the lowest possible \\(publishes.rentIsLowest is not set\\): " +
+        "it says “`Rent shown is the lowest possible.`” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible \\(publishes.rentIsLowest is not set\\): " +
         "check the site, then bring the settings into line.\n" +
         "- b: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
-        "it no longer says “`Rent shown is the lowest possible.`” The dashboard says the site calls each rent it lists here the lowest possible for the apartment " +
+        "it no longer says “`Rent shown is the lowest possible.`” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it " +
         "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.\n",
     );
     expect(run.markdown).not.toContain("- c:");
@@ -396,7 +396,7 @@ describe("describeRun (the CI summary and health check)", () => {
         recorded +
         "`”, and it now says “````" +
         said.replace(/\s+/g, " ") +
-        "````” The dashboard says the site calls each rent it lists here the lowest possible for the apartment " +
+        "````” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it " +
         "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.",
     ]);
     // Where one starts or ends with a backtick, a space keeps it apart from its fence (and Markdown takes it off).

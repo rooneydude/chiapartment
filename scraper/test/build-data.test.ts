@@ -393,7 +393,7 @@ describe("buildData metrics and warnings", () => {
     expect(brief.chicagoTo).toBe("2026-09-08");
     expect(brief.buildings[0]).not.toHaveProperty("rentIsLowest");
 
-    // A building whose site calls each rent it lists the lowest possible is marked so.
+    // A building whose site calls the rent it advertises for each apartment the lowest possible is marked so.
     setup({
       adapter: "sightmap",
       publishes: { rentIsLowest: true, lowestPossibleSentences: ["Base Rent shown is the lowest possible rental price for the selected apartment home."] },
@@ -594,9 +594,9 @@ describe("buildData: warnings and notes that must not vanish", () => {
     const start =
       "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ";
     const saysIt =
-      "The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.";
+      "The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest): check the site, then bring the settings into line.";
     const saysItNot =
-      "The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.";
+      "The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.";
     // The sentences each run reads are kept in the snapshot and quoted, so a person can judge them.
     const unrecorded = `${start}it says “${words}” ${saysItNot}`;
     const recorded = { adapter: "sightmap", publishes: { rentIsLowest: true, lowestPossibleSentences: [words] } };

@@ -192,7 +192,7 @@ describe("weekday brief", () => {
 });
 
 describe("weekday brief: what the building page says, the digest says too", () => {
-  it("marks a building whose site calls each rent it lists the lowest possible, failed or not run today too", () => {
+  it("marks a building whose site calls the rent it advertises for each apartment the lowest possible, failed or not run today too", () => {
     const ok = (timestamp: string) =>
       history({
         latest: { timestamp, units: [unit("0213", 0, 2412)] },

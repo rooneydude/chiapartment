@@ -62,8 +62,8 @@ export function siteDisagreements(
   ];
   const dashboard =
     publishes?.rentIsLowest === true
-      ? "The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest)"
-      : "The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set)";
+      ? "The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest)"
+      : "The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set)";
   const said = changes.join(", and ");
   // A quote that ends its sentence (the last one quoted) ends this one: no second stop after it, nor after a stop
   // inside the quotation marks or brackets that close it.

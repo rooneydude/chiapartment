@@ -84,12 +84,12 @@ export const priceLabel = (price: number, priceMax?: number): string =>
   priceMax !== undefined && priceMax > price ? `${money(price)}–${money(priceMax)}` : money(price);
 
 /**
- * The title on a rent whose site calls each rent it lists the lowest
- * possible for the apartment (publishes.rentIsLowest), wherever such a rent
- * is shown: in a building's table, in the lease-start table and on a
- * Cheapest tile, for the rent that wins it or the regular one it names. A
- * price from the site's lease table is not such a rent: the building's
- * table names the advertised rent in its title instead.
+ * The title on the rent a site advertises for an apartment, where the site
+ * calls that rent the lowest possible for it (publishes.rentIsLowest),
+ * wherever it is shown: in a building's table, in the lease-start table and
+ * on a Cheapest tile, for the rent that wins it or the regular one it names.
+ * A price from the site's lease table is not that rent: the building's table
+ * names the advertised rent in its title instead, and the table's price.
  */
 export const LOWEST_POSSIBLE_RENT =
   "The site calls this the lowest possible rent for the apartment: the rent for a given move-in date and lease length, the one shown included, can be higher.";

@@ -190,7 +190,8 @@ export const BuildingConfigSchema = z.object({
    * facts, kept next to dataNotes. The dashboard uses it to word an empty
    * cell: "the site does not publish this" (false) versus "not recorded in
    * this snapshot" (true, or not stated), and to say when the site itself
-   * qualifies a rent it lists (rentIsLowest). Never used to hide anything.
+   * qualifies the rent it advertises (rentIsLowest). Never used to hide
+   * anything.
    */
   publishes: z
     .object({
@@ -202,20 +203,21 @@ export const BuildingConfigSchema = z.object({
       moveInDate: z.boolean().optional(),
       sqft: z.boolean().optional(),
       /**
-       * The site calls the rent it lists the lowest possible for the
-       * apartment: the move-in date and the lease length change the monthly
-       * cost, and it gives prices by lease length and move-in date only in its
-       * application portal. The dashboard says so on the building's card, in
-       * an apartment's row detail, in the lease-start table (in its note, and
-       * in the title of each such rent), in the building's table (in the
-       * title of each such rent and of the lease length it is quoted for; a
-       * price from a lease table names the advertised rent instead), and on
-       * a "Cheapest" tile such a rent wins (on its "regular" line too); the
-       * phone alert says so after each such rent (after a drop to a price
-       * from a lease table, it names the advertised rent instead), and
-       * brief.json marks the building (and such a drop, advertised: false).
-       * Set only with the site's sentence saying so recorded below,
-       * for each run to hold the site to: the config is refused otherwise.
+       * The site calls the rent it advertises for each apartment the lowest
+       * possible for it: the move-in date and the lease length change the
+       * monthly cost, and it gives prices by lease length and move-in date
+       * only in its application portal. The dashboard says so on the
+       * building's card, in an apartment's row detail, in the lease-start
+       * table (in its note, and in the title of each such rent), in the
+       * building's table (in the title of each such rent and of the lease
+       * length it is quoted for; a price from a lease table names the
+       * advertised rent instead), and on a "Cheapest" tile such a rent wins
+       * (on its "regular" line too); the phone alert says so after each such
+       * rent (after a drop to a price from a lease table, it names the
+       * advertised rent instead), and brief.json marks the building (and such
+       * a drop, advertised: false). Set only with the site's sentence saying
+       * so recorded below, for each run to hold the site to: the config is
+       * refused otherwise.
        */
       rentIsLowest: z.boolean().optional(),
       /**

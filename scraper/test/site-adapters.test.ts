@@ -863,7 +863,7 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [before] })).toEqual({
       observed: [{ lowestPossibleSentences: [sinclairWords] }],
       logged: [
-        `${start}it no longer says “${before}”, and it now says “${sinclairWords}” The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+        `${start}it no longer says “${before}”, and it now says “${sinclairWords}” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest): check the site, then bring the settings into line.`,
       ],
     });
     // A sentence past the 2,000 characters a run reads of one: recorded as far as it was read, its cut recorded with
@@ -874,7 +874,7 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(await readingOf("the-sinclair", sinclair, longWords)).toEqual({
       observed: [{ lowestPossibleSentences: [longCut, sinclairWords], cutSentences: [0] }],
       logged: [
-        `${start}it says “${longCut}…” The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+        `${start}it says “${longCut}…” The dashboard says the site calls the rent it advertises for each apartment here the lowest possible for it (publishes.rentIsLowest): check the site, then bring the settings into line.`,
       ],
     });
     expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [longWords, sinclairWords] }, longWords)).toEqual({
@@ -887,7 +887,7 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     expect(await readingOf("exhibit-on-superior", { ...exhibit, lowestPossibleSentences: [sinclairWords] })).toEqual({
       observed: [{ lowestPossibleSentences: [] }],
       logged: [
-        `${start}it no longer says “${sinclairWords}” The dashboard does not say the site calls the rents it lists here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.`,
+        `${start}it no longer says “${sinclairWords}” The dashboard does not say the site calls the rent it advertises for each apartment here the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.`,
       ],
     });
   });

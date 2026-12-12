@@ -791,13 +791,14 @@ export default function AvailabilityTable({
                             shown.termUnavailable
                               ? `No ${leaseTerm}-month price is published for this listing — showing the advertised price.`
                               : "",
-                            // The site's claim is about the rent it advertises: a price from its lease table names that rent instead.
+                            // The site's claim is about the rent it advertises: a price from its lease table names that rent, and
+                            // says it is the table's, so two figures for one length read as the two lists they are.
                             publishes?.rentIsLowest
                               ? shown.advertised
                                 ? LOWEST_POSSIBLE_RENT
                                 : `The site calls the rent it advertises for this apartment (${priceLabel(u.price, u.priceMax)}${
                                     u.leaseTermMonths != null ? `, for ${monthLease(u.leaseTermMonths)}` : ""
-                                  }) the lowest possible; this is the price it gives for ${monthLease(shown.term)}.`
+                                  }) the lowest possible; its prices by lease length give ${money(shown.price)} for ${monthLease(shown.term)}.`
                               : "",
                           ]
                             .filter(Boolean)

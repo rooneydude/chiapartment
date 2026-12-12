@@ -269,9 +269,9 @@ Each building's `publishes` block in `buildings.json` records these facts
 for the dashboard: an empty cell reads "the site does not publish this"
 only where the site really does not; otherwise it reads "not recorded in
 this snapshot" (an older snapshot, or a detail request that failed). Its
-`rentIsLowest` records a site that calls each rent it lists the lowest
-possible for the apartment (The Sinclair): the rent for a given move-in
-date and lease length can be higher. The dashboard says so on the
+`rentIsLowest` records a site that calls the rent it advertises for each
+apartment the lowest possible for it (The Sinclair): the rent for a given
+move-in date and lease length can be higher. The dashboard says so on the
 building's card, in a row's detail, in the building's table (in the title
 of each such rent and of the lease length it is quoted for), in the
 lease-start table (in the title of each such rent, and under the table),
