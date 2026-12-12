@@ -785,7 +785,7 @@ export default function AvailabilityTable({
                           : undefined
                       }
                     >
-                      {u.planType ?? bedsLabel(u.beds)}
+                      <span className="type-name">{u.planType ?? bedsLabel(u.beds)}</span>
                       {u.unitNumber !== null && u.floorplanName !== (u.planType ?? bedsLabel(u.beds)) && (
                         <>
                           {" "}

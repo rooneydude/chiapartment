@@ -240,7 +240,8 @@ button {
 /* ---- dashboard cards ---- */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  /* never wider than the page: a 320 px phone has less than 340 px for a card */
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -622,6 +623,20 @@ table.units .plan-as-unit {
   max-width: 20ch;
   white-space: normal;
   vertical-align: top;
+  /* The site's own name: a run longer than the box breaks inside it. break-word, not anywhere, so that the
+     box's narrowest is still its longest word (or the max-width) and a squeezed table never splits a word. */
+  overflow-wrap: break-word;
+}
+
+/* The site's own name for an apartment's type ("Junior Convertible") may wrap between its words, and a run
+   longer than its box (a code, a web address) breaks inside it, rather than push the rent, lease and move-in
+   columns off a narrow screen. A box with a max-width and break-word, not anywhere: the column's narrowest is
+   then its longest word, so a squeezed table never splits an ordinary word. */
+table.units .type-name {
+  display: inline-block;
+  max-width: 20ch;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 table.units .lease-col {
@@ -688,6 +703,8 @@ table.units tbody tr.empty-row td {
   padding: 22px 16px;
   text-align: center;
   color: var(--text-muted);
+  /* a sentence: on a phone it wraps rather than make the table wider than the screen */
+  white-space: normal;
 }
 
 .unit-detail {
@@ -707,6 +724,10 @@ table.units tbody tr.empty-row td {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 14px;
+  /* The site's own names for the type and the plan are among these facts. anywhere, not break-word: each fact
+     is a flex item, which is never narrower than its narrowest content, so a fact holding a long unbroken run
+     would otherwise run off the panel and widen the table. */
+  overflow-wrap: anywhere;
 }
 
 .unit-detail-title {
@@ -719,6 +740,8 @@ table.units tbody tr.empty-row td {
 
 .unit-detail-note {
   max-width: 68ch;
+  /* a site's own words (a special, a fee's name) can hold a long unbroken run: an address, a code */
+  overflow-wrap: anywhere;
 }
 
 .lease-grid {
@@ -786,6 +809,8 @@ table.units tbody tr.empty-row td {
   font-size: 12.5px;
   color: var(--text-secondary);
   border-top: 1px solid var(--grid-line);
+  /* the site's plan names and notes */
+  overflow-wrap: anywhere;
 }
 
 .also-listed-title {
@@ -838,6 +863,11 @@ table.units tbody tr.empty-row td {
   /* Lease length and move-in date stay on screen: a long plan name wraps. */
   table.units .plan-as-unit {
     max-width: 12ch;
+  }
+
+  /* …and a long type name: 10ch holds the longest word a site has used ("Convertible", about 9ch) */
+  table.units .type-name {
+    max-width: 10ch;
   }
 
   .topbar {
@@ -1039,6 +1069,8 @@ table.units tbody tr.empty-row td {
   background: color-mix(in srgb, var(--surface-1) 82%, transparent);
   padding: 2px 8px;
   border-radius: 6px;
+  /* a plan's name in it is the site's own */
+  overflow-wrap: anywhere;
 }
 
 .scene-btn {

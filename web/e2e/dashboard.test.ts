@@ -1307,10 +1307,13 @@ describe("a building's page", () => {
     await context.close();
   });
 
-  it("fits a phone where a warning or a notice holds a long unbroken run of letters", async () => {
-    // A scrape's error, a site's small print quoted in a warning and a site's notice are not the tracker's words:
-    // any of them can hold a web address or a code too long for the width of a phone.
+  it("fits a phone where a warning, a notice or a site's own words hold a long unbroken run of letters", async () => {
+    // A scrape's error, a site's small print quoted in a warning, a site's notice, a special, the name of a fee, a
+    // type or a plan, and an 'also listed' note are not the tracker's words: any of them can hold a web address or
+    // a code too long for the width of a phone.
     const run = "X".repeat(120);
+    // a web address as a site might print one: "?", "=", "&" and "_" give a line no place to break
+    const url = "https://www.example-apartments.com/specials/winter-2026/terms-and-conditions?utm_source=sightmap&utm_medium=feed&utm_campaign=winter";
     const twelve = { leaseTermMonths: 12, availableDate: "2026-12-15" };
     const data = compileWorld("long-runs", [
       [
@@ -1324,11 +1327,23 @@ describe("a building's page", () => {
         DAY3,
         {
           "the-sinclair": {
-            units: [unit("0905", 2, 5348, twelve)],
+            units: [
+              unit("0905", 2, 5348, {
+                ...twelve,
+                planType: `Penthouse ${run}`,
+                specials: `Offer terms: ${url}`,
+                monthlyFeesUnpriced: [`Amenity fee ${run}: Varies`],
+              }),
+            ],
+            alsoListed: [{ unitNumber: "0999", floorplanName: `Plan ${run}`, beds: null, note: `Coming soon ${run}` }],
             observed: { lowestPossibleSentences: [`Base Rent shown is the lowest possible rental price for the selected apartment home (code ${run}).`] },
             notices: [`Ask about our offer: code ${run}`],
           },
           "exhibit-on-superior": { error: `the feed answered ${run}` },
+          // a floor plan listed where the unit number goes
+          "stead-220": {
+            units: [unit(null, 0, 2475, { floorplanName: `Large Studio ${run} - Unit 01`, sqft: null, availableDate: "2026-12-15" })],
+          },
         },
       ],
     ]);
@@ -1346,6 +1361,36 @@ describe("a building's page", () => {
       expect(errors).toEqual([]);
       await context.close();
     }
+
+    // In the table they wrap inside their own boxes: the rent, lease and move-in columns stay on screen, and the
+    // end of each can be read (a box that runs on past the panel is cut off by it).
+    const spill = (page: Page, selector: string): Promise<number[]> =>
+      page.locator(selector).evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth));
+    for (const [route, holding] of [
+      ["/b/the-sinclair", [".type-name", ".unit-detail-note", ".also-listed"]],
+      ["/b/stead-220", [".plan-as-unit"]],
+    ] as const) {
+      const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route, width: 375, height: 812 });
+      await page.locator(".chip", { hasText: "All beds" }).click();
+      await page.locator("table.units tbody tr:not(.detail-row)").first().click();
+      expect(await page.locator("tr.detail-row").count(), `${route}: the row is open`).toBe(1);
+      for (const selector of holding) {
+        expect(await page.locator(selector, { hasText: run }).count(), `${route}: ${selector} holds the run`).toBeGreaterThan(0);
+      }
+      if (route === "/b/the-sinclair") {
+        expect(await page.locator(".unit-detail-note", { hasText: url }).count(), "the special's web address").toBe(1);
+        expect(await spill(page, ".unit-detail-note"), "the open row's notes").toEqual(
+          Array(await page.locator(".unit-detail-note").count()).fill(0),
+        );
+        expect(await spill(page, ".also-listed"), "the 'also listed' block").toEqual([0]);
+      } else {
+        expect(await spill(page, ".plan-as-unit"), "the plan where the unit number goes").toEqual([0]);
+      }
+      expect(await spill(page, ".tbl-wrap"), `${route}: the unit table`).toEqual([0]);
+      expect(await overflowX(page), route).toBe(0);
+      expect(errors).toEqual([]);
+      await context.close();
+    }
   });
 
   it("fits a phone: nothing runs off the side, lease and move-in stay on screen", async () => {
@@ -1357,6 +1402,33 @@ describe("a building's page", () => {
         expect(table, `${route}: the unit table`).toBe(0);
         expect(await say(page, "table.units thead")).toMatch(/move-in/i);
       }
+      await context.close();
+    }
+    // The narrowest phones in use (320 px, the first iPhone SE; 360 px, many Androids): each building's card is as
+    // wide as the page allows, with the same gutter on both sides.
+    for (const width of [320, 360]) {
+      const { page, context } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/", width, height: 812 });
+      expect(await overflowX(page), `/ at ${width} px`).toBe(0);
+      const gutters = await page.locator("a.card").evaluateAll((cards) =>
+        cards.map((c) => {
+          const box = c.getBoundingClientRect();
+          return [Math.round(box.left), Math.round(document.documentElement.clientWidth - box.right)];
+        }),
+      );
+      expect(gutters.length, `/ at ${width} px: the cards`).toBe(IDS.length);
+      for (const [left, right] of gutters) {
+        expect(left, `/ at ${width} px: the left gutter`).toBeGreaterThan(0);
+        expect(right, `/ at ${width} px: the right gutter`).toBe(left);
+      }
+      await context.close();
+    }
+    // A table with nothing in it says why in a sentence, which wraps on a phone.
+    for (const route of ["/b/old-town-park-2", "/b/old-town-park-3"]) {
+      const { page, context } = await openApp(noWebgl, site.origin, roughData, { route, width: 375, height: 812 });
+      expect(await page.locator("table.units tr.empty-row").count(), `${route}: the sentence`).toBe(1);
+      const table = await page.locator(".tbl-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(table, `${route}: the unit table`).toBe(0);
+      expect(await overflowX(page), route).toBe(0);
       await context.close();
     }
   });
@@ -1618,6 +1690,33 @@ describe("the 3D view", () => {
       expect(await highest.inputValue()).toBe("");
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
+      await context.close();
+    } finally {
+      await webgl.close();
+    }
+  });
+
+  it("keeps the note naming a plan inside the 3D panel on a phone, however long the plan's name", async () => {
+    const run = "X".repeat(120);
+    const data = compileWorld("long-plan-3d", [
+      [DAY3, { "stead-220": { units: [unit(null, 0, 2475, { floorplanName: `Large Studio ${run} - Unit 01`, sqft: null, availableDate: "2026-12-15" })] } }],
+    ]);
+    const webgl = await launch(true);
+    try {
+      const { page, context, errors } = await openApp(webgl, site.origin, data, { route: "/b/stead-220", width: 375, height: 812 });
+      await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
+      // A floor plan's row selects its stack band, and the note at the foot of the picture names the plan.
+      await page.locator("table.units tbody tr:not(.detail-row)").first().click();
+      const note = page.locator(".scene-note", { hasText: "stack band" });
+      await expect.poll(() => note.count(), { timeout: 20_000 }).toBe(1);
+      expect((await note.innerText()).replace(/\s+/g, " ")).toContain(run);
+      const [box, scene] = [(await note.boundingBox())!, (await page.locator(".scene-wrap").boundingBox())!];
+      expect(box.x, "the note's left edge").toBeGreaterThanOrEqual(scene.x);
+      expect(box.x + box.width, "the note's right edge").toBeLessThanOrEqual(scene.x + scene.width);
+      expect(box.y, "the note's top").toBeGreaterThanOrEqual(scene.y);
+      expect(await note.evaluate((el) => el.scrollWidth - el.clientWidth), "the note's text").toBe(0);
+      expect(await overflowX(page)).toBe(0);
+      expect(errors).toEqual([]);
       await context.close();
     } finally {
       await webgl.close();
