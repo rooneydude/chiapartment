@@ -561,12 +561,34 @@ table.units td.price-cell {
   white-space: normal;
 }
 
+/* A row's badge (NEW, BACK, PRICED) goes under its unit number where the column is narrow, rather than push the
+   move-in date off a phone; the number stays with its caret. */
+table.units td.unit-col {
+  white-space: normal;
+}
+
+table.units td.unit-col .row-toggle {
+  white-space: nowrap;
+}
+
+/* The site's plan name goes under its type where the column is narrow, rather than push the last columns off a
+   tablet; it keeps its one line, cut with an ellipsis. */
+table.units td.type-col {
+  white-space: normal;
+}
+
 /* The sixth column is Lease. Where no listing has a lease length (the site
    publishes none) it is a column of dashes: below 900 px it gives way. */
 @media (max-width: 900px) {
   table.units.no-lease th:nth-child(6),
   table.units.no-lease td.lease-col {
     display: none;
+  }
+
+  /* A column's heading may wrap ("Move-" / "in", "Rent" / "@12mo" / "↑") rather than hold its column wider than
+     what is in it. (The dashboard's lease-start table fits as it is.) */
+  table.units:not(.start-table) th {
+    white-space: normal;
   }
 }
 
@@ -618,6 +640,7 @@ table.units .plan-name {
   max-width: 11ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   vertical-align: bottom;
   color: var(--text-muted);
   font-size: 12px;
@@ -871,6 +894,11 @@ table.units tbody tr.empty-row td {
     max-width: 12ch;
   }
 
+  /* …and the second line of a cell ("12 mo $2,334") may take two. */
+  table.units .lease-compare {
+    white-space: normal;
+  }
+
   /* …and a long type name: 10ch holds the longest word a site has used ("Convertible", about 9ch) */
   table.units .type-name {
     max-width: 10ch;
@@ -898,10 +926,18 @@ table.units tbody tr.empty-row td {
   }
 }
 
-/* The narrowest: the second line of a cell ("12 mo $2,334") may take two. */
-@media (max-width: 380px) {
-  table.units .lease-compare {
-    white-space: normal;
+/* The narrowest phones (320 px wide, or a larger phone zoomed in): a narrower margin and tighter cells, so that
+   the unit table's five columns fit. */
+@media (max-width: 350px) {
+  .shell {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  table.units th,
+  table.units td {
+    padding-left: 3px;
+    padding-right: 3px;
   }
 }
 

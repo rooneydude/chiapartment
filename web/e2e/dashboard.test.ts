@@ -202,6 +202,29 @@ const rough: [string, Run][] = [
 ];
 
 /** "Jul 19, 2027": a day as the page writes it. */
+// ---- one building's table with every badge a row can carry ------------------
+/** 1225 Old Town with a Convertible and four one-bedrooms: today one is listed for the first time (NEW), one is back
+ *  after a day away (BACK) and one was listed yesterday without a price (PRICED). Each is priced for 18 months and
+ *  for 12, as 1225 prices them. */
+const badges: [string, Run][] = (() => {
+  const terms = (price: number, twelve: number) => ({ leaseTermMonths: 18, leaseTerms: [{ months: 12, price: twelve }, { months: 18, price }] });
+  const studio = () => unit("0417", 0, 2767, { planType: "Convertible", floorplanName: "bhre8.1 Convertible", ...terms(2767, 2814), availableDate: "2027-02-23" });
+  const oneBed = (n: string, price: number) => unit(n, 1, price, { floorplanName: "bhra6.1 1 BR, 1 BTH", ...terms(price, price), availableDate: "2027-02-16" });
+  return [
+    [DAY1, { "1225-old-town": { units: [studio(), oneBed("0510", 3466), oneBed("0705", 3466)] } }],
+    [
+      DAY2,
+      {
+        "1225-old-town": {
+          units: [studio(), oneBed("0510", 3466)],
+          alsoListed: [{ unitNumber: "1608", floorplanName: "bhra6.1 1 BR, 1 BTH", beds: 1, note: "Contact for Pricing" }],
+        },
+      },
+    ],
+    [DAY3, { "1225-old-town": { units: [studio(), oneBed("0510", 3466), oneBed("0705", 3466), oneBed("1608", 3511), oneBed("0922", 3603)] } }],
+  ];
+})();
+
 const long = (day: string): string =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -209,12 +232,14 @@ let site: Awaited<ReturnType<typeof serveDist>>;
 let noWebgl: Browser;
 let ordinaryData: string;
 let roughData: string;
+let badgeData: string;
 
 beforeAll(async () => {
   site = await serveDist();
   noWebgl = await launch(false);
   ordinaryData = compileWorld("ordinary", ordinary);
   roughData = compileWorld("rough", rough);
+  badgeData = compileWorld("badges", badges);
 });
 afterAll(async () => {
   await noWebgl?.close();
@@ -851,6 +876,69 @@ describe("the dashboard", () => {
     }
   });
 });
+
+/** The unit table on a building's page as it is laid out: how far it runs past its box, the headings shown, each
+ *  row's unit number with its caret, badge and plan name and the line each sits on, and every place a line ends
+ *  between two letters or digits of a word. */
+const unitLayout = (page: Page) =>
+  page.evaluate(() => {
+    const wrap = document.querySelector(".tbl-wrap:not(.start-tbl-wrap)") as HTMLElement;
+    const table = wrap.querySelector("table.units")!;
+    const range = document.createRange();
+    const shown = (el: Element): boolean => (el as HTMLElement).offsetParent !== null;
+    /** One box's middle is level with another box: the two sit on one line. */
+    const level = (box: DOMRect, other: DOMRect): boolean => (box.top + box.bottom) / 2 > other.top && (box.top + box.bottom) / 2 < other.bottom;
+    /** A box's text, line by line, and where a line ends inside a word. */
+    const read = (el: Element) => {
+      const lines: string[] = [];
+      const splits: string[] = [];
+      let bottom = -Infinity;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.textContent ?? "";
+        for (let i = 0; i < t.length; i++) {
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = range.getClientRects()[0];
+          if (!r || r.width === 0) continue;
+          if (lines.length > 0 && r.top < bottom - 2) {
+            bottom = Math.max(bottom, r.bottom);
+          } else {
+            if (lines.length > 0 && i > 0 && /[\p{L}\p{N}]/u.test(t[i - 1]!) && /[\p{L}\p{N}]/u.test(t[i]!)) splits.push(`${t.slice(0, i)}|${t.slice(i)}`);
+            lines.push("");
+            bottom = r.bottom;
+          }
+          lines.push(lines.pop()! + t[i]!);
+        }
+      }
+      return { lines, splits };
+    };
+    const rows = [...table.querySelectorAll("tbody tr:not(.detail-row):not(.empty-row)")].map((tr) => {
+      const button = tr.querySelector(".row-toggle")!;
+      const caret = button.querySelector(".caret")!;
+      range.selectNodeContents(button);
+      range.setStartAfter(caret);
+      const number = range.getBoundingClientRect();
+      const unit = range.toString();
+      const badge = tr.querySelector("td:first-child .badge");
+      const plan = tr.querySelector(".plan-name");
+      return {
+        unit,
+        caret: level(caret.getBoundingClientRect(), number) ? "beside the number" : "on another line",
+        badge: badge ? `${badge.textContent} ${level(badge.getBoundingClientRect(), button.getBoundingClientRect()) ? "beside" : "under"} the number` : "",
+        plan:
+          plan && shown(plan)
+            ? `${read(plan).lines.length} line, ${level(plan.getBoundingClientRect(), tr.querySelector(".type-name")!.getBoundingClientRect()) ? "beside" : "under"} the type`
+            : "",
+      };
+    });
+    return {
+      past: wrap.scrollWidth - wrap.clientWidth,
+      headings: [...table.querySelectorAll("thead th")].filter(shown).map((th) => (th.textContent ?? "").trim()),
+      rows,
+      splits: [...table.querySelectorAll("th, td")].filter(shown).flatMap((cell) => read(cell).splits),
+    };
+  });
 
 describe("a building's page", () => {
   it("shows every listed unit with rent, lease length and move-in date, and the lease table in a row", async () => {
@@ -1492,6 +1580,85 @@ describe("a building's page", () => {
       const table = await page.locator(".tbl-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
       expect(table, `${route}: the unit table`).toBe(0);
       expect(await overflowX(page), route).toBe(0);
+      await context.close();
+    }
+  });
+
+  it("keeps a unit table on a phone's screen with every bed type and NEW, BACK and PRICED rows, as advertised or priced for 12 months", async () => {
+    // A row's badge sat beside its unit number and no heading could wrap, so with all beds shown 1225 Old Town's
+    // table ran past its box on every phone and cut off the move-in dates (17 px at 375 px, 72 at 320).
+    const twelve = (page: Page) => page.locator('select:has(option[value="site"])').selectOption("12");
+    for (const width of [375, 414]) {
+      const { page, context, errors } = await openApp(noWebgl, site.origin, badgeData, { route: "/b/1225-old-town", width, height: 812 });
+      await page.locator(".chip", { hasText: "All beds" }).click();
+      for (const lease of ["as advertised", "for 12 months"]) {
+        if (lease === "for 12 months") await twelve(page);
+        const at = `${width} px, ${lease}`;
+        const table = await unitLayout(page);
+        expect(table.past, `${at}: the table past its box`).toBe(0);
+        expect(table.headings, at).toEqual(expect.arrayContaining(["Unit", "Type", "Lease", "Move-in"]));
+        expect(table.rows.map((r) => r.unit).sort(), at).toEqual(["0417", "0510", "0705", "0922", "1608"]);
+        expect(table.rows.map((r) => r.badge.split(" ")[0]).filter(Boolean).sort(), `${at}: the badges`).toEqual(["BACK", "NEW", "PRICED"]);
+        expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+        expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+        expect(await overflowX(page), at).toBe(0);
+      }
+      expect(errors).toEqual([]);
+      await context.close();
+    }
+    // The narrowest phones (320 px, 360 px): every building's table with all beds shown, as advertised and, where
+    // the building prices it, for 12 months.
+    for (const width of [320, 360]) {
+      const priced: string[] = [];
+      for (const id of IDS) {
+        const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData, { route: `/b/${id}`, width, height: 812 });
+        const all = page.locator(".chip", { hasText: "All beds" });
+        if (await all.count()) await all.click();
+        const select = page.locator('select:has(option[value="site"])');
+        const lengths = (await select.count()) ? await select.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)) : [];
+        for (const lease of lengths.includes("12") ? ["as advertised", "for 12 months"] : ["as advertised"]) {
+          if (lease === "for 12 months") {
+            await twelve(page);
+            priced.push(id);
+          }
+          const at = `${id} at ${width} px, ${lease}`;
+          const table = await unitLayout(page);
+          expect(table.past, `${at}: the table past its box`).toBe(0);
+          expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+          expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+          expect(await overflowX(page), at).toBe(0);
+        }
+        expect(errors).toEqual([]);
+        await context.close();
+      }
+      expect(priced, `${width} px: the tables priced for 12 months`).toEqual(["1225-old-town"]);
+    }
+  });
+
+  it("keeps a unit table inside its box on a tablet and a desktop priced for 12 months, and each badge and plan name beside its unit where there is room", async () => {
+    // Priced for 12 months, the "Rent @12mo" heading and the plan name beside each type held 1225 Old Town's table
+    // wide: it ran 80 px past its box at 768 px, and 13 px past at 1440 px.
+    for (const width of [768, 1024, 1440]) {
+      const { page, context, errors } = await openApp(noWebgl, site.origin, badgeData, { route: "/b/1225-old-town", width, height: 900 });
+      await page.locator(".chip", { hasText: "All beds" }).click();
+      for (const lease of ["as advertised", "for 12 months"]) {
+        if (lease === "for 12 months") await page.locator('select:has(option[value="site"])').selectOption("12");
+        const at = `${width} px, ${lease}`;
+        const table = await unitLayout(page);
+        expect(table.past, `${at}: the table past its box`).toBe(0);
+        expect(table.headings, at).toEqual(expect.arrayContaining(["Unit", "Fl", "Type", "SqFt", "Lease", "Move-in", "Listed"]));
+        expect(table.rows, at).toHaveLength(5);
+        // A plan name keeps to one line, cut short where it is long.
+        expect(table.rows.filter((r) => !r.plan.startsWith("1 line,")), `${at}: a plan name`).toEqual([]);
+        if (width === 1024) {
+          // With room to spare nothing goes to a second line: each badge stays beside its number, each plan name beside its type.
+          expect(table.rows.filter((r) => r.badge.endsWith("under the number") || r.plan !== "1 line, beside the type"), at).toEqual([]);
+        }
+        expect(table.rows.filter((r) => r.caret !== "beside the number"), `${at}: a caret apart from its number`).toEqual([]);
+        expect(table.splits, `${at}: a word split across two lines`).toEqual([]);
+        expect(await overflowX(page), at).toBe(0);
+      }
+      expect(errors).toEqual([]);
       await context.close();
     }
   });

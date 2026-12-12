@@ -720,6 +720,7 @@ export default function AvailabilityTable({
                     onMouseLeave={() => hoverUnit(null)}
                   >
                     <td
+                      className="unit-col"
                       title={
                         u.unitNumber === null
                           ? "The site lists this as a floorplan / stack with a starting price, not as an individual unit"
@@ -779,6 +780,7 @@ export default function AvailabilityTable({
                       {floor ?? "—"}
                     </td>
                     <td
+                      className="type-col"
                       title={
                         u.planType
                           ? `The site calls this a "${u.planType}" — counted with ${bedsLabel(u.beds)} listings`
