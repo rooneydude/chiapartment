@@ -2,9 +2,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
+import type { AlsoListed, BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData, computeWarnings, readSinceOf, type OkRun } from "../src/build-data";
+import { buildData, computeWarnings, readSinceOf, withLastPrices, type OkRun } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -845,6 +845,37 @@ describe("buildData: how far ahead of a move-in day the building lists", () => {
     write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
     buildData(ROOT);
     expect(readHistory().listingLead).toBeUndefined();
+  });
+});
+
+describe("withLastPrices: what a row listed without a price last cost", () => {
+  const PLAN = "Large 1BR - Unit 06";
+  const alone = (beds: number | null = 1): AlsoListed => ({ unitNumber: null, floorplanName: PLAN, beds, note: "Contact for pricing" });
+  const at = (timestamp: string, units: object[], adapter = "stead220-apartments") => ({ timestamp, adapter, units }) as OkRun;
+  const apt = (n: string, price: number, beds = 1) => ({ ...unit(n, price), floorplanName: PLAN, beds });
+  // Read by plans on 11 Dec, then apartment by apartment: on 15 Dec the plan's apartments are all let.
+  const runs = [
+    at("2026-12-11T15:00:00Z", [{ ...unit("x", 3450), unitNumber: null, floorplanName: PLAN }], "stead220"),
+    at("2026-12-13T15:00:00Z", [apt("2206", 3780), apt("2406", 3820)]),
+    at("2026-12-14T15:00:00Z", [apt("2206", 3700), apt("2406", 3650), apt("3106", 3200, 2)]),
+    at("2026-12-15T15:00:00Z", []),
+  ];
+
+  it("takes a plan's last price from its apartments, the lowest in the last run that priced any", () => {
+    expect(withLastPrices([alone()], runs)).toEqual([{ ...alone(), lastPrice: 3650, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    // Before its apartments were listed: the plan's own row.
+    expect(withLastPrices([alone()], [runs[0]!, runs[3]!])).toEqual([{ ...alone(), lastPrice: 3450, lastPricedAt: "2026-12-11T15:00:00Z" }]);
+    // The same plan name with another bed count is another plan.
+    expect(withLastPrices([alone(2)], runs)).toEqual([{ ...alone(2), lastPrice: 3200, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    expect(withLastPrices([alone(0)], runs)).toEqual([alone(0)]);
+  });
+
+  it("takes an apartment's from that apartment alone, and leaves a row with a price or no key as it is", () => {
+    const let2206: AlsoListed = { unitNumber: "2206", floorplanName: PLAN, beds: 1, note: "Contact for pricing" };
+    expect(withLastPrices([let2206], runs)).toEqual([{ ...let2206, lastPrice: 3700, lastPricedAt: "2026-12-14T15:00:00Z" }]);
+    const priced: AlsoListed = { ...alone(), price: 3600, note: "No apartment listed" };
+    const unkeyed = alone(null);
+    expect(withLastPrices([priced, unkeyed], runs)).toEqual([priced, unkeyed]);
   });
 });
 

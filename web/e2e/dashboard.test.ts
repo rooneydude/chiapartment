@@ -1414,6 +1414,34 @@ describe("a building's page", () => {
     await context.close();
   });
 
+  it("counts a Stead plan shown alone and the plan's own apartments as one listing", async () => {
+    // Read apartment by apartment. Plan 06 lists #2206 and #2406, plan 05 none. On the third day
+    // both are let, so plan 06 is shown alone, and plan 05 lists #1305: one new, two removed.
+    const [plan06, plan05, reader] = ["Large 1BR - Unit 06", "Medium Studio - Unit 05", "stead220-apartments"];
+    const apt = (n: string, beds: number, price: number, floorplanName: string) =>
+      unit(n, beds, price, { floorplanName, sqft: null, availableDate: "2026-12-15" });
+    const alone = (floorplanName: string, beds: number) => ({ unitNumber: null, floorplanName, beds, note: "Contact for pricing" });
+    const data = compileWorld("plan-alone", [
+      [DAY1, { "stead-220": { reader, units: [apt("2206", 1, 3780, plan06), apt("2406", 1, 3820, plan06)], alsoListed: [alone(plan05, 0)] } }],
+      [DAY2, { "stead-220": { reader, units: [apt("2206", 1, 3700, plan06), apt("2406", 1, 3650, plan06)], alsoListed: [alone(plan05, 0)] } }],
+      [DAY3, { "stead-220": { reader, units: [apt("1305", 0, 2400, plan05)], alsoListed: [alone(plan06, 1)] } }],
+    ]);
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/stead-220" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await say(page, ".bldg-head .meta")).toContain("all sizes: 1 new · 2 removed");
+    const shownAlone = page.locator(".also-listed li", { hasText: plan06 });
+    expect(await shownAlone.count()).toBe(1);
+    expect(await shownAlone.locator(".badge.new").count(), "plan 06 was on the site at the previous scrape").toBe(0);
+    // Its price is its apartments' latest: the lowest on the second day.
+    expect(await say(page, ".also-listed")).toContain("last listed with a price on Nov 18: $3,650");
+    const removed = await say(page, ".removed-block");
+    expect(removed).toContain("#2206");
+    expect(removed).toContain("#2406");
+    expect(removed, "plan 05 is still on the site, with an apartment").not.toContain(plan05);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("lists a site's floor plans, what it gives no number for, and what it lists without a price", async () => {
     const { page, context } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/stead-220" });
     await page.locator(".chip", { hasText: "All beds" }).click();

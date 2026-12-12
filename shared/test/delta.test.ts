@@ -334,6 +334,58 @@ describe("computeDelta with run history (deltaContextFor)", () => {
     expect(d.removedAlsoListed).toBeUndefined();
   });
 
+  it("counts a plan shown alone and the plan's own apartments as one listing", () => {
+    // Stead 220, read apartment by apartment. 18 Nov: plan 06 lists #2206, plan 05 none.
+    // 19 Nov: #2206 is let, so plan 06 is shown alone, and plan 05 lists #1305.
+    const apt = (n: string, name: string, beds: number, price: number) => unit(n, price, { floorplanName: name, beds });
+    const runs = [
+      run("18", [apt("2206", "Large 1BR - Unit 06", 1, 3700)], [unpriced("Medium Studio - Unit 05")]),
+      run("19", [apt("1305", "Medium Studio - Unit 05", 0, 2400)], [unpriced("Large 1BR - Unit 06", 1)]),
+    ];
+    const d = diff(runs);
+    expect(d.newUnits.map((u) => u.unitNumber)).toEqual(["1305"]);
+    expect(d.removedUnits.map((u) => u.unitNumber)).toEqual(["2206"]);
+    expect(d.newAlsoListed).toBeUndefined();
+    expect(d.removedAlsoListed).toBeUndefined();
+  });
+
+  it("still reports a plan shown alone that is new or gone, and an apartment listed without a price", () => {
+    // The same plan name with another bed count is another plan; an apartment is matched by its number alone.
+    const apt = (n: string, price: number) => unit(n, price, { floorplanName: "Large 1BR - Unit 06", beds: 1 });
+    const floorless: AlsoListed = {
+      unitNumber: "1206",
+      floorplanName: "Large 1BR - Unit 06",
+      beds: 1,
+      note: "The tracker could not read its floor, which its rent depends on",
+    };
+    const runs = [
+      run("18", [apt("2206", 3700)], [unpriced("Medium Studio - Unit 05")]),
+      run("19", [apt("2206", 3700)], [unpriced("Large 1BR - Unit 06", 2), floorless]),
+    ];
+    const d = diff(runs);
+    expect(d.newAlsoListed).toEqual([unpriced("Large 1BR - Unit 06", 2), floorless]);
+    expect(d.removedAlsoListed).toEqual([unpriced("Medium Studio - Unit 05")]);
+    // #1206 leaves while its plan stays: gone.
+    const left = diff([...runs, run("20", [apt("2206", 3700)], [])]);
+    expect(left.removedAlsoListed).toEqual([unpriced("Large 1BR - Unit 06", 2), floorless]);
+  });
+
+  it("counts a plan as on the site through an apartment it lists without a price", () => {
+    // Plan 06 lists only #1206, whose floor cannot be read; then it is shown alone; then it lists #1206 again.
+    const floorless: AlsoListed = { unitNumber: "1206", floorplanName: "Large 1BR - Unit 06", beds: 1, note: "The tracker could not read its floor" };
+    const runs = [
+      run("18", [], [floorless]),
+      run("19", [], [unpriced("Large 1BR - Unit 06", 1)]),
+      run("20", [], [floorless]),
+    ];
+    const shownAlone = diff(runs.slice(0, 2));
+    expect(shownAlone.newAlsoListed).toBeUndefined();
+    expect(shownAlone.removedAlsoListed).toEqual([floorless]);
+    const listsOne = diff(runs);
+    expect(listsOne.newAlsoListed).toEqual([floorless]);
+    expect(listsOne.removedAlsoListed).toBeUndefined();
+  });
+
   it("marks a unit that left and came back, and only that one", () => {
     const runs = [
       run("01", [unit("705", 3275), unit("602", 2790)]),

@@ -22,6 +22,9 @@ export function alsoListedKey(r: Pick<AlsoListed, "unitNumber" | "floorplanName"
   return r.beds !== null ? `fp:${r.beds}:${r.floorplanName}` : null;
 }
 
+/** A floor plan as a site lists it, whatever its apartments' numbers: its name and bed count. */
+const planOf = (r: Pick<AlsoListed, "floorplanName" | "beds">): string => `${r.beds}:${r.floorplanName}`;
+
 /** Keys of all the rows that can be keyed. */
 export function alsoListedKeys(rows: readonly AlsoListed[] | undefined): string[] {
   const keys: string[] = [];
@@ -353,13 +356,19 @@ export function computeDelta(
   // Rows without a price: only between two runs that both record them.
   if (ctx.prevAlsoListed !== undefined && ctx.currAlsoListed !== undefined) {
     const onSiteBefore = new Set<string>([...prevByKey.keys(), ...pricedBefore, ...unpricedBefore]);
+    // A plan's own row (no unit number) and the plan's apartments are one
+    // listing on the site: a plan whose last apartment is let is shown as
+    // the plan alone, and a plan shown alone may come to list an apartment.
+    // The apartments are new or gone; the plan is neither.
+    const plansBefore = new Set([...prevUnits, ...ctx.prevAlsoListed].map(planOf));
+    const plansNow = new Set([...currUnits, ...ctx.currAlsoListed].map(planOf));
     const added = ctx.currAlsoListed.filter((row) => {
       const key = alsoListedKey(row);
-      return key !== null && !onSiteBefore.has(key);
+      return key !== null && !onSiteBefore.has(key) && !(!row.unitNumber && plansBefore.has(planOf(row)));
     });
     const gone = ctx.prevAlsoListed.filter((row) => {
       const key = alsoListedKey(row);
-      return key !== null && !seen.has(key) && !stillListed.has(key);
+      return key !== null && !seen.has(key) && !stillListed.has(key) && !(!row.unitNumber && plansNow.has(planOf(row)));
     });
     if (added.length > 0) delta.newAlsoListed = added;
     if (gone.length > 0) delta.removedAlsoListed = gone;

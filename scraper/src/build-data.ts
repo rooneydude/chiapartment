@@ -71,17 +71,24 @@ const share = (units: UnitListing[], has: (u: UnitListing) => boolean): number =
 /**
  * For rows now listed without a price: the price the same plan / unit last
  * carried on the site, and when — "Contact for Pricing" after $2,250 says
- * more than "Contact for Pricing" alone.
+ * more than "Contact for Pricing" alone. A plan's own row (no unit number)
+ * takes it from the last run that priced the plan or any of its apartments
+ * (same plan name and bed count), at the lowest of them, as the plan's
+ * "starting from" price would be: a plan whose last apartment was let is
+ * shown alone, and its apartments' rents are its latest prices.
  */
 export function withLastPrices(rows: AlsoListed[], okRuns: OkRun[]): AlsoListedCompiled[] {
   return rows.map((row) => {
     if (row.price !== undefined) return row;
     const key = alsoListedKeys([row])[0];
     if (!key) return row;
+    const same = row.unitNumber
+      ? (u: UnitListing) => listingKey(u) === key
+      : (u: UnitListing) => u.floorplanName === row.floorplanName && u.beds === row.beds;
     for (let i = okRuns.length - 1; i >= 0; i--) {
       const run = okRuns[i]!;
-      const was = run.units.find((u) => listingKey(u) === key);
-      if (was) return { ...row, lastPrice: was.price, lastPricedAt: run.timestamp };
+      const was = run.units.filter(same);
+      if (was.length > 0) return { ...row, lastPrice: Math.min(...was.map((u) => u.price)), lastPricedAt: run.timestamp };
     }
     return row;
   });
