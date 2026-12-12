@@ -223,12 +223,13 @@ export const BuildingConfigSchema = z.object({
        * below), and where any of these is gone or another is new, the
        * building's page and the run's summary quote them, for a person to
        * check the site and bring this and rentIsLowest into line. Copied as
-       * the warning quotes them; case, spacing, figures, quotation marks and
-       * closing stops do not matter (sameSentence in
-       * scraper/src/adapters/smallPrint.ts). Recorded only for a building
-       * read through SightMap, the one feed whose small print the tracker
-       * reads, at most 20, and each one sentence a run reads as it is
-       * written: loading buildings.json refuses any other
+       * the warning quotes them (one a run cut short, past 2,000 characters,
+       * may be copied as quoted, "…" and all, or in full); case, spacing,
+       * figures, quotation marks and closing stops do not matter
+       * (sameSentence in scraper/src/adapters/smallPrint.ts). Recorded only
+       * for a building read through SightMap, the one feed whose small print
+       * the tracker reads, at most 20, and each one sentence a run reads as
+       * it is written: loading buildings.json refuses any other
        * (recordedSmallPrintProblems in scraper/src/observed.ts), as no run
        * would ever read it.
        */
@@ -513,10 +514,19 @@ export const BuildingSnapshotSchema = z.object({
     .object({
       /**
        * The sentences of the site's small print that speak of the lowest
-       * possible rent, as plain words (lowestPossibleSentences in
-       * scraper/src/adapters/smallPrint.ts): none, where it has none.
+       * possible rent, as plain words (readSmallPrint in
+       * scraper/src/adapters/smallPrint.ts): none, where it has none. Each
+       * whole, up to 2,000 characters.
        */
       lowestPossibleSentences: z.array(z.string()).optional(),
+      /**
+       * Which of those the run cut short, by their place in
+       * lowestPossibleSentences: a sentence longer than 2,000 characters is
+       * read to there, cut at a word. Absent where it cut none, as it
+       * mostly does. One cut short matches one that starts with its words
+       * (sameSentence), and a warning quotes it with "…" after it.
+       */
+      cutSentences: z.array(z.number().int().nonnegative()).optional(),
     })
     .optional(),
 });

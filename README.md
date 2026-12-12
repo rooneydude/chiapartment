@@ -304,19 +304,21 @@ sentence with the claim's words in it: "lowest possible", or "least",
 hyphens, commas, brackets or quotation marks, with up to three words
 between, figures and signs among them ("lowest rent possible", "lowest
 12-month rent possible"), whatever the sentence says of them, a denial
-included. A
-sentence that points back ("It is the lowest possible.") is kept with the
-one before it. The run records them in its snapshot
-(`observed.lowestPossibleSentences`). Where one recorded is gone or
+included. A sentence that points back ("It is the lowest possible.") is
+read with the one before it. Each is read whole, up to 2,000 characters; a
+longer one is read to there, cut at a word. The run records them in its
+snapshot (`observed.lowestPossibleSentences`, and any it cut short in
+`observed.cutSentences`). Where one recorded is gone or
 another is new, the building's page, its card and `brief.json` carry a
 data warning that quotes every one and says what the dashboard says, and
 the run's summary lists it, for a person to check the site and bring
 `lowestPossibleSentences` (and `rentIsLowest`, if the claim has changed)
 into line. Sentences are compared word for word, whatever their case,
-spacing, quotation marks, closing stop or figures (a date or an amount
-may change from day to day); one the run cut short at 240 characters
-matches one that starts with its words, if at least 60 characters of it
-are there. So any rewording of a sentence with the claim's words raises
+spacing, quotation marks, closing stop (a sentence's own "…" among them)
+or figures (a date or an amount may change from day to day); one the run
+cut short matches one that starts with its words, and the warning quotes
+it as far as it was read, with "…" after it. So any rewording of a
+sentence with the claim's words, in its first 2,000 characters, raises
 the warning, whatever it means; a claim made in other words ("lowest
 available", "starting price") is not seen. The warning is worked out
 against `buildings.json` each time the data is compiled, so it goes as

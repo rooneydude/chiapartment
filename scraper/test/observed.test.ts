@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { adapters } from "../src/adapters/index";
-import { kept, SENTENCES_KEPT } from "../src/adapters/smallPrint";
+import { bounded, SENTENCES_KEPT } from "../src/adapters/smallPrint";
 import { recordedSmallPrintProblems, siteDisagreements } from "../src/observed";
 import { loadConfig } from "../src/run";
 
@@ -18,6 +18,9 @@ const REPO = join(import.meta.dirname, "..", "..");
 const sinclair = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
 /** Plan A's sentence, Plan B's, and so on: as many as a run reads, and one more. */
 const plans = Array.from({ length: SENTENCES_KEPT + 1 }, (_, i) => `Plan ${String.fromCharCode(65 + i)} has the lowest possible rent.`);
+/** The Sinclair's sentence run on past the 2,000 characters a run reads of one, and as a run reads it: cut short. */
+const long = `${sinclair.slice(0, -1)}, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+const longCut = bounded(long).text;
 
 describe("siteDisagreements", () => {
   const start =
@@ -51,9 +54,37 @@ describe("siteDisagreements", () => {
         { lowestPossibleSentences: ["Rents as of 12/11/2026 are the lowest possible."] },
       ),
     ).toEqual([]);
-    // A sentence kept cut short matches the one recorded in full.
-    const long = `${sinclair.slice(0, -1)}, ${"and the parking pass is extra ".repeat(8)}to the end.`;
-    expect(siteDisagreements({ lowestPossibleSentences: [kept(long)] }, { rentIsLowest: true, lowestPossibleSentences: [long] })).toEqual([]);
+    // A sentence the run cut short matches the one recorded in full, and the one recorded as a warning quotes it.
+    expect(longCut).not.toBe(long);
+    for (const recordedLong of [long, `${longCut}…`]) {
+      expect(siteDisagreements({ lowestPossibleSentences: [longCut], cutSentences: [0] }, { lowestPossibleSentences: [recordedLong] })).toEqual([]);
+    }
+  });
+
+  it("goes by every word of a long sentence, and by the cut a run records, not by a sentence's own “…”", () => {
+    // The sixth check's cases. A change past 240 characters, where runs once cut a sentence short:
+    const opening = `Base Rent shown, which includes the required monthly fees ${"and the charges listed in the lease ".repeat(5)}for the home you select,`;
+    const claim = `${opening} is the lowest possible rental price.`;
+    const denial = `${opening} is not the lowest possible rental price.`;
+    expect(siteDisagreements({ lowestPossibleSentences: [denial] }, { lowestPossibleSentences: [claim] })).toEqual([
+      `${start}it no longer says “${claim}”, and it now says “${denial}” ${saysItNot}`,
+    ]);
+    // Without its cut recorded, a sentence the run cut short is one that ends there, and quoted as such.
+    expect(siteDisagreements({ lowestPossibleSentences: [longCut] }, { lowestPossibleSentences: [long] })).toEqual([
+      `${start}it no longer says “${long}”, and it now says “${longCut}”. ${saysItNot}`,
+    ]);
+    // A cut recorded for another sentence is not this one's.
+    expect(siteDisagreements({ lowestPossibleSentences: [plans[0]!, longCut], cutSentences: [0] }, { lowestPossibleSentences: [plans[0]!, long] })).toEqual([
+      `${start}it no longer says “${long}”, and it now says “${longCut}”. ${saysItNot}`,
+    ]);
+    // Cut short, a sentence matches any that starts with its words: here The Sinclair's, said to be cut, the long one.
+    expect(siteDisagreements({ lowestPossibleSentences: [sinclair], cutSentences: [0] }, { lowestPossibleSentences: [long] })).toEqual([]);
+    // A site's sentence ending "...": its closing stop, so not the same as one that goes on.
+    const trailing = `${sinclair.slice(0, -1)}\u2026`;
+    const goesOn = `${sinclair.slice(0, -1)}, except where it is not.`;
+    expect(siteDisagreements({ lowestPossibleSentences: [trailing] }, { lowestPossibleSentences: [goesOn] })).toEqual([
+      `${start}it no longer says “${goesOn}”, and it now says “${trailing}” ${saysItNot}`,
+    ]);
   });
 
   it("quotes a sentence the site now has that buildings.json does not record", () => {
@@ -70,6 +101,15 @@ describe("siteDisagreements", () => {
     ]);
     expect(siteDisagreements({ lowestPossibleSentences: [reworded] }, { lowestPossibleSentences: [sinclair] })).toEqual([
       `${start}it no longer says “${sinclair}”, and it now says “${reworded}” ${saysItNot}`,
+    ]);
+  });
+
+  it("quotes a sentence the run cut short as far as it read, and marks it so", () => {
+    expect(siteDisagreements({ lowestPossibleSentences: [longCut], cutSentences: [0] }, undefined)).toEqual([
+      `${start}it says “${longCut}…” ${saysItNot}`,
+    ]);
+    expect(siteDisagreements({ lowestPossibleSentences: [sinclair, longCut], cutSentences: [1] }, { lowestPossibleSentences: [plans[0]!] })).toEqual([
+      `${start}it no longer says “${plans[0]}”, and it now says “${sinclair}” and “${longCut}…” ${saysItNot}`,
     ]);
   });
 
@@ -131,10 +171,11 @@ describe("recordedSmallPrintProblems", () => {
     expect(recordedSmallPrintProblems(at("sightmap", ["Prices change daily. It is the lowest possible."]), true)).toEqual([]);
     // Written with a page's marks, it is read as its words.
     expect(recordedSmallPrintProblems(at("sightmap", ["Base Rent shown is the **lowest&nbsp;possible** rental price."]), true)).toEqual([]);
-    // Longer than a run keeps whole: the run's, cut short, matches it.
-    const long = `${sinclair.slice(0, -1)}, ${"and the parking pass is extra ".repeat(8)}to the end.`;
-    expect(kept(long)).not.toBe(long);
-    expect(recordedSmallPrintProblems(at("sightmap", [long]), true)).toEqual([]);
+    // Longer than a run reads whole: the run's, cut short, matches it; and so does it recorded as a warning quotes it.
+    expect(recordedSmallPrintProblems(at("sightmap", [long, `${longCut}…`]), true)).toEqual([]);
+    // Long, but not that long: read whole.
+    const longish = `${sinclair.slice(0, -1)}, ${"and the parking pass is extra ".repeat(8)}to the end.`;
+    expect(recordedSmallPrintProblems(at("sightmap", [longish]), true)).toEqual([]);
   });
 
   it("refuses any where the building's adapter does not read the small print", () => {
@@ -157,14 +198,13 @@ describe("recordedSmallPrintProblems", () => {
     ]);
     const withMore = `${sinclair} Fees are extra.`;
     const two = `${plans[0]} ${plans[1]}`;
-    // The first cut short where a run keeps it, which still matches the whole: the second would be new on every run.
-    const long = `${sinclair.slice(0, -1)}, ${"and the parking pass is extra ".repeat(8)}to the end.`;
+    // The first cut short where a run reads it, which still matches the whole: the second would be new on every run.
     const longThenTwo = `${long} ${plans[1]}`;
     const not = "is not one sentence as a run reads it, so every run would quote it as gone or the site's as new: from";
     expect(recordedSmallPrintProblems(at("sightmap", [withMore, two, longThenTwo]), true)).toEqual([
       `${field}[0] ${not} “${withMore}” a run reads “${sinclair}”`,
       `${field}[1] ${not} “${two}” a run reads “${plans[0]}” and “${plans[1]}”`,
-      `${field}[2] ${not} “${longThenTwo}” a run reads “${kept(long)}” and “${plans[1]}”`,
+      `${field}[2] ${not} “${longThenTwo}” a run reads “${longCut}…” and “${plans[1]}”`,
     ]);
   });
 });

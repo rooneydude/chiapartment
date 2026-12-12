@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
+import { bounded } from "../src/adapters/smallPrint";
 import { buildData } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
@@ -641,6 +642,18 @@ describe("buildData: warnings and notes that must not vanish", () => {
     writeConfig();
     buildData(ROOT);
     expect(mismatch()).toEqual([]);
+    // A sentence the run cut short, past the 2,000 characters it reads of one: its cut is kept with the snapshot, so
+    // it matches the sentence recorded in full, and is quoted as cut where it is not recorded.
+    const long = `${words.slice(0, -1)}, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+    const { text: longCut, cut } = bounded(long);
+    expect(cut).toBe(true);
+    write("2026-12-15T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [longCut], cutSentences: [0] } });
+    writeConfig({ adapter: "sightmap", publishes: { rentIsLowest: true, lowestPossibleSentences: [long] } });
+    buildData(ROOT);
+    expect(mismatch()).toEqual([]);
+    writeConfig(recorded);
+    buildData(ROOT);
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: `${start}it no longer says “${words}”, and it now says “${longCut}…” ${saysIt}` }]);
   });
 
   it("keeps a warning through a second run on the same day (judged against yesterday, like the brief)", () => {

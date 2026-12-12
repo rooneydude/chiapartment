@@ -5,7 +5,7 @@ import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
 import { siteDisagreements } from "../observed";
 import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
-import { lowestPossibleSentences } from "./smallPrint";
+import { readSmallPrint, type SmallPrintReading } from "./smallPrint";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
 
 /**
@@ -214,15 +214,16 @@ function smallPrintTexts(data: SmallPrint): string[] {
 
 /**
  * The sentences of the feed's small print that speak of the lowest possible
- * rent (lowestPossibleSentences), as The Sinclair's does. The building's
- * config records the ones a person last read
- * (publishes.lowestPossibleSentences), and whether the dashboard repeats
- * the claim (publishes.rentIsLowest, whose doc says where); each run records
- * the ones its feed has (BuildingSnapshot.observed), and the building's page
- * and the run's summary say where the two differ, quoting them.
+ * rent, as The Sinclair's does, and which of them the run cut short
+ * (readSmallPrint). The building's config records the ones a person last
+ * read (publishes.lowestPossibleSentences), and whether the dashboard
+ * repeats the claim (publishes.rentIsLowest, whose doc says where); each run
+ * records the ones its feed has (BuildingSnapshot.observed), and the
+ * building's page and the run's summary say where the two differ, quoting
+ * them.
  */
-export function feedLowestPossibleSentences(data: SmallPrint): string[] {
-  return lowestPossibleSentences(smallPrintTexts(data));
+export function feedSmallPrint(data: SmallPrint): SmallPrintReading {
+  return readSmallPrint(smallPrintTexts(data));
 }
 
 /**
@@ -651,7 +652,8 @@ export const sightmap: Adapter = {
     // config. The small print's sentences on it are recorded with the run;
     // the building's page and the run's summary say where they and the
     // config differ, worked out against the config whenever they are made.
-    const observed = { lowestPossibleSentences: feedLowestPossibleSentences(data) };
+    const reading = feedSmallPrint(data);
+    const observed = { lowestPossibleSentences: reading.sentences, ...(reading.cut.length > 0 ? { cutSentences: reading.cut } : {}) };
     ctx.reportObserved?.(observed);
     for (const text of siteDisagreements(observed, building.publishes)) ctx.log(text);
 

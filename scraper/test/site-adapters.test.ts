@@ -25,7 +25,7 @@ import {
 } from "../src/adapters/feeTable";
 import {
   cleanPlanName,
-  feedLowestPossibleSentences,
+  feedSmallPrint,
   flatLeaseTerm,
   leasingUrlForDate,
   marketingPageUrl,
@@ -792,7 +792,7 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       const entries = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { match: string; file: string }[];
       const feeds = entries.filter((e) => /\/app\/api\/v1\/[^/]+\/sightmaps\/\d+$/.test(e.match));
       expect(feeds, id).toHaveLength(1);
-      return JSON.parse(readFileSync(join(dir, feeds[0]!.file), "utf8")) as { data: Parameters<typeof feedLowestPossibleSentences>[0] };
+      return JSON.parse(readFileSync(join(dir, feeds[0]!.file), "utf8")) as { data: Parameters<typeof feedSmallPrint>[0] };
     };
     /** The sentence of The Sinclair's small print, as captured on 11 Dec: in its calculator's small print and its pricing's. */
     const sinclairWords = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
@@ -800,9 +800,9 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
     const ids = config.buildings.filter((b) => b.adapter === "sightmap").map((b) => b.id);
     expect(ids.sort()).toEqual(["1225-old-town", "exhibit-on-superior", "the-sinclair"]);
     for (const id of ids) {
-      expect(feedLowestPossibleSentences(capturedFeed(id).data), id).toEqual(buildingById(id).publishes?.lowestPossibleSentences ?? []);
+      expect(feedSmallPrint(capturedFeed(id).data), id).toEqual({ sentences: buildingById(id).publishes?.lowestPossibleSentences ?? [], cut: [] });
     }
-    expect(feedLowestPossibleSentences(capturedFeed("the-sinclair").data)).toEqual([sinclairWords]);
+    expect(feedSmallPrint(capturedFeed("the-sinclair").data).sentences).toEqual([sinclairWords]);
     expect(buildingById("the-sinclair").publishes?.rentIsLowest).toBe(true);
     // A sentence recorded empty, or of spaces alone, is refused: no run would read it, so it would warn for ever.
     const recordedAs = (lowestPossibleSentences: string[]) =>
@@ -822,25 +822,35 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       { unit_disclaimers: [{ id: 1, text: sentence }] },
       { unit_disclaimers: { "1205": { text: sentence } } },
     ]) {
-      expect(feedLowestPossibleSentences(data), JSON.stringify(data)).toEqual([sentence]);
+      expect(feedSmallPrint(data), JSON.stringify(data)).toEqual({ sentences: [sentence], cut: [] });
     }
-    expect(feedLowestPossibleSentences({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toEqual([]);
-    expect(feedLowestPossibleSentences({})).toEqual([]);
+    expect(feedSmallPrint({ calculator_disclaimer: null, pricing_disclaimer: { pricing_disclaimer: null } })).toEqual({ sentences: [], cut: [] });
+    expect(feedSmallPrint({})).toEqual({ sentences: [], cut: [] });
     // Each once, in the order read, and a denial as well as a claim: what they mean is for a person to read.
     expect(
-      feedLowestPossibleSentences({
+      feedSmallPrint({
         calculator_disclaimer: `*${sinclairWords}\r\nPricing varies.`,
         pricing_disclaimer: { pricing_disclaimer: { long_description: `<p>${sinclairWords}</p><p>Rent shown is not the lowest possible.</p>` } },
       }),
-    ).toEqual([sinclairWords, "Rent shown is not the lowest possible."]);
+    ).toEqual({ sentences: [sinclairWords, "Rent shown is not the lowest possible."], cut: [] });
 
     // Every run records what its feed has, whatever the config; its log says where the two differ, and nothing where they agree.
-    const readingOf = async (id: string, publishes: BuildingConfig["publishes"]) => {
+    const readingOf = async (id: string, publishes: BuildingConfig["publishes"], calculatorDisclaimer?: string) => {
       const out: Run = { listings: [], alsoListed: [], notices: [], logs: [] };
       const observed: unknown[] = [];
+      const ctx = ctxFor(id, out, DEC11);
+      // The captured feed, its calculator's small print replaced where a case gives its own.
+      const served: typeof fetch = async (input, init) => {
+        const res = await ctx.fetch(input, init);
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (calculatorDisclaimer === undefined || !/\/sightmaps\/\d+$/.test(url)) return res;
+        const body = (await res.json()) as { data: Record<string, unknown> };
+        body.data.calculator_disclaimer = calculatorDisclaimer;
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      };
       await sightmap.scrape(
         { ...buildingById(id), publishes },
-        { ...ctxFor(id, out, DEC11), reportGap: () => {}, reportObserved: (facts) => observed.push(facts) },
+        { ...ctx, fetch: served, reportGap: () => {}, reportObserved: (facts) => observed.push(facts) },
       );
       return { observed, logged: out.logs.filter((m) => m.includes("publishes.lowestPossibleSentences")) };
     };
@@ -855,6 +865,21 @@ describe("sightmap adapter (The Sinclair and Exhibit on Superior, captured 2026-
       logged: [
         `${start}it no longer says “${before}”, and it now says “${sinclairWords}” The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
       ],
+    });
+    // A sentence past the 2,000 characters a run reads of one: recorded as far as it was read, its cut recorded with
+    // it, and quoted so.
+    const longWords = `${sinclairWords.slice(0, -1)}, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+    const longCut = feedSmallPrint({ calculator_disclaimer: longWords }).sentences[0]!;
+    expect(longCut.length).toBeLessThan(longWords.length);
+    expect(await readingOf("the-sinclair", sinclair, longWords)).toEqual({
+      observed: [{ lowestPossibleSentences: [longCut, sinclairWords], cutSentences: [0] }],
+      logged: [
+        `${start}it says “${longCut}…” The dashboard says the site calls each rent it lists here the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.`,
+      ],
+    });
+    expect(await readingOf("the-sinclair", { ...sinclair, lowestPossibleSentences: [longWords, sinclairWords] }, longWords)).toEqual({
+      observed: [{ lowestPossibleSentences: [longCut, sinclairWords], cutSentences: [0] }],
+      logged: [],
     });
     // Exhibit's small print has no sentence with the words in it.
     const exhibit = buildingById("exhibit-on-superior").publishes;

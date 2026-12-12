@@ -8,7 +8,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { kept, lowestPossibleSentences, plainWords, sameSentence, sentencesOf } from "../src/adapters/smallPrint";
+import {
+  bounded,
+  lowestPossibleSentences,
+  plainWords,
+  readSmallPrint,
+  sameSentence,
+  SENTENCE_READ_CHARS,
+  sentencesOf,
+} from "../src/adapters/smallPrint";
 
 /** The small print of each SightMap feed captured as a fixture, by feed and field, as the site wrote it. */
 function capturedSmallPrint(): [string, string][] {
@@ -426,31 +434,73 @@ describe("lowestPossibleSentences", () => {
     expect(lowestPossibleSentences(["This is the lowest possible rent."])).toEqual(["This is the lowest possible rent."]);
   });
 
-  it("keeps a sentence over 240 characters cut at a word, by whole characters, marked “…”", () => {
-    const long = `Base Rent shown is the lowest possible rental price for the selected apartment home, ${"and the parking pass is extra ".repeat(8)}to the end.`;
-    const [cut] = lowestPossibleSentences([long]);
-    expect(Array.from(cut!).length).toBeLessThanOrEqual(240);
-    // Its first 239 characters end "... is extra and ": cut at that last space.
-    expect(cut).toMatch(/ is extra and…$/);
-    expect(long.startsWith(cut!.slice(0, -1))).toBe(true);
+  it("reads a sentence whole, the claim's words and any change in it past 240 characters too", () => {
+    // The sixth check's cases: a long sentence cut at 240 characters lost what came after, so a claim made or
+    // withdrawn there passed unseen.
+    const opening = `Base Rent shown, which includes the required monthly fees ${"and the charges listed in the lease ".repeat(5)}for the home you select,`;
+    expect(opening.length).toBeGreaterThan(240);
+    const claim = `${opening} is the lowest possible rental price.`;
+    const denial = `${opening} is not the lowest possible rental price.`;
+    expect(lowestPossibleSentences([claim])).toEqual([claim]);
+    expect(lowestPossibleSentences([denial])).toEqual([denial]);
+    expect(sameSentence(claim, denial)).toBe(false);
+    // Pointing back to a long sentence, the two are read whole together.
+    const before = `Rents ${"and the charges listed in the lease ".repeat(8)}change daily.`;
+    expect(lowestPossibleSentences([`${before} It is the lowest possible.`])).toEqual([`${before} It is the lowest possible.`]);
+    expect(sameSentence(`${before} It is the lowest possible.`, `${before} It is not the lowest possible.`)).toBe(false);
+    expect(readSmallPrint([claim, denial])).toEqual({ sentences: [claim, denial], cut: [] });
+  });
+
+  it("reads a sentence past 2,000 characters to there, cut at a word by whole characters, and says it cut it", () => {
+    expect(SENTENCE_READ_CHARS).toBe(2_000);
+    const long = `Base Rent shown is the lowest possible rental price for the selected apartment home, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+    expect(long.length).toBeGreaterThan(2_000);
+    const read = readSmallPrint([`${long} Plan B has the lowest possible rent. ${long}`]);
+    // Read once, cut short, its cut recorded by its place; not marked in its words.
+    expect(read.sentences).toHaveLength(2);
+    expect(read.cut).toEqual([0]);
+    const [cut, plan] = read.sentences as [string, string];
+    expect(plan).toBe("Plan B has the lowest possible rent.");
+    expect(Array.from(cut).length).toBeLessThanOrEqual(2_000);
+    // Its first 2,000 characters end "... the parking pass is ex": cut at the last space before it.
+    expect(cut).toMatch(/ the parking pass is extra and the parking pass is$/);
+    expect(long.startsWith(cut)).toBe(true);
+    expect(bounded(long)).toEqual({ text: cut, cut: true });
     // A character beyond the 16-bit range is kept whole, or not at all, wherever the cut falls.
     const whole = (text: string) => Array.from(text).every((c) => c.length === 2 || !/[\ud800-\udfff]/.test(c));
-    for (let at = 225; at < 245; at++) {
-      const text = `${"a".repeat(at)}\ud83c\udfe0${"b".repeat(300)}`;
-      expect(whole(kept(text)), `at ${at}`).toBe(true);
-      expect(Array.from(kept(text)).length).toBeLessThanOrEqual(240);
+    for (let at = 1_985; at < 2_005; at++) {
+      const { text, cut: wasCut } = bounded(`${"a".repeat(at)}\ud83c\udfe0${"b".repeat(300)}`);
+      expect(whole(text), `at ${at}`).toBe(true);
+      expect(Array.from(text).length).toBeLessThanOrEqual(2_000);
+      expect(wasCut).toBe(true);
     }
-    // No space in its last 40 characters: cut where it reaches 239, and marked.
-    expect(kept("x".repeat(300))).toBe(`${"x".repeat(239)}…`);
-    // No space is left before the mark.
-    expect(kept(`${"a".repeat(230)}  ${"b".repeat(20)}`)).toBe(`${"a".repeat(230)}…`);
-    expect(kept("short")).toBe("short");
+    // No space in its last 40 characters: cut where it reaches 2,000. No space is left at the cut.
+    expect(bounded("x".repeat(2_100))).toEqual({ text: "x".repeat(2_000), cut: true });
+    expect(bounded(`${"a".repeat(1_990)}  ${"b".repeat(20)}`)).toEqual({ text: "a".repeat(1_990), cut: true });
+    // Up to 2,000 characters, whole; a sentence's own "..." is no cut.
+    expect(bounded("x".repeat(2_000))).toEqual({ text: "x".repeat(2_000), cut: false });
+    expect(bounded("Rent is the lowest possible\u2026")).toEqual({ text: "Rent is the lowest possible\u2026", cut: false });
   });
 
   it("keeps each sentence once, and no more than 20", () => {
     const many = Array.from({ length: 25 }, (_, i) => `Plan ${String.fromCharCode(65 + i)} has the lowest possible rent.`).join(" ");
     const found = lowestPossibleSentences([many]);
     expect(found).toHaveLength(20);
+    expect(readSmallPrint([many]).cut).toEqual([]);
+    // One cut short is the same as the whole it starts, either way round: read once.
+    const long = `Rent is the lowest possible for the home you select, ${"and the parking pass is extra ".repeat(70)}to the end.`;
+    const cut = bounded(long).text;
+    expect(readSmallPrint([long, long])).toEqual({ sentences: [cut], cut: [0] });
+    expect(readSmallPrint([`${cut}.`, long])).toEqual({ sentences: [`${cut}.`], cut: [] });
+    // One that goes on past where the other was cut, though not past 2,000 characters itself.
+    expect(Array.from(`${cut} x.`).length).toBeLessThanOrEqual(SENTENCE_READ_CHARS);
+    expect(readSmallPrint([long, `${cut} x.`])).toEqual({ sentences: [cut], cut: [0] });
+    expect(readSmallPrint([`${cut} x.`, long])).toEqual({ sentences: [`${cut} x.`], cut: [] });
+    // A cut is recorded by the sentence's place among those read, whatever stands before it in its text.
+    expect(readSmallPrint(["Plan A has the lowest possible rent.", `Pets are welcome. Fees vary. ${long}`])).toEqual({
+      sentences: ["Plan A has the lowest possible rent.", cut],
+      cut: [1],
+    });
     expect(found[0]).toBe("Plan A has the lowest possible rent.");
     expect(found[19]).toBe("Plan T has the lowest possible rent.");
     // Figures apart, the same sentence: kept once.
@@ -476,19 +526,26 @@ describe("sameSentence", () => {
     expect(sameSentence("Rents from $1,500.00 are the lowest possible.", "Rents from $2,075 are the lowest possible.")).toBe(true);
   });
 
-  it("matches a sentence cut short to one that starts with its words, if 60 characters of it are there", () => {
-    const long = `${sinclair} ${"Monthly cost varies based on Move-In Date and Lease Term. ".repeat(5)}`.replace(/\. /g, ", ");
-    const cut = kept(long);
-    expect(cut.endsWith("…")).toBe(true);
-    expect(sameSentence(cut, long)).toBe(true);
-    expect(sameSentence(long, cut)).toBe(true);
-    expect(sameSentence(cut, long.replace("selected", "chosen"))).toBe(false);
+  it("matches a sentence a run cut short to one that starts with its words, if 60 characters of them are there", () => {
+    const long = `${sinclair} ${"Monthly cost varies based on Move-In Date and Lease Term. ".repeat(40)}`.replace(/\. /g, ", ");
+    const { text: cut, cut: wasCut } = bounded(long);
+    expect(wasCut).toBe(true);
+    expect(sameSentence(cut, long, true)).toBe(true);
+    expect(sameSentence(cut, `${cut}…`, true)).toBe(true);
+    expect(sameSentence(cut, long.replace("selected", "chosen"), true)).toBe(false);
+    // Not said to be cut, it is a sentence in full: one that goes on is another.
+    expect(sameSentence(cut, long)).toBe(false);
+    expect(sameSentence(long, cut)).toBe(false);
     // 60 characters of it or more: "base rent shown is the lowest possible rental price for the selected" is 68, and 59
     // without "selected". Too little of it to go by.
-    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected…", sinclair)).toBe(true);
-    expect(sameSentence("Base Rent shown is the lowest possible rental price for the…", sinclair)).toBe(false);
-    expect(sameSentence("Base Rent shown is the lowest possible…", sinclair)).toBe(false);
-    // Not cut short, a sentence is the same only in full.
-    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected.", sinclair)).toBe(false);
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected", sinclair, true)).toBe(true);
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the", sinclair, true)).toBe(false);
+  });
+
+  it("takes a sentence's own \u201c\u2026\u201d as its closing stop, not as a cut", () => {
+    // The sixth check's case: a site's sentence ending "..." matched any longer one that starts with its words.
+    expect(sameSentence(`${sinclair.slice(0, -1)}\u2026`, sinclair)).toBe(true);
+    expect(sameSentence(`${sinclair.slice(0, -1)}\u2026`, `${sinclair.slice(0, -1)}, except where it is not.`)).toBe(false);
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected\u2026", sinclair)).toBe(false);
   });
 });

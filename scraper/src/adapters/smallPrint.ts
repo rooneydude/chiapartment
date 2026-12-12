@@ -342,21 +342,36 @@ const CLAIM_WORDS =
   /\b(?:lowest|(?<!\bat\s{1,3})least|minimum|cheapest)(?:[\s,()[\]"-]*|(?:[\s,()[\]"-]+[\p{L}\p{N}'$%./&+#]+){1,3}?[\s,()[\]"-]+)possible\b/iu;
 /** A sentence that starts by pointing back, as "It is the lowest possible." does: kept with the sentence before it. */
 const POINTS_BACK = /^["'(]*(?:it|this|that|these|those|they|which|such|said)\b/i;
-/** The longest sentence kept, in characters; a longer one is cut at a word, and marked "…". */
-const SENTENCE_KEPT_CHARS = 240;
-/** The most sentences kept from one site's small print. */
+/**
+ * The longest sentence a run reads, in characters: a longer one is read to
+ * there, cut at a word, and the cut recorded with it (readSmallPrint), not
+ * marked in its words. Generous: small print's sentences run to a few
+ * hundred characters; this only bounds what a text with no stops could be.
+ */
+export const SENTENCE_READ_CHARS = 2_000;
+/** The most sentences read from one site's small print. */
 export const SENTENCES_KEPT = 20;
 
-/** A sentence no longer than SENTENCE_KEPT_CHARS: a longer one cut at the last space in its last 40 characters (or else where it reaches it), and marked "…". */
-export function kept(sentence: string): string {
-  const chars = Array.from(sentence);
-  if (chars.length <= SENTENCE_KEPT_CHARS) return sentence;
-  const head = chars.slice(0, SENTENCE_KEPT_CHARS - 1);
-  const space = head.lastIndexOf(" ");
-  return `${(space >= head.length - 40 ? head.slice(0, space) : head).join("").trimEnd()}…`;
+/** A sentence as a run reads it: its words, and whether it was cut short (past SENTENCE_READ_CHARS). */
+export interface ReadSentence {
+  text: string;
+  cut: boolean;
 }
 
-/** A sentence as compared with another (sameSentence): its words as compared, and whether it was cut short ("…"). */
+/**
+ * A sentence as a run reads it: whole, up to SENTENCE_READ_CHARS; a longer
+ * one cut at the last space in its last 40 characters (or else where it
+ * reaches it), by whole characters, and so marked.
+ */
+export function bounded(sentence: string): ReadSentence {
+  const chars = Array.from(sentence);
+  if (chars.length <= SENTENCE_READ_CHARS) return { text: sentence, cut: false };
+  const head = chars.slice(0, SENTENCE_READ_CHARS);
+  const space = head.lastIndexOf(" ");
+  return { text: (space >= head.length - 40 ? head.slice(0, space) : head).join("").trimEnd(), cut: true };
+}
+
+/** A sentence as compared with another (sameSentence): its words as compared, and whether a run cut it short. */
 interface SentenceKey {
   key: string;
   cut: boolean;
@@ -366,23 +381,23 @@ interface SentenceKey {
  * A sentence's key: its plain words in lower case, without quotation marks
  * (an apostrophe within a word is kept), each figure "#" (a run of digits,
  * with any ".", ",", ":" or "/" between them), each run of space one space,
- * and no space, bracket or stop at either end.
+ * and no space, bracket or stop at either end (a sentence's own "…" among
+ * them: NFKC makes it "...", a closing stop like any other).
  */
-function keyOf(sentence: string): SentenceKey {
-  const words = plainWords(sentence);
+function keyOf(sentence: string, cut: boolean): SentenceKey {
   return {
-    key: words
+    key: plainWords(sentence)
       .normalize("NFKC")
       .toLowerCase()
       .replace(/"|(?<!\p{L})'|'(?!\p{L})/gu, " ")
       .replace(/\d+(?:[.,:/]\d+)*/g, "#")
       .replace(/\s+/g, " ")
-      .replace(/^[\s(]+|[\s.!?;:,)…]+$/g, ""),
-    cut: words.endsWith("…"),
+      .replace(/^[\s(]+|[\s.!?;:,)]+$/g, ""),
+    cut,
   };
 }
 
-/** How much of a sentence cut short ("…") must be there for it to match one in full. */
+/** How much of a sentence cut short must be there, as compared, for it to match one that starts with its words. */
 const CUT_MATCH_CHARS = 60;
 
 function sameKey(x: SentenceKey, y: SentenceKey): boolean {
@@ -395,12 +410,21 @@ function sameKey(x: SentenceKey, y: SentenceKey): boolean {
  * Whether two sentences of small print are the same to the tracker: the
  * same words in the same order, whatever their case, spacing, closing stop
  * or quotation marks, and whatever figures they hold (a date or an amount
- * may change from day to day; the words around it are what is checked). A
- * sentence cut short ("…", as one kept is past 240 characters) matches one
- * that starts with its words, if at least 60 characters of it are there.
+ * may change from day to day; the words around it are what is checked).
+ * Where a run cut the first short (aCut: it was past 2,000 characters), it
+ * matches one that starts with its words, if at least 60 characters of
+ * them are there. A sentence's own "…" is a closing stop, not a cut.
  */
-export function sameSentence(a: string, b: string): boolean {
-  return sameKey(keyOf(a), keyOf(b));
+export function sameSentence(a: string, b: string, aCut = false): boolean {
+  return sameKey(keyOf(a, aCut), keyOf(b, false));
+}
+
+/** What a run reads of a site's small print on the lowest possible rent (readSmallPrint). */
+export interface SmallPrintReading {
+  /** The sentences, as plain words, each whole unless cut short. */
+  sentences: string[];
+  /** The ones cut short (past SENTENCE_READ_CHARS), by their place in `sentences`, in order: none, mostly. */
+  cut: number[];
 }
 
 /**
@@ -410,28 +434,36 @@ export function sameSentence(a: string, b: string): boolean {
  * words between, figures and signs among them, as in "lowest rent possible"
  * or "lowest 12-month rent possible"), whatever it says of them, for a
  * person to read. Only the words a page shows are read (plainWords): not
- * its comments, scripts or styles, nor its struck-out text. A sentence that points back ("It is the lowest
- * possible.") is kept with the one before it, and one longer than 240
- * characters is cut short. Each is kept once (sameSentence), in the order
- * read, and no more than 20.
+ * its comments, scripts or styles, nor its struck-out text. A sentence that
+ * points back ("It is the lowest possible.") is read with the one before
+ * it. Each is read whole, up to 2,000 characters; a longer one is cut short
+ * there (bounded), and the reading says which. Each is kept once
+ * (sameSentence), in the order read, and no more than 20.
  *
  * The Sinclair's: "Base Rent shown is the lowest possible rental price for
  * the selected apartment home."
  */
-export function lowestPossibleSentences(texts: readonly string[]): string[] {
-  const out: string[] = [];
+export function readSmallPrint(texts: readonly string[]): SmallPrintReading {
+  const sentences: string[] = [];
+  const cut: number[] = [];
   const keys: SentenceKey[] = [];
   for (const text of texts) {
     const all = sentencesOf(plainWords(text));
-    for (let i = 0; i < all.length && out.length < SENTENCES_KEPT; i++) {
+    for (let i = 0; i < all.length && sentences.length < SENTENCES_KEPT; i++) {
       const sentence = all[i]!;
       if (!CLAIM_WORDS.test(sentence)) continue;
-      const whole = kept(i > 0 && POINTS_BACK.test(sentence) ? `${all[i - 1]} ${sentence}` : sentence);
-      const key = keyOf(whole);
+      const read = bounded(i > 0 && POINTS_BACK.test(sentence) ? `${all[i - 1]} ${sentence}` : sentence);
+      const key = keyOf(read.text, read.cut);
       if (keys.some((k) => sameKey(k, key))) continue;
-      out.push(whole);
+      if (read.cut) cut.push(sentences.length);
+      sentences.push(read.text);
       keys.push(key);
     }
   }
-  return out;
+  return { sentences, cut };
+}
+
+/** The sentences alone of what a run reads (readSmallPrint): for a person to read, or to check one recorded. */
+export function lowestPossibleSentences(texts: readonly string[]): string[] {
+  return readSmallPrint(texts).sentences;
 }

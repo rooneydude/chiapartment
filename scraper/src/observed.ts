@@ -1,5 +1,5 @@
 import type { BuildingConfig, BuildingSnapshot } from "../../shared/src/types";
-import { lowestPossibleSentences, sameSentence, SENTENCES_KEPT } from "./adapters/smallPrint";
+import { readSmallPrint, sameSentence, SENTENCES_KEPT, type SmallPrintReading } from "./adapters/smallPrint";
 
 /** What a run read of the facts buildings.json records under `publishes` (BuildingSnapshot.observed). */
 export type Observed = NonNullable<BuildingSnapshot["observed"]>;
@@ -10,21 +10,27 @@ function quoted(sentences: readonly string[]): string {
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown.join("");
 }
 
+/** The sentences of a reading as a warning quotes them: each as read, one a run cut short with "…" after it. */
+function shown(reading: SmallPrintReading): string[] {
+  return reading.sentences.map((s, i) => (reading.cut.includes(i) ? `${s}…` : s));
+}
+
 /**
  * Where the site, as read (BuildingSnapshot.observed), differs from what
  * buildings.json records about it (`publishes`): one plain sentence per
  * fact, none where they agree or the run read nothing.
  *
  * The one fact read is the small print's sentences that speak of the lowest
- * possible rent (lowestPossibleSentences in ./adapters/smallPrint.ts),
- * set against the ones buildings.json records as last read by a person
+ * possible rent (readSmallPrint in ./adapters/smallPrint.ts), set against
+ * the ones buildings.json records as last read by a person
  * (publishes.lowestPossibleSentences). Where any is gone or new, the
- * warning quotes every one gone and every one new, and says what the
- * dashboard says (publishes.rentIsLowest), for a person to check the site
- * and bring the settings into line: what the sentences mean is not worked
- * out here. So a flag taken out while the site still makes the claim, its
- * sentence still recorded, is not seen: whether a sentence makes the claim
- * or denies it is for the person who records it.
+ * warning quotes every one gone and every one new (one the run cut short,
+ * as far as it read, with "…" after it: observed.cutSentences), and says
+ * what the dashboard says (publishes.rentIsLowest), for a person to check
+ * the site and bring the settings into line: what the sentences mean is not
+ * worked out here. So a flag taken out while the site still makes the
+ * claim, its sentence still recorded, is not seen: whether a sentence makes
+ * the claim or denies it is for the person who records it.
  *
  * Worked out against the config of the moment wherever it is shown: the
  * building's page, its card and brief.json each time the data is compiled,
@@ -34,9 +40,10 @@ function quoted(sentences: readonly string[]): string {
 export function siteDisagreements(observed: Observed | undefined, publishes: BuildingConfig["publishes"]): string[] {
   const read = observed?.lowestPossibleSentences;
   if (read === undefined) return [];
+  const reading: SmallPrintReading = { sentences: read, cut: observed?.cutSentences ?? [] };
   const recorded = publishes?.lowestPossibleSentences ?? [];
-  const gone = recorded.filter((r) => !read.some((s) => sameSentence(s, r)));
-  const added = read.filter((s) => !recorded.some((r) => sameSentence(s, r)));
+  const gone = recorded.filter((r) => !read.some((s, i) => sameSentence(s, r, reading.cut.includes(i))));
+  const added = shown(reading).filter((_, i) => !recorded.some((r) => sameSentence(read[i]!, r, reading.cut.includes(i))));
   if (gone.length === 0 && added.length === 0) return [];
   const changes = [
     ...(gone.length > 0 ? [`it no longer says ${quoted(gone)}`] : []),
@@ -85,14 +92,14 @@ export function recordedSmallPrintProblems(
     );
   }
   recorded.forEach((sentence, i) => {
-    const read = lowestPossibleSentences([sentence]);
-    if (read.length === 0) {
+    const read = readSmallPrint([sentence]);
+    if (read.sentences.length === 0) {
       problems.push(
         `${field}[${i}] has none of the claim's words a run looks for ("lowest possible" and the like), so a run would never read it: “${sentence}”`,
       );
-    } else if (read.length > 1 || !sameSentence(read[0]!, sentence)) {
+    } else if (read.sentences.length > 1 || !sameSentence(read.sentences[0]!, sentence, read.cut.includes(0))) {
       problems.push(
-        `${field}[${i}] is not one sentence as a run reads it, so every run would quote it as gone or the site's as new: from “${sentence}” a run reads ${quoted(read)}`,
+        `${field}[${i}] is not one sentence as a run reads it, so every run would quote it as gone or the site's as new: from “${sentence}” a run reads ${quoted(shown(read))}`,
       );
     }
   });
