@@ -1091,6 +1091,18 @@ describe("buildData: a building read another way from one run to the next", () =
       },
     ]);
 
+    // The Leo on 3 Aug 2026: the general reader recorded its apartments, only without their numbers.
+    setup();
+    write("2026-08-03T15:24:15Z", "playwright-generic", [plan("Studio", 2350)]);
+    write("2026-08-03T21:29:20Z", "leo", [apt("408", "Studio", 2350)]);
+    buildData(ROOT);
+    expect(readHistory().methodChanges).toEqual([
+      {
+        t: "2026-08-03T21:29:20Z",
+        note: "From here on: each apartment, from the building’s own listings. Before: apartments, without their numbers, read by a general page reader.",
+      },
+    ]);
+
     // A change no note was written for is marked all the same.
     setup();
     write("2026-12-12T15:00:00Z", "plans", [plan("Plan A", 2000)]);

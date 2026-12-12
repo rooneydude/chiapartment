@@ -50,9 +50,12 @@ import type { Adapter, AdapterContext } from "./types";
  *     prototype price table) until the browser fills in the real ones: only
  *     the data blob is read, never the markup's prices or floors.
  *   - Neither date the site gives dates a change of price: a plan's
- *     `updatedAt` moves when any of its fields is edited, and a floor's
- *     `effectiveDate` moved on 11 Dec 2026 for penthouse 2802, whose rent
- *     ($3,785) had not changed since August. No row carries sourceUpdatedAt.
+ *     `updatedAt` moves when any of its fields is edited (plan 10's, 4 to
+ *     9 Dec 2026 at $3,150 throughout), and a floor's `effectiveDate` moves
+ *     with no change of rent too (penthouse 2809's floor 28, $3,410 on 15 Nov
+ *     and 12 Dec, from 9 Jul to 11 Dec; plan 8's floors 23, 25 and 27, $2,640,
+ *     $2,670 and $2,700 both days, from 13 Nov to 4 Dec). No row carries
+ *     sourceUpdatedAt.
  *   - A page without the lists of apartments (the site's form on 15 Nov 2026)
  *     is refused, not read plan by plan: a plan row and an apartment are
  *     different things, and mixing them would make every apartment look new

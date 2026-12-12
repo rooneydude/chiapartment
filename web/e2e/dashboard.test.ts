@@ -1449,7 +1449,9 @@ describe("a building's page", () => {
     await page.locator('table.units tbody tr:has-text("Large Studio - Unit 01")').first().click();
     const detail = await say(page, ".unit-detail");
     expect(detail).toContain("The site publishes no square footage");
-    expect(detail).toContain("The building last edited this price on Sep 17, 2026");
+    expect(detail).toContain(
+      "The building last edited this floor plan on Sep 17, 2026, which need not be when it set this price: the plan’s “starting from” figure, not an apartment’s own rent.",
+    );
     expect(await say(page, ".also-listed")).toContain("Medium Studio - Unit 05");
     expect(await say(page, ".also-listed")).toContain("Contact for Pricing");
 

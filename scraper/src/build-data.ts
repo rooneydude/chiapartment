@@ -318,7 +318,9 @@ const READINGS: Record<string, { after: string; before: string }> = {
   },
   "playwright-generic→leo": {
     after: "each apartment, from the building’s own listings",
-    before: "floor plans, read by a general page reader",
+    // Its ten rows of 3 Aug carry no numbers, but nine are the Leo reader's
+    // apartments of that evening, one for one by size and rent.
+    before: "apartments, without their numbers, read by a general page reader",
   },
   "stead220→stead220-apartments": {
     after: "each apartment at its own floor’s rent, as the site’s table of apartments shows it",

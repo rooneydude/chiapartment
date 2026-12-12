@@ -339,8 +339,9 @@ function UnitDetail({
       {u.specials && <div className="unit-detail-note">✨ {u.specials}</div>}
       {u.sourceUpdatedAt && (
         <div className="unit-detail-note">
-          The building last edited this price on {longDate(u.sourceUpdatedAt)} — it is a
-          hand-maintained “starting from” figure, not a live quote.
+          The building last edited this floor plan on {longDate(u.sourceUpdatedAt)}, which need
+          not be when it set this price: the plan’s “starting from” figure, not an apartment’s own
+          rent.
         </div>
       )}
       {u.url && (
@@ -907,7 +908,7 @@ export default function AvailabilityTable({
                             change.since
                               ? `${shortDate(change.since)}, the last time this unit was priced the same way (range or single price)`
                               : "the previous scrape"
-                          }${change.sourceUpdatedAt ? ` — the building set this price on ${shortDate(change.sourceUpdatedAt)}` : ""}`}
+                          }${change.sourceUpdatedAt ? ` — the building last edited this floor plan on ${shortDate(change.sourceUpdatedAt)}` : ""}`}
                         >
                           {change.to < change.from ? "▼" : "▲"} {money(Math.abs(change.to - change.from))}
                         </span>

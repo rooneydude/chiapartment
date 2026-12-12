@@ -288,9 +288,9 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
         termBit,
         unit ? moveInText(unit, pair.curr.timestamp) : "",
       ].filter(Boolean);
-      // Stead 220's page trails its price edits by days: say when the
-      // building itself set the price, not just when the tracker saw it.
-      const setOn = c.sourceUpdatedAt ? ` — set by the building on ${shortDay(c.sourceUpdatedAt)}` : "";
+      // Only Stead 220's plan rows read before Dec 2026 carry the day the
+      // building last edited the plan, which need not be when it set the price.
+      const setOn = c.sourceUpdatedAt ? ` — the building last edited this floor plan on ${shortDay(c.sourceUpdatedAt)}` : "";
       // Measured from an earlier run when the unit was printed in another form in between.
       const since = c.since ? ` (since ${shortDay(c.since)})` : "";
       // The claim after the rent the site advertises; after another price, the rent it is made of.
