@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BuildingHistory } from "../../shared/src/types";
-import { cheapestPerRun } from "../src/lib/history";
+import { cheapestPerRun, firstSeenBound } from "../src/lib/history";
 
 type Sparkline = Pick<BuildingHistory, "runs" | "perUnit" | "perFloorplan" | "readSince">;
 
@@ -70,5 +70,19 @@ describe("the card's sparkline", () => {
     const now = [{ unitNumber: "202", floorplanName: "B" }];
     expect(cheapestPerRun(history, now, null)).toEqual([2000, 2500]);
     expect(cheapestPerRun(history, now, [1])).toEqual([2500]);
+  });
+});
+
+describe("how long a listing has been listed", () => {
+  it("is only a lower bound for a listing seen in the tracker's first reading, or in the first done the way it is now", () => {
+    // Stead 220: watched since 11 Dec, read apartment by apartment since 13 Dec.
+    const watched = { runs: [t1, t2, t3, t4], readSince: t3 };
+    expect(firstSeenBound(watched, t1)).toBe("first-reading"); // a penthouse listed by number all along
+    expect(firstSeenBound(watched, t2)).toBeNull(); // a penthouse that appeared on 12 Dec
+    expect(firstSeenBound(watched, t3)).toBe("read-another-way"); // 701, inside its plan's row before
+    expect(firstSeenBound(watched, t4)).toBeNull(); // 1501, listed on 14 Dec
+    // Read the same way throughout: only the first reading.
+    expect(firstSeenBound({ runs: [t1, t2, t3] }, t1)).toBe("first-reading");
+    expect(firstSeenBound({ runs: [t1, t2, t3] }, t3)).toBeNull();
   });
 });

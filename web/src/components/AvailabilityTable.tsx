@@ -31,6 +31,7 @@ import {
   priceLabel,
   shortDate,
 } from "../lib/format";
+import { FIRST_SEEN_BOUND_WORDS, firstSeenBound, type FirstSeenBound } from "../lib/history";
 import { useStore } from "../state/store";
 
 type SortKey = "unit" | "floor" | "type" | "sqft" | "price" | "lease" | "movein" | "start" | "listed";
@@ -143,10 +144,13 @@ function UnitDetail({
   dateChange,
   leaseStart,
   today,
+  bound,
 }: {
   u: UnitListing;
   asOf: string;
   compareTerm: number;
+  /** Set when "first seen" is only the earliest day the tracker could have seen it (firstSeenBound). */
+  bound: FirstSeenBound | null;
   /** The day the reader's lease is to start, or null when none is set. */
   leaseStart: string | null;
   /** The reader's today in Chicago: an apartment that is free now is free from it. */
@@ -219,7 +223,7 @@ function UnitDetail({
   }
   if (meta) {
     facts.push(
-      `First seen ${longDate(meta.firstSeen)} at ${money(meta.firstPrice)}${meta.firstTerm ? ` (${meta.firstTerm}-mo lease)` : ""}`,
+      `First seen ${longDate(meta.firstSeen)} at ${money(meta.firstPrice)}${meta.firstTerm ? ` (${meta.firstTerm}-mo lease)` : ""}${bound ? ` — ${FIRST_SEEN_BOUND_WORDS[bound]}` : ""}`,
     );
   }
 
@@ -437,11 +441,14 @@ export default function AvailabilityTable({
   hasSnapshot,
   leaseStart = null,
   today,
+  watched,
 }: {
   units: UnitListing[];
   delta: SnapshotDelta | null;
   mapping: UnitMapping | undefined;
   meta: BuildingHistory["perUnitMeta"];
+  /** The building's runs, and since when it has been read the way it is now: what "first seen" is measured against. */
+  watched: Pick<BuildingHistory, "runs" | "readSince">;
   /** Timestamp of the snapshot the units come from. */
   asOf: string;
   /** Lease length shown as a comparison next to the advertised one. */
@@ -651,7 +658,13 @@ export default function AvailabilityTable({
               <th className="num hide-sm" title="Change since the previous scrape (like-for-like lease length), and since the unit was first listed (Σ)">
                 Δ
               </th>
-              {header("listed", "Listed", true, "Days since the tracker first saw this unit", true)}
+              {header(
+                "listed",
+                "Listed",
+                true,
+                "Days since the tracker first saw this unit. ≥: it was there when the tracker first read the building, or first read it the way it does now, so it may have been listed for longer",
+                true,
+              )}
             </tr>
           </thead>
           <tbody>
@@ -688,6 +701,7 @@ export default function AvailabilityTable({
                   ? priceAtTerm(u, compareTerm)
                   : null;
               const first = meta[metaKey(u)];
+              const bound = first ? firstSeenBound(watched, first.firstSeen) : null;
               // Since-first-listing change, only when it is like for like.
               const nowAtFirstTerm =
                 first === undefined
@@ -937,9 +951,13 @@ export default function AvailabilityTable({
                     </td>
                     <td
                       className="num hide-sm"
-                      title={first ? `first seen ${shortDate(first.firstSeen)}` : undefined}
+                      title={
+                        first
+                          ? `first seen ${shortDate(first.firstSeen)}${bound ? ` — ${FIRST_SEEN_BOUND_WORDS[bound]}` : ""}`
+                          : undefined
+                      }
                     >
-                      {first ? `${daysSince(first.firstSeen)}d` : "—"}
+                      {first ? `${bound ? "≥" : ""}${daysSince(first.firstSeen)}d` : "—"}
                     </td>
                   </tr>
                   {isOpen && (
@@ -957,6 +975,7 @@ export default function AvailabilityTable({
                           dateChange={dateChange}
                           leaseStart={leaseStart}
                           today={today}
+                          bound={bound}
                         />
                       </td>
                     </tr>

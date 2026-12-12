@@ -1460,6 +1460,74 @@ describe("a building's page", () => {
     await context.close();
   });
 
+  it("starts afresh where the site came to be read another way: nothing new or removed that day, a note on the chart, and “at least” for how long each unit has been listed", async () => {
+    // Stead 220 on the day its reader changed: plan rows (and one penthouse
+    // plan named for its apartment) up to the second run, apartments from the third.
+    const plans = [
+      unit(null, 0, 2575, { floorplanName: "Large Studio - Unit 01" }),
+      unit("2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809" }),
+    ];
+    const apartments = [
+      nowUnit(TODAY, "701", 0, 2575, { floorplanName: "Large Studio - Unit 01" }),
+      unit("1210", 1, 2900, { floorplanName: "Medium 1BR - Unit 10", availableDate: "2026-12-30" }),
+      nowUnit(TODAY, "2809", 0, 3410, { floorplanName: "PH Medium Studio - Unit 2809" }),
+    ];
+    const world = (before?: string, after?: string): [string, Run][] => [
+      [DAY1, { "stead-220": { ...(before ? { reader: before } : {}), units: plans } }],
+      [DAY2, { "stead-220": { ...(before ? { reader: before } : {}), units: plans } }],
+      [DAY3, { "stead-220": { ...(after ? { reader: after } : {}), units: apartments } }],
+    ];
+
+    const listedIn = (page: Page, unitNumber: string): Locator =>
+      page.locator(`table.units tbody tr:not(.detail-row):has-text("${unitNumber}") td:last-child`);
+
+    // Read one way throughout, the same runs are compared: what the checks below must not find.
+    const oneWay = await openApp(noWebgl, site.origin, compileWorld("one-reader", world()), { route: "/b/stead-220" });
+    await oneWay.page.locator(".chip", { hasText: "All beds" }).click();
+    const compared = await say(oneWay.page, ".bldg-head .meta");
+    expect(compared).toContain("Since the previous scrape");
+    expect(compared).toContain("2 new");
+    expect(compared).toContain("1 removed");
+    expect(await oneWay.page.locator("table.units .badge.new").count()).toBe(2);
+    expect(await listedIn(oneWay.page, "701").innerText()).toBe("0d");
+    expect(await listedIn(oneWay.page, "2809").innerText()).toBe("≥2d");
+    await oneWay.context.close();
+
+    const data = compileWorld("reader-change", world("stead220", "stead220-apartments"));
+    const history = compiledHistory(data, "stead-220");
+    expect(history.readSince).toBe(DAY3);
+    expect(history.delta?.from).toBeNull();
+
+    const { page, context, errors } = await openApp(noWebgl, site.origin, data, { route: "/b/stead-220" });
+    await page.locator(".chip", { hasText: "All beds" }).click();
+    expect(await page.locator("table.units tbody tr:not(.detail-row)").count()).toBe(3);
+    expect(await page.getByText("Since the previous scrape").count()).toBe(0);
+    expect(await page.locator("table.units .badge.new, table.units .badge.back").count()).toBe(0);
+    await expect
+      .poll(() => say(page, ".chart-note"))
+      .toContain(
+        "From here on: each apartment at its own floor’s rent, as the site’s table of apartments shows it. Before: one row per floor plan, at its “starting from” price.",
+      );
+
+    // 701 and 1210 were first read as apartments on this run; 2809 was there at the tracker's first reading.
+    const listed = (unitNumber: string): Locator => listedIn(page, unitNumber);
+    expect(await listed("701").innerText()).toBe("≥0d");
+    expect(await listed("701").getAttribute("title")).toContain(
+      "in the first reading of this building done the way it is now (the dashed line on the price chart), so it may have been listed for longer",
+    );
+    expect(await listed("1210").innerText()).toBe("≥0d");
+    expect(await listed("2809").innerText()).toBe("≥2d");
+    expect(await listed("2809").getAttribute("title")).toContain(
+      "in the tracker’s first reading of this building, so it may have been listed for longer",
+    );
+    await page.locator('table.units tbody tr:not(.detail-row):has-text("701")').click();
+    expect(await say(page, ".unit-detail")).toContain(
+      "— in the first reading of this building done the way it is now (the dashed line on the price chart), so it may have been listed for longer",
+    );
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   it("marks a floor box holding text that is not a number, which filters nothing, until it holds a number or nothing", async () => {
     const { page, context, errors } = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/the-leo" });
     const lowest = page.getByLabel("Lowest floor");

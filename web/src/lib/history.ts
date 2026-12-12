@@ -43,3 +43,29 @@ export function cheapestPerRun(
   }
   return mins;
 }
+
+/**
+ * Why a listing's "first seen" day is only the earliest day the tracker could
+ * have seen it, when it is: it was in the tracker's first reading of the
+ * building, or in the first reading done the way the site is read now
+ * (`readSince`; before it, an apartment could be listed inside a floor
+ * plan's row). Either way it may have been listed for longer. Null when the
+ * tracker watched the listing appear.
+ */
+export type FirstSeenBound = "first-reading" | "read-another-way";
+
+export function firstSeenBound(
+  history: Pick<BuildingHistory, "runs" | "readSince">,
+  firstSeen: string,
+): FirstSeenBound | null {
+  if (firstSeen === history.runs[0]) return "first-reading";
+  if (history.readSince !== undefined && firstSeen === history.readSince) return "read-another-way";
+  return null;
+}
+
+/** How the table says it (firstSeenBound). */
+export const FIRST_SEEN_BOUND_WORDS: Record<FirstSeenBound, string> = {
+  "first-reading": "in the tracker’s first reading of this building, so it may have been listed for longer",
+  "read-another-way":
+    "in the first reading of this building done the way it is now (the dashed line on the price chart), so it may have been listed for longer",
+};
