@@ -33,9 +33,9 @@ export interface AdapterContext {
    */
   reportGap?: (text: string) => void;
   /**
-   * Record what the site, as read this run, says of facts buildings.json
-   * records under `publishes` (BuildingSnapshot.observed). A reading, not a
-   * verdict: where it disagrees with the config, the building's page and the
+   * Record what the site, as read this run, has of what buildings.json
+   * records under `publishes` (BuildingSnapshot.observed): its words, not a
+   * verdict. Where they differ from the config, the building's page and the
    * run's summary say so, worked out against the config whenever they are
    * made (siteDisagreements in ../observed.ts).
    */

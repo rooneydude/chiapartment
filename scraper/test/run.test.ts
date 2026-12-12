@@ -126,7 +126,7 @@ describe("flagGroupOutages", () => {
 
   it("turns 'every tower empty in one run' into scrape errors (the 2026-10-01 feed outage)", () => {
     const results = [
-      { ...entry("otp-1", []), notices: ["One month free"], gaps: ["The fee guide refused the tracker."], observed: { rentIsLowest: false } },
+      { ...entry("otp-1", []), notices: ["One month free"], gaps: ["The fee guide refused the tracker."], observed: { lowestPossibleSentences: [] } },
       entry("otp-2", []),
       entry("otp-3", []),
       entry("leo", []),
@@ -316,7 +316,7 @@ describe("describeRun (the CI summary and health check)", () => {
           buildingId: "a",
           ...ok([unit("101", 2000)], { source: { adapter: "x", fetchedUrl: "https://a/", requests: 17 } }),
           // Read as buildings.json records it: nothing to say.
-          observed: { rentIsLowest: true },
+          observed: { lowestPossibleSentences: ["Rent shown is the lowest possible."] },
         },
         {
           buildingId: "b",
@@ -334,7 +334,7 @@ describe("describeRun (the CI summary and health check)", () => {
           units: [],
         },
       ]),
-      [{ id: "a", publishes: { rentIsLowest: true } }, { id: "b" }, { id: "c" }],
+      [{ id: "a", publishes: { rentIsLowest: true, lowestPossibleSentences: ["Rent shown is the lowest possible."] } }, { id: "b" }, { id: "c" }],
     );
     expect(run).toMatchObject({ ok: 1, total: 3, failed: ["b", "c"] });
     expect(run.markdown).toContain("### Scrape 2026-11-16T14:20:00Z: 1/3 buildings ok");
@@ -345,25 +345,47 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.markdown).not.toContain("disagrees with buildings.json");
   });
 
-  it("lists under the table where a site, as read this run, disagrees with the buildings.json it ran with, either way round", () => {
+  it("lists under the table where a site's small print, as read this run, is not what the buildings.json it ran with records", () => {
+    const said = "Rent shown is the lowest possible.";
     const run = describeRun(
       snap([
-        { buildingId: "a", ...ok([unit("101", 2000)]), observed: { rentIsLowest: true } },
-        { buildingId: "b", ...ok([unit("201", 3000)]), observed: { rentIsLowest: false } },
-        { buildingId: "c", ...ok([unit("301", 3000)]), observed: { rentIsLowest: false } },
-        // A run that read nothing of it (a site whose reader cannot tell).
+        { buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } },
+        { buildingId: "b", ...ok([unit("201", 3000)]), observed: { lowestPossibleSentences: [] } },
+        { buildingId: "c", ...ok([unit("301", 3000)]), observed: { lowestPossibleSentences: [said] } },
+        // A run that read nothing of it (a site whose reader does not read its small print).
         { buildingId: "d", ...ok([unit("401", 3000)]) },
       ]),
-      [{ id: "a" }, { id: "b", publishes: { rentIsLowest: true } }, { id: "c", publishes: { sqft: true } }, { id: "d", publishes: { rentIsLowest: true } }],
+      [
+        { id: "a" },
+        { id: "b", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+        { id: "c", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+        { id: "d", publishes: { rentIsLowest: true, lowestPossibleSentences: [said] } },
+      ],
     );
     expect(run.markdown).toContain("| a | ok | 1 listed |");
+    // As text: each "(" and ")" escaped, so nothing in a line is taken for a link.
     expect(run.markdown).toContain(
       "Where a site, as read this run, disagrees with buildings.json (the dashboard goes by buildings.json until it is updated):\n\n" +
-        "- a: The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.\n" +
-        "- b: The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.\n",
+        "- a: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
+        "it says “Rent shown is the lowest possible.”. The dashboard does not say rents listed here are the lowest possible \\(publishes.rentIsLowest is not set\\): " +
+        "check the site, then bring the settings into line.\n" +
+        "- b: The site's small print on the lowest possible rent is not what the tracker's settings record \\(buildings.json, publishes.lowestPossibleSentences\\): " +
+        "it no longer says “Rent shown is the lowest possible.”. The dashboard says each rent the site lists here is the lowest possible for the apartment " +
+        "\\(publishes.rentIsLowest\\): check the site, then bring the settings into line.\n",
     );
     expect(run.markdown).not.toContain("- c:");
     expect(run.markdown).not.toContain("- d:");
+  });
+
+  it("quotes a site's own words in the summary as text: no link, picture, tag or table they make up works there", () => {
+    const said = "See [the terms](https://example.com/t) ![x](y) <img src=x> | a | *lowest* possible_rent #1 ~~gone~~ `code` {x} +1 \\ and\nmore.";
+    const run = describeRun(snap([{ buildingId: "a", ...ok([unit("101", 2000)]), observed: { lowestPossibleSentences: [said] } }]), [{ id: "a" }]);
+    const lines = run.markdown.split("\n").filter((line) => line.startsWith("- a: "));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(
+      "it says “See \\[the terms\\]\\(https://example.com/t\\) \\!\\[x\\]\\(y\\) \\<img src=x\\> \\| a \\| \\*lowest\\* possible\\_rent \\#1 " +
+        "\\~\\~gone\\~\\~ \\`code\\` \\{x\\} \\+1 \\\\ and more.”",
+    );
   });
 
   it("reports a run in which nothing could be read", () => {
@@ -440,8 +462,8 @@ describe("what a run records besides its units", () => {
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
         ctx.reportGap?.("The building’s own website refused the tracker this run (HTTP 403).");
         // What the site says is recorded as read — the last reading of a fact stands.
-        ctx.reportObserved?.({ rentIsLowest: false });
-        ctx.reportObserved?.({ rentIsLowest: true });
+        ctx.reportObserved?.({ lowestPossibleSentences: ["Rent shown is the lowest possible."] });
+        ctx.reportObserved?.({ lowestPossibleSentences: [] });
         return [unit("101", 2000)];
       },
     });
@@ -449,7 +471,7 @@ describe("what a run records besides its units", () => {
     expect(result.units).toHaveLength(1);
     expect(result.notices).toEqual(["One month free"]);
     expect(result.gaps).toEqual(["The building’s own website refused the tracker this run (HTTP 403)."]);
-    expect(result.observed).toEqual({ rentIsLowest: true });
+    expect(result.observed).toEqual({ lowestPossibleSentences: [] });
 
     const quiet = await scrapeOne(ROOT, building, opts, { id: "fake", scrape: async () => [unit("101", 2000)] });
     expect(quiet).not.toHaveProperty("gaps");

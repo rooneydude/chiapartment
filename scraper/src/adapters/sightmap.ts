@@ -5,7 +5,7 @@ import { dedupeListings, MAX_SANE_RENT, MIN_SANE_RENT } from "../normalize";
 import { siteDisagreements } from "../observed";
 import { feesForPlan, feeTableUnmatchedGap, fetchFeeTable } from "./feeTable";
 import { clipNotice, looksLikeChallenge, throwIfRefused } from "./guard";
-import { readRentIsLowest, type RentIsLowestReading } from "./smallPrint";
+import { lowestPossibleSentences } from "./smallPrint";
 import { SiteBlockedError, type Adapter, type AdapterContext } from "./types";
 
 /**
@@ -213,21 +213,16 @@ function smallPrintTexts(data: SmallPrint): string[] {
 }
 
 /**
- * What the feed's small print says of its rents (readRentIsLowest): whether
- * it calls each rent it lists the lowest possible for the apartment, as The
- * Sinclair's does, and the sentence that reading rests on. The building's config
- * records it (publishes.rentIsLowest, whose doc says where the dashboard
- * repeats it); each run records what its feed says
- * (BuildingSnapshot.observed), and the building's page and the run's
- * summary say where that and the config disagree, quoting the sentence.
+ * The sentences of the feed's small print that speak of the lowest possible
+ * rent (lowestPossibleSentences), as The Sinclair's does. The building's
+ * config records the ones a person last read
+ * (publishes.lowestPossibleSentences), and whether the dashboard repeats
+ * the claim (publishes.rentIsLowest, whose doc says where); each run records
+ * the ones its feed has (BuildingSnapshot.observed), and the building's page
+ * and the run's summary say where the two differ, quoting them.
  */
-export function readFeedRentIsLowest(data: SmallPrint): RentIsLowestReading {
-  return readRentIsLowest(smallPrintTexts(data));
-}
-
-/** Whether the feed's small print calls each rent it lists the lowest possible (readFeedRentIsLowest). */
-export function feedSaysRentIsLowest(data: SmallPrint): boolean {
-  return readFeedRentIsLowest(data).says;
+export function feedLowestPossibleSentences(data: SmallPrint): string[] {
+  return lowestPossibleSentences(smallPrintTexts(data));
 }
 
 /**
@@ -652,11 +647,10 @@ export const sightmap: Adapter = {
     const plans = new Map(data.floor_plans.map((p) => [p.id, p]));
     const today = chicagoDate(ctx.now?.() ?? new Date());
     // The dashboard words a rent the site calls its lowest possible from the
-    // config. What the small print says is recorded with the run; the
-    // building's page and the run's summary say where it and the config
-    // disagree, worked out against the config whenever they are made.
-    const reading = readFeedRentIsLowest(data);
-    const observed = { rentIsLowest: reading.says, ...(reading.sentence ? { rentIsLowestSentence: reading.sentence } : {}) };
+    // config. The small print's sentences on it are recorded with the run;
+    // the building's page and the run's summary say where they and the
+    // config differ, worked out against the config whenever they are made.
+    const observed = { lowestPossibleSentences: feedLowestPossibleSentences(data) };
     ctx.reportObserved?.(observed);
     for (const text of siteDisagreements(observed, building.publishes)) ctx.log(text);
 

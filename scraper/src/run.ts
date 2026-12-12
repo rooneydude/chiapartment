@@ -331,6 +331,9 @@ export function describeRun(
   const failed = snap.buildings.filter((b) => b.status !== "ok").map((b) => b.buildingId);
   const cell = (text: string): string =>
     text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim().slice(0, 300);
+  // A site's own words, quoted where it differs from buildings.json: as text, so no link, picture or tag in them
+  // works in the summary (a bare web address is still made a link by GitHub).
+  const asText = (text: string): string => text.replace(/\s+/g, " ").replace(/[\\`*_{}[\]()#+!|<>~]/g, (c) => `\\${c}`);
   const rows = snap.buildings.map((b) =>
     b.status === "ok"
       ? `| ${b.buildingId} | ok | ${b.units.length} listed${b.alsoListed?.length ? `, ${b.alsoListed.length} without a price` : ""} | ${b.source.requests ?? "?"} |`
@@ -339,7 +342,7 @@ export function describeRun(
   const mismatched = snap.buildings.flatMap((b) =>
     b.status === "ok"
       ? siteDisagreements(b.observed, buildings.find((c) => c.id === b.buildingId)?.publishes).map(
-          (text) => `- ${b.buildingId}: ${text}`,
+          (text) => `- ${b.buildingId}: ${asText(text)}`,
         )
       : [],
   );

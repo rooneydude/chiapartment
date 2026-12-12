@@ -809,6 +809,16 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const b1225 = today.buildings.find((b) => b.buildingId === "1225-old-town")!;
     expect(b1225.units.length).toBeGreaterThanOrEqual(10);
     expect(b1225.units.every((u) => (u.leaseTerms?.length ?? 0) > 1 && u.availableDate !== null)).toBe(true);
+    // What each SightMap feed's small print says of the lowest possible rent, as read: The Sinclair's sentence, which
+    // buildings.json records, and nothing at the other two. So the summary lists no difference (and the compiled
+    // pages below carry no warning).
+    const sinclairWords = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
+    expect(Object.fromEntries(today.buildings.filter((b) => b.observed).map((b) => [b.buildingId, b.observed]))).toEqual({
+      "1225-old-town": { lowestPossibleSentences: [] },
+      "exhibit-on-superior": { lowestPossibleSentences: [] },
+      "the-sinclair": { lowestPossibleSentences: [sinclairWords] },
+    });
+    expect(summary).not.toContain("disagrees with buildings.json");
 
     // Yesterday's run, so the next steps have something to compare with: the
     // same listings, except one studio or two-bedroom that cost $100 more.
@@ -999,6 +1009,28 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     } finally {
       await codeBehind.close();
     }
+
+    // The Sinclair's sentence taken out of buildings.json: the data compiled again, with no new scrape, warns on its
+    // page and in the brief, quoting the sentence the run read.
+    const settingsPath = join(p.root, "buildings.json");
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { buildings: { id: string; publishes?: Record<string, unknown> }[] };
+    const sinclairSettings = settings.buildings.find((b) => b.id === "the-sinclair")!;
+    expect(sinclairSettings.publishes?.["lowestPossibleSentences"]).toEqual([sinclairWords]);
+    delete sinclairSettings.publishes!["lowestPossibleSentences"];
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const rebuilt = await p.run({ name: "build:data", run: "npm run -s build:data", env: {}, with: {}, keys: {} } satisfies Step, "schedule", {});
+    expect(rebuilt.code, rebuilt.stderr).toBe(0);
+    const unrecorded = {
+      code: "config-mismatch",
+      message:
+        "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): " +
+        `it says “${sinclairWords}”. The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest): ` +
+        "check the site, then bring the settings into line.",
+    };
+    expect(compiled<BuildingHistory>("buildings/the-sinclair.json").warnings).toEqual([unrecorded]);
+    for (const id of ids.filter((id) => id !== "the-sinclair")) expect(compiled<BuildingHistory>(`buildings/${id}.json`).warnings, id).toEqual([]);
+    const briefed = compiled<{ buildings: { id: string; warnings: unknown[] }[] }>("brief.json").buildings.find((b) => b.id === "the-sinclair");
+    expect(briefed?.warnings).toEqual([unrecorded]);
   });
 
   it("a project with no snapshot yet builds, says so, and its site is checked like any other", async () => {

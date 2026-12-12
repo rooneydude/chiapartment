@@ -199,10 +199,23 @@ export const BuildingConfigSchema = z.object({
        * application portal. The dashboard says so on the building's card, in
        * an apartment's row detail, in the lease-start table (in its note, and
        * in the title of each such rent), in the title of each such rent in the
-       * building's table, and on a "Cheapest" tile such a rent wins; the phone
-       * alert says so after each such rent, and brief.json marks the building.
+       * building's table and of a lease length's price there, and on a
+       * "Cheapest" tile such a rent wins (on its "regular" line too); the
+       * phone alert says so after each such rent, and brief.json marks the
+       * building.
        */
       rentIsLowest: z.boolean().optional(),
+      /**
+       * The sentences of the site's small print that speak of the lowest
+       * possible rent, as a person last read them there: none, where it has
+       * none. Each run reads the ones the site has (observed, below), and
+       * where any of these is gone or another is new, the building's page
+       * and the run's summary quote them, for a person to check the site and
+       * bring this and rentIsLowest into line. Copied as the warning quotes
+       * them; case, spacing, figures, quotation marks and closing stops do
+       * not matter (sameSentence in scraper/src/adapters/smallPrint.ts).
+       */
+      lowestPossibleSentences: z.array(z.string().trim().min(1)).optional(),
     })
     .optional(),
   geometry: BuildingGeometrySchema,
@@ -458,28 +471,24 @@ export const BuildingSnapshotSchema = z.object({
    */
   gaps: z.array(z.string()).optional(),
   /**
-   * What the site, as read this run, says of the facts buildings.json
-   * records under `publishes`: those an adapter reads for itself (today
-   * rentIsLowest, from a SightMap feed's small print). Absent where the run
-   * read none. A reading, not a verdict: the dashboard words those facts
-   * from buildings.json, and where the latest reading and the config
-   * disagree, the building's page warns and the run's summary lists it.
-   * That is worked out against the config whenever it is shown
-   * (siteDisagreements in scraper/src/observed.ts), so the warning goes
-   * once the two agree, whichever is brought into line.
+   * What the site, as read this run, has of what buildings.json records
+   * under `publishes`: today, a SightMap feed's small print on the lowest
+   * possible rent (publishes.lowestPossibleSentences). Absent where the run
+   * read none. Not a verdict: the dashboard words those facts from
+   * buildings.json, and where the latest reading and the config differ, the
+   * building's page warns and the run's summary lists it. That is worked
+   * out against the config whenever it is shown (siteDisagreements in
+   * scraper/src/observed.ts), so the warning goes once the two agree,
+   * whichever is brought into line.
    */
   observed: z
     .object({
-      /** The small print calls each rent it lists the lowest possible for the apartment. */
-      rentIsLowest: z.boolean().optional(),
       /**
-       * The sentence of the small print that reading rests on, as plain
-       * words: the one that says it, or where none does, the first with
-       * the words "lowest possible" in it (a denial, say). The words are
-       * matched, not understood, so a warning quotes it for a person to
-       * judge.
+       * The sentences of the site's small print that speak of the lowest
+       * possible rent, as plain words (lowestPossibleSentences in
+       * scraper/src/adapters/smallPrint.ts): none, where it has none.
        */
-      rentIsLowestSentence: z.string().optional(),
+      lowestPossibleSentences: z.array(z.string()).optional(),
     })
     .optional(),
 });

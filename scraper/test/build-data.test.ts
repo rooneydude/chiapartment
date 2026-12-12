@@ -585,47 +585,50 @@ describe("buildData: warnings and notes that must not vanish", () => {
     expect(readHistory()).not.toHaveProperty("gaps");
   });
 
-  it("warns on the building's page where the site, as last read, disagrees with buildings.json as it is now — until they agree, whichever is brought into line", () => {
-    const saysIt =
-      "The site's small print calls each rent it lists the lowest possible for the apartment, but the tracker's settings do not record that (buildings.json, publishes.rentIsLowest), so the dashboard does not say it.";
-    const saysItNot =
-      "The tracker's settings record that the site calls each rent it lists the lowest possible for the apartment (buildings.json, publishes.rentIsLowest), but its small print did not say so when last read; the dashboard says it.";
-    // The sentence each reading rests on is kept in the snapshot and quoted, so a person can judge it.
+  it("warns on the building's page where its small print, as last read, is not what buildings.json records now — until they agree, whichever is brought into line", () => {
     const words = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
-    const saysItQuoted = `${saysIt} Its words: “${words}”`;
-    const flagged = { publishes: { rentIsLowest: true } };
+    const start =
+      "The site's small print on the lowest possible rent is not what the tracker's settings record (buildings.json, publishes.lowestPossibleSentences): ";
+    const saysIt =
+      "The dashboard says each rent the site lists here is the lowest possible for the apartment (publishes.rentIsLowest): check the site, then bring the settings into line.";
+    const saysItNot =
+      "The dashboard does not say rents listed here are the lowest possible (publishes.rentIsLowest is not set): check the site, then bring the settings into line.";
+    // The sentences each run reads are kept in the snapshot and quoted, so a person can judge them.
+    const unrecorded = `${start}it says “${words}”. ${saysItNot}`;
+    const recorded = { publishes: { rentIsLowest: true, lowestPossibleSentences: [words] } };
     const mismatch = (): DataWarning[] => readHistory().warnings.filter((w) => w.code === "config-mismatch");
     setup();
-    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true, rentIsLowestSentence: words } });
+    write("2026-12-10T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [words] } });
     buildData(ROOT);
-    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: saysItQuoted }]);
-    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: saysItQuoted }]);
+    expect(readHistory().warnings).toEqual([{ code: "config-mismatch", message: unrecorded }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: unrecorded }]);
     // A failed run after it: the warning stands with the last reading of the site.
     write("2026-12-11T18:00:00Z", { status: "error", error: "timeout", units: [] });
     buildData(ROOT);
     expect(readHistory().warnings.map((w) => w.code)).toEqual(["scrape-error", "config-mismatch"]);
-    // The owner records it in buildings.json; the data is compiled again with
+    // The owner records the sentence in buildings.json; the data is compiled again with
     // no new scrape (a push deploys at once): the warning is gone, page and brief.
-    writeConfig(flagged);
+    writeConfig(recorded);
     buildData(ROOT);
     expect(readHistory().warnings.map((w) => w.code)).toEqual(["scrape-error"]);
     expect(brief().buildings[0]!.warnings.map((w) => w.code)).toEqual(["scrape-error"]);
     // The next run reads them agreeing: nothing to say.
-    write("2026-12-12T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: true } });
+    write("2026-12-12T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [words] } });
     buildData(ROOT);
     expect(readHistory().warnings).toEqual([]);
-    // The flag taken out while the site, as last read, still says it: warned at once.
+    // The sentence taken out of buildings.json while the site, as last read, still has it: warned at once.
     writeConfig();
     buildData(ROOT);
-    expect(mismatch()).toEqual([{ code: "config-mismatch", message: saysIt }]);
-    // The other way round: flagged, and the latest run read no such claim, only a denial of it.
-    writeConfig(flagged);
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: unrecorded }]);
+    // The other way round: recorded, and the latest run read a denial in its place.
+    writeConfig(recorded);
     const denial = "Base Rent shown is not the lowest possible rental price.";
-    write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { rentIsLowest: false, rentIsLowestSentence: denial } });
+    write("2026-12-13T18:00:00Z", { units: [unit("101", 2000)], observed: { lowestPossibleSentences: [denial] } });
     buildData(ROOT);
-    expect(mismatch()).toEqual([{ code: "config-mismatch", message: `${saysItNot} The nearest it came: “${denial}”` }]);
-    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: `${saysItNot} The nearest it came: “${denial}”` }]);
-    // A run that read nothing of it (an older snapshot, a site whose reader cannot tell) says nothing either way.
+    const reworded = `${start}it no longer says “${words}”, and it now says “${denial}”. ${saysIt}`;
+    expect(mismatch()).toEqual([{ code: "config-mismatch", message: reworded }]);
+    expect(brief().buildings[0]!.warnings).toEqual([{ code: "config-mismatch", message: reworded }]);
+    // A run that read nothing of it (an older snapshot, a site whose reader does not read its small print) says nothing either way.
     write("2026-12-14T18:00:00Z", { units: [unit("101", 2000)] });
     buildData(ROOT);
     expect(mismatch()).toEqual([]);

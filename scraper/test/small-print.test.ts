@@ -1,44 +1,93 @@
 /**
  * The small-print reader (scraper/src/adapters/smallPrint.ts): how it turns
- * a leasing site's small print into sentences of plain words, and which
- * sentences it reads as calling the rent the lowest possible for the
- * apartment. Most sentences here come from the independent checks' corpus of
- * small print set and worded every way they could think of.
+ * a leasing site's small print into sentences of plain words, which of them
+ * it keeps as speaking of the lowest possible rent, and when two sentences
+ * are the same to it. What a kept sentence means is left to a person: these
+ * tests hold the reader to finding the words, however they are set.
  */
 import { describe, expect, it } from "vitest";
-import { plainWords, readRentIsLowest, sentencesOf } from "../src/adapters/smallPrint";
+import { kept, lowestPossibleSentences, plainWords, sameSentence, sentencesOf } from "../src/adapters/smallPrint";
 
 describe("plainWords", () => {
-  it("takes out tags, and a Markdown link down to its text", () => {
-    expect(plainWords("<p>Base <b>Rent</b></p><br/>shown")).toBe("Base Rent shown");
+  it("takes out tags, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
+    expect(plainWords("<p>Base <b>Rent</b></p><br/>shown")).toBe("Base Rent\nshown");
+    expect(plainWords("<div class='x'>Rent</div><span>shown</span><!-- note -->")).toBe("Rent\nshown note");
     expect(plainWords("the [lowest possible](https://example.com/terms) rent")).toBe("the lowest possible rent");
+    expect(plainWords("![a pixel](https://example.com/p.png) Rent")).toBe("a pixel Rent");
+    // A "<" that starts no tag stays, and so does markup written as entities: the page shows it as text.
+    expect(plainWords("Rent < $2,000 (fees > $100) a<b")).toBe("Rent < $2,000 (fees > $100) a<b");
+    expect(plainWords("&lt;b&gt;Rent&lt;/b&gt;")).toBe("<b>Rent</b>");
   });
 
-  it("decodes every HTML entity, named or numeric, and makes one it cannot a space", () => {
+  it("decodes entities by number, and by name the Latin-1 signs and letters and the marks small print uses", () => {
     expect(plainWords("a&nbsp;b&#160;c&#xA0;d&#x00a0;e&NBSP;f")).toBe("a b c d e f");
-    expect(plainWords("isn&#39;t isn&rsquo;t isn&#8217;t isn&apos;t")).toBe("isn't isn't isn't isn't");
+    expect(plainWords("isn&#39;t isn&rsquo;t isn&#8217;t isn&apos;t isn&CloseCurlyQuote;t isn&rsquor;t")).toBe("isn't isn't isn't isn't isn't isn't");
+    expect(plainWords("&OpenCurlyDoubleQuote;a&CloseCurlyDoubleQuote; b&NonBreakingSpace;c&ZeroWidthSpace;d e&NoBreak;f")).toBe('"a" b c d ef');
     expect(plainWords("&ldquo;low&rdquo; &amp; a&ndash;b&mdash;c &hellip;")).toBe('"low" & a-b-c ...');
     expect(plainWords("$1&comma;500&period; &dollar;2")).toBe("$1,500. $2");
-    // Unknown names and code points that are no character: a space, so a stray ";" never ends a sentence.
-    expect(plainWords("a&bogus;b a&#0;b a&#xD800;b a&#1114112;b")).toBe("a b a b a b a b");
+    expect(plainWords("Caf&eacute; &Eacute;tage Tower&reg; &copy; 2026 &frac12; off &trade; &euro;5 &pound;")).toBe(
+      "Caf\u00e9 \u00c9tage Tower\u00ae \u00a9 2026 \u00bd off \u2122 \u20ac5 \u00a3",
+    );
+    // Any other name is left as written, and a number that is no character becomes a space.
+    expect(plainWords("a&bogus;b a&#0;b a&#xD800;b a&#1114112;b")).toBe("a&bogus;b a b a b a b");
     // Not an entity: left as it is.
     expect(plainWords("Rent & fees; a&b")).toBe("Rent & fees; a&b");
+    // Encoded twice over: read as written.
+    expect(plainWords("lowest&amp;nbsp;possible &amp;amp; AT&amp;T")).toBe("lowest possible & AT&T");
   });
 
   it("drops soft hyphens and zero-width joiners, and makes a zero-width space a space", () => {
-    expect(plainWords("low\u00adest low\u200cest low\u200dest low\u2060est \ufefflowest")).toBe("lowest lowest lowest lowest lowest");
+    expect(plainWords("low\u00adest low\u200cest low\u200dest low\u2060est \ufefflowest low&shy;est")).toBe(
+      "lowest lowest lowest lowest lowest lowest",
+    );
     expect(plainWords("lowest\u200bpossible")).toBe("lowest possible");
   });
 
   it("makes every dash a hyphen and every apostrophe or quotation mark a plain one", () => {
     expect(plainWords("a\u2010b\u2011c\u2012d\u2013e\u2014f\u2015g\u2212h\ufe58i\ufe63j\uff0dk")).toBe("a-b-c-d-e-f-g-h-i-j-k");
-    expect(plainWords("n\u2018t n\u2019t n\u201at n\u201bt n\u02bct n\u2032t n\u00b4t n`t")).toBe("n't n't n't n't n't n't n't n't");
-    expect(plainWords("\u201ca\u201d \u201eb\u201f \u00abc\u00bb d\u2033")).toBe('"a" "b" "c" d"');
+    expect(plainWords("n\u2018t n\u2019t n\u201at n\u201bt n\u02bct n\u2032t n\u00b4t n`t \u2039a\u203a")).toBe(
+      "n't n't n't n't n't n't n't n't 'a'",
+    );
+    expect(plainWords("\u201ca\u201d \u201eb\u201f \u00abc\u00bb d\u2033 &laquo;e&raquo;")).toBe('"a" "b" "c" d" "e"');
   });
 
-  it("takes out Markdown's marks and makes every run of space one space", () => {
-    expect(plainWords("#### **bold** _it_ ~~gone~~ > quote `code`")).toBe("bold it gone quote code");
-    expect(plainWords(" a\r\n\r\n\tb\u00a0\u202f\u2007c ")).toBe("a b c");
+  it("takes out Markdown's marks, keeps each line but no blank one, and makes every run of space in a line one space", () => {
+    expect(plainWords("#### **bold** _it_ ~~gone~~ `code`\n> quote\nfees > $100 #1205")).toBe("bold it gone code\nquote\nfees > $100 #1205");
+    // A mark is dropped, not made a space, so none is left before a stop.
+    expect(plainWords("Rent shown is the lowest possible*. **Fees** apply_.")).toBe("Rent shown is the lowest possible. Fees apply.");
+    expect(plainWords(" a\r\n\r\n\tb\u00a0\u202f\u2007c \rd ")).toBe("a\nb c\nd");
+  });
+
+  it("reads the first 100,000 characters of a text, and no more", () => {
+    expect(plainWords(`${"x".repeat(100_000)} the lowest possible rent`)).toBe("x".repeat(100_000));
+  });
+
+  it("reads any text in well under a second, however it is made up", () => {
+    // Runs of what starts a tag, a link or an entity, or of claims alike, each to the 100,000 characters read. Each
+    // pattern is bounded, or matches its text one way only, so each of these takes a few milliseconds: the second
+    // is room for a slow machine, and is passed by nothing that takes time growing with the square of the text.
+    for (const [name, text] of [
+      ["tag starts", "< a ".repeat(25_000)],
+      ["names after <", "<a".repeat(50_000)],
+      ["tags left open", `<a${" ".repeat(998)}`.repeat(100)],
+      ["a tag left open", `<a${" ".repeat(99_998)}`],
+      ["line breaks left open", `<br${" ".repeat(997)}`.repeat(100)],
+      ["brackets", "[a ".repeat(33_400)],
+      ["links begun", "[a](".repeat(25_000)],
+      ["open brackets", "[".repeat(100_000)],
+      ["ampersands", "&a".repeat(50_000)],
+      ["claims", "Rent is not the lowest possible ".repeat(3_200)],
+      [
+        "claims alike",
+        Array.from({ length: 19 }, (_, i) => `Plan ${String.fromCharCode(65 + i)} has the lowest possible rent. `).join("") +
+          "Plan S has the lowest possible rent. ".repeat(2_600),
+      ],
+      ["claim words apart", "lowest a b c ".repeat(7_700)],
+    ] as const) {
+      const start = performance.now();
+      lowestPossibleSentences([text]);
+      expect(performance.now() - start, name).toBeLessThan(1000);
+    }
   });
 });
 
@@ -55,12 +104,20 @@ describe("sentencesOf", () => {
     expect(sentencesOf("")).toEqual([]);
   });
 
+  it("starts one at a new line, unless the line starts with a word in lower case", () => {
+    expect(sentencesOf("Pets not allowed\nThe lowest possible rent is shown")).toEqual(["Pets not allowed", "The lowest possible rent is shown"]);
+    expect(sentencesOf("Base Rent shown is the\nlowest possible rental price.\n$500 off")).toEqual([
+      "Base Rent shown is the lowest possible rental price.",
+      "$500 off",
+    ]);
+  });
+
   it("keeps a closing quotation mark or bracket with its sentence", () => {
     expect(sentencesOf('He said "Rent is the lowest possible." Fees vary.')).toEqual(['He said "Rent is the lowest possible."', "Fees vary."]);
     expect(sentencesOf("(Rent varies.) Fees apply.")).toEqual(["(Rent varies.)", "Fees apply."]);
   });
 
-  it("does not end one at an abbreviation's full stop, nor before a word in lower case or a figure", () => {
+  it("does not end one at an abbreviation's full stop, nor before a word in lower case or a figure, nor at an entity's ;", () => {
     expect(sentencesOf("Rent is approx. the lowest possible.")).toEqual(["Rent is approx. the lowest possible."]);
     expect(sentencesOf("Rents start at approx. $1,500. Fees vary.")).toEqual(["Rents start at approx. $1,500.", "Fees vary."]);
     // After a word not listed as an abbreviation: a figure or a word in lower case follows on.
@@ -74,323 +131,182 @@ describe("sentencesOf", () => {
       "$500 off select homes.",
     ]);
     expect(sentencesOf("Apt. No. 1205 is shown. Rent varies.")).toEqual(["Apt. No. 1205 is shown.", "Rent varies."]);
+    // Before a word with a capital, too.
+    expect(sentencesOf("Rent shown for Apt. No. A5 is the lowest possible. Fees vary.")).toEqual([
+      "Rent shown for Apt. No. A5 is the lowest possible.",
+      "Fees vary.",
+    ]);
+    expect(sentencesOf("Base Rent in the U.S. Market is the lowest possible.")).toEqual(["Base Rent in the U.S. Market is the lowest possible."]);
+    expect(sentencesOf("Rent shown for a Jan. Move-in is the lowest possible. Rent for a Sept. Move-in varies.")).toEqual([
+      "Rent shown for a Jan. Move-in is the lowest possible.",
+      "Rent for a Sept. Move-in varies.",
+    ]);
     expect(sentencesOf("Rents shown are for e.g. A 12 mo. Lease. Fees vary.")).toEqual(["Rents shown are for e.g. A 12 mo. Lease.", "Fees vary."]);
     expect(sentencesOf("Rent (incl. Parking) is shown. Fees vary.")).toEqual(["Rent (incl. Parking) is shown.", "Fees vary."]);
+    // An entity left as written: its ";" ends nothing.
+    expect(sentencesOf("Rent &check; Shown. Fees vary.")).toEqual(["Rent &check; Shown.", "Fees vary."]);
   });
 });
 
-describe("readRentIsLowest", () => {
-  const reads = (text: string) => readRentIsLowest([text]).says;
-  const expectAll = (texts: readonly string[], says: boolean) => {
-    for (const text of texts) expect(reads(text), JSON.stringify(text)).toBe(says);
-  };
+describe("lowestPossibleSentences", () => {
+  const sinclair = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
 
-  it("reads The Sinclair's small print as saying it, and keeps the sentence that does", () => {
-    const sinclair =
-      "*Base Rent shown is the lowest possible rental price for the selected apartment home. Monthly cost varies based on Move-In Date and Lease Term. Pricing and availability are subject to change.";
-    expect(readRentIsLowest([sinclair])).toEqual({
-      says: true,
-      sentence: "Base Rent shown is the lowest possible rental price for the selected apartment home.",
-    });
+  it("keeps The Sinclair's sentence, once though its small print says it in two places", () => {
+    const calculator = `*${sinclair} Monthly cost varies based on Move-In Date and Lease Term. Pricing and availability are subject to change.`;
+    const pricing = `<p>${sinclair}</p><p>Pricing and availability are subject to change.</p>`;
+    expect(lowestPossibleSentences([calculator, pricing])).toEqual([sinclair]);
+    expect(lowestPossibleSentences(["Pricing and availability are subject to change.", "", "Rent varies."])).toEqual([]);
   });
 
-  it("reads the claim however the small print is set: entities, spaces, line breaks, markup, Markdown, quotes, dashes, case", () => {
-    expectAll(
-      [
-        "Base Rent shown is the lowest&nbsp;possible rental price.",
-        "Base Rent shown is the lowest&#160;possible rental price.",
-        "Base Rent shown is the lowest&#xA0;possible rental price.",
-        "Base Rent shown is the lowest&#x00A0;possible rental price.",
-        "Base Rent shown is the lowest&NBSP;possible rental price.",
-        "Base Rent shown is the lowest\u00a0possible rental price.",
-        "Base Rent shown is the lowest\u202fpossible rental price.",
-        "Base Rent shown is the lowest\u2007possible rental price.",
-        "Base Rent shown is the lowest\u200bpossible rental price.",
-        "Base Rent shown is the lowest\u00adpossible rental price.",
-        "Prices &amp; fees: Base Rent shown is the lowest possible rental price.",
-        "Base Rent shown is the lowest possible rental price &amp; fees vary.",
-        "Base &lt;Rent&gt; shown is the lowest possible.",
-        "Base Rent &amp; fees shown: the lowest possible.",
-        "Rent &amp; utilities shown are the lowest possible.",
-        "Base Rent shown is the lowest\r\npossible rental price.",
-        "Base Rent shown is the\r\nlowest possible rental price.",
-        "Base Rent\r\n\r\nshown is the lowest possible rental price.",
-        "Base Rent shown is the lowest possible\r\nrental price.",
-        "Base Rent shown is the lowest possible<br>rental price.",
-        "Base Rent shown is the lowest<br/>possible rental price.",
-        "<p>Base Rent shown is the lowest possible rental price.</p>",
-        "<p>Base Rent shown</p><p>is the lowest possible rental price.</p>",
-        "Base Rent shown is the **lowest possible** rental price.",
-        "Base Rent shown is the lowest **possible** rental price.",
-        "Base Rent shown is the _lowest_ possible rental price.",
-        "Base Rent shown is the [lowest possible](https://example.com) rental price.",
-        "#### Base Rent shown is the lowest possible rental price.",
-        "The \u201clowest possible\u201d rent is shown.",
-        'Base Rent shown is the "lowest possible" rental price.',
-        "Base Rent shown is the 'lowest possible' rental price.",
-        "Base Rent shown is the lowest-possible rental price.",
-        "Base Rent shown is the lowest\u2013possible rental price.",
-        "Base Rent shown is the lowest\u2011possible rental price.",
-        "Base Rent shown is the LOWEST POSSIBLE rental price.",
-        "Base Rent shown is the lowest possible*.",
-      ],
-      true,
-    );
+  it("keeps every sentence with the claim's words, whatever it says of them: a person reads them", () => {
+    for (const sentence of [
+      sinclair,
+      "Rent shown is not the lowest possible.",
+      "We cannot guarantee that the rent shown is the lowest possible.",
+      "Select a lease term to see the lowest possible rent.",
+      "Fees are kept at the lowest possible level.",
+      "Is this the lowest possible rent?",
+      "The lowest possible lease price is shown.",
+      "The lowest pricing possible is shown.",
+      "The lowest monthly rent possible is shown.",
+      "The lowest rent shown where possible.",
+      "Rent shown is the least possible.",
+      "Rent shown is the minimum possible.",
+      "Rent shown is the cheapest possible.",
+      "Rent shown is the LOWEST-POSSIBLE.",
+      "Rent shown is the lowestpossible.",
+    ]) {
+      expect(lowestPossibleSentences([sentence]), sentence).toEqual([sentence]);
+    }
   });
 
-  it("reads a sentence whole across abbreviations and figures", () => {
-    expectAll(
-      [
-        "Approx. Base Rent shown is the lowest possible rental price.",
-        "Base Rent (approx.) shown is the lowest possible rental price.",
-        "Base Rent for Apt. No. 5 is the lowest possible rental price.",
-        "Rent shown for Apt. No. 1205 is the lowest possible.",
-        "Rent shown, approx. $1.5k, is the lowest possible.",
-        "Rent from $1,500.00 is the lowest possible rent.",
-        "Base rent is approx. the lowest possible price.",
-        "Rents shown are the lowest possible, e.g. for a 12 mo. lease.",
-        "Rent is approx. $1.5k per mo. and is the lowest possible.",
-        "Rent (incl. fees) is the lowest possible.",
-      ],
-      true,
-    );
+  it("keeps no sentence without them", () => {
+    for (const sentence of [
+      "Rents start at $1,500.",
+      "The lowest rent available is shown.",
+      "The best possible price is shown.",
+      // "at least" is no claim, though "possible" follows within three words.
+      "Give notice of at least sixty days where possible.",
+      // Four words between are too many.
+      "The lowest rent is shown where possible.",
+      "The lowest rent possibly shown.",
+    ]) {
+      expect(lowestPossibleSentences([sentence]), sentence).toEqual([]);
+    }
   });
 
-  it("reads its words: lowest, least or minimum possible, or lowest rent possible", () => {
-    expectAll(
-      [
-        "Base Rent shown is the minimum possible rental price.",
-        "Base Rent shown is the least possible rental price.",
-        "Base Rent shown is the lowest rent possible.",
-        "The lowest rent possible is shown.",
-        "Prices shown are the lowest-possible rates.",
-      ],
-      true,
-    );
+  it("finds the words however the small print is set: entities, spaces, line breaks, markup, Markdown, quotes, dashes, case", () => {
+    const plain = "Base Rent shown is the lowest possible rental price.";
+    for (const text of [
+      "Base Rent shown is the lowest&nbsp;possible rental price.",
+      "Base Rent shown is the lowest&#160;possible rental price.",
+      "Base Rent shown is the lowest&#xA0;possible rental price.",
+      "Base Rent shown is the lowest&NBSP;possible rental price.",
+      "Base Rent shown is the lowest\u00a0possible rental price.",
+      "Base Rent shown is the lowest\u202fpossible rental price.",
+      "Base Rent shown is the lowest\u200bpossible rental price.",
+      "Base Rent shown is the low\u00adest possible rental price.",
+      "Base Rent shown is the lowest\r\npossible rental price.",
+      "Base Rent shown is the\r\nlowest possible rental price.",
+      "Base Rent\r\n\r\nshown is the lowest possible rental price.",
+      "Base Rent shown is the lowest possible<br>rental price.",
+      "Base Rent shown is the lowest<br/>possible rental price.",
+      "<p>Base Rent shown is the lowest possible rental price.</p>",
+      "<p>Base Rent shown</p><p>is the lowest possible rental price.</p>",
+      "Base Rent shown is the **lowest possible** rental price.",
+      "Base Rent shown is the _lowest_ possible rental price*.",
+      "Base Rent shown is the lowest possible rental price.*",
+      "Base Rent shown is the [lowest possible](https://example.com) rental price.",
+      "#### Base Rent shown is the lowest possible rental price.",
+      "Base Rent shown is the LOWEST POSSIBLE rental price",
+      "  base rent shown is the lowest possible rental price!  ",
+    ]) {
+      const found = lowestPossibleSentences([text]);
+      expect(found, JSON.stringify(text)).toHaveLength(1);
+      expect(sameSentence(found[0]!, plain), JSON.stringify(found[0])).toBe(true);
+    }
+    for (const text of [
+      "Base Rent shown is the lowest-possible rental price.",
+      "Base Rent shown is the lowest\u2013possible rental price.",
+      "Base Rent shown is the lowest\u2011possible rental price.",
+      'The "lowest possible" rent is shown.',
+      "The \u201clowest possible\u201d rent is shown.",
+      "The 'lowest possible' rent is shown.",
+    ]) {
+      expect(lowestPossibleSentences([text]), JSON.stringify(text)).toHaveLength(1);
+    }
   });
 
-  it("reads it said of a rent, price or rate before it, a rent, cost or payment after it, or the rent of the sentence before", () => {
-    expectAll(
-      [
-        "The price shown is the lowest possible.",
-        "Rates shown are the lowest possible.",
-        "Pricing: the lowest possible.",
-        "The amount shown is the lowest possible monthly cost.",
-        "Pricing shown reflects the lowest possible monthly payment.",
-        "The lowest possible rent is shown.",
-        "Lowest possible rent guaranteed!",
-        "Pricing may vary. Base Rent shown is the lowest possible rental price.",
-        "Base Rent shown is the lowest possible. Rent varies.",
-        "Rent shown is the lowest possible. It may vary by move-in date.",
-        "Rent is the lowest possible only for a 12-month lease.",
-        "Unlike other sites, our rent shown is the lowest possible.",
-        // Said of the rent of the sentence, or clause, before.
-        "Base Rent shown varies by date. It is the lowest possible.",
-        "Rent shown isn't fixed. It is the lowest possible.",
-        "Rent varies by date: it is the lowest possible.",
-        "Rent shown isn't fixed: it is the lowest possible.",
-      ],
-      true,
-    );
-    // Said of something else in the clause or sentence before.
-    expectAll(["Rent varies by date, but parking is the lowest possible.", "Rent varies by date. Parking is the lowest possible.", "Fees: the lowest possible."], false);
-    // A pronoun's rent is looked for in its own field of small print, not in another.
-    expect(readRentIsLowest(["Rent varies by date.", "It is the lowest possible."]).says).toBe(false);
+  it("keeps with a sentence that points back the one before it", () => {
+    expect(lowestPossibleSentences(["Pricing is subject to change. Base Rent shown varies by move-in date. It is the lowest possible."])).toEqual([
+      "Base Rent shown varies by move-in date. It is the lowest possible.",
+    ]);
+    expect(lowestPossibleSentences(["This is the lowest possible rent."])).toEqual(["This is the lowest possible rent."]);
   });
 
-  it("does not read it where it qualifies something other than a rent: a level, a fee, a deposit, an impact, a utility", () => {
-    expectAll(
-      [
-        "lowest possible",
-        "Base Rent shown is the lowest &amp; possible rental price.",
-        "We keep fees at the lowest possible level; prices vary.",
-        "We keep fees at the lowest possible level, and prices vary.",
-        "Application fees are kept at the lowest possible level. Rent varies.",
-        "Fees are kept at the lowest possible level, while rent varies by date.",
-        "Security deposit is the lowest possible for this rental.",
-        "Deposits are kept as low as possible; rental rates vary.",
-        "Our goal is the lowest possible impact on rental homes.",
-        "Lowest possible fees on every rental!",
-        "Utilities at the lowest possible rates.",
-        "Utilities are billed at the lowest rates possible.",
-        "Pricing includes the lowest possible deposit.",
-        "Our application process has the lowest possible fees; rental pricing varies.",
-        "Our application process has the lowest possible fees and rental pricing varies.",
-        "Rent varies by date, and fees are kept at the lowest possible.",
-      ],
-      false,
-    );
+  it("keeps a sentence over 240 characters cut at a word, by whole characters, marked “…”", () => {
+    const long = `Base Rent shown is the lowest possible rental price for the selected apartment home, ${"and the parking pass is extra ".repeat(8)}to the end.`;
+    const [cut] = lowestPossibleSentences([long]);
+    expect(Array.from(cut!).length).toBeLessThanOrEqual(240);
+    // Its first 239 characters end "... is extra and ": cut at that last space.
+    expect(cut).toMatch(/ is extra and…$/);
+    expect(long.startsWith(cut!.slice(0, -1))).toBe(true);
+    // A character beyond the 16-bit range is kept whole, or not at all, wherever the cut falls.
+    const whole = (text: string) => Array.from(text).every((c) => c.length === 2 || !/[\ud800-\udfff]/.test(c));
+    for (let at = 225; at < 245; at++) {
+      const text = `${"a".repeat(at)}\ud83c\udfe0${"b".repeat(300)}`;
+      expect(whole(kept(text)), `at ${at}`).toBe(true);
+      expect(Array.from(kept(text)).length).toBeLessThanOrEqual(240);
+    }
+    // No space in its last 40 characters: cut where it reaches 239, and marked.
+    expect(kept("x".repeat(300))).toBe(`${"x".repeat(239)}…`);
+    // No space is left before the mark.
+    expect(kept(`${"a".repeat(230)}  ${"b".repeat(20)}`)).toBe(`${"a".repeat(230)}…`);
+    expect(kept("short")).toBe("short");
   });
 
-  it("does not read it where it is denied, however the denial is spelt", () => {
-    expectAll(
-      [
-        "Base Rent shown is not the lowest possible rental price.",
-        "Base Rent shown is NOT the lowest possible rental price.",
-        "Base Rent shown may not be the lowest possible rental price.",
-        "Base Rent shown is not necessarily the lowest possible rental price.",
-        "Base Rent shown is not always the lowest possible rental price.",
-        "Base Rent shown does not reflect the lowest possible rental price.",
-        "Base Rent shown is never the lowest possible rental price.",
-        "Base Rent shown is no longer the lowest possible rental price.",
-        "Rent shown is neither the lowest possible nor the highest.",
-        "Neither rent nor fees shown are the lowest possible.",
-        "Rent shown may or may not be the lowest possible.",
-        "Rent shown is not final or the lowest possible.",
-        "Rent shown is not, in every case, the lowest possible.",
-        "Rent shown is not in all cases the lowest possible.",
-        "Rent shown is not, and never was, the lowest possible.",
-        "Rent shown is fixed, never the lowest possible.",
-        "Rent may vary; it is not the lowest possible.",
-        "Rent may vary. It isn't the lowest possible.",
-        "Rent shown is not approx. the lowest possible.",
-        "The rent is not, e.g., the lowest possible.",
-        "Base Rent shown is not the lowest, possible rental price.",
-        "This is not the lowest possible rent.",
-        "Not the lowest possible rent.",
-        // n't, with every apostrophe.
-        "Rent shown isn't the lowest possible.",
-        "Rent shown isn\u2019t the lowest possible.",
-        "Rent shown isn\u2018t the lowest possible.",
-        "Rent shown isn\u02bct the lowest possible.",
-        "Rent shown isn\u2032t the lowest possible.",
-        "Rent shown isn`t the lowest possible.",
-        "Rent shown isn&#39;t the lowest possible.",
-        "Rent shown isn&#8217;t the lowest possible.",
-        "Rent shown isn&rsquo;t the lowest possible.",
-        "Rent shown isn&apos;t the lowest possible.",
-      ],
-      false,
-    );
+  it("keeps each sentence once, and no more than 20", () => {
+    const many = Array.from({ length: 25 }, (_, i) => `Plan ${String.fromCharCode(65 + i)} has the lowest possible rent.`).join(" ");
+    const found = lowestPossibleSentences([many]);
+    expect(found).toHaveLength(20);
+    expect(found[0]).toBe("Plan A has the lowest possible rent.");
+    expect(found[19]).toBe("Plan T has the lowest possible rent.");
+    // Figures apart, the same sentence: kept once.
+    expect(lowestPossibleSentences(["Rent for unit 1205 is the lowest possible. Rent for unit 0910 is the lowest possible."])).toEqual([
+      "Rent for unit 1205 is the lowest possible.",
+    ]);
+  });
+});
+
+describe("sameSentence", () => {
+  const sinclair = "Base Rent shown is the lowest possible rental price for the selected apartment home.";
+
+  it("is the same words in the same order, whatever their case, spacing, quotation marks or closing stop", () => {
+    expect(sameSentence(sinclair, "base rent  shown is the \u201clowest possible\u201d rental price for the selected apartment home")).toBe(true);
+    expect(sameSentence(sinclair, `${sinclair}!`)).toBe(true);
+    expect(sameSentence(sinclair, "Base Rent shown is the lowest&nbsp;possible rental price for the selected apartment home.")).toBe(true);
+    expect(sameSentence(sinclair, "Base Rent shown is the lowest possible rental price for this apartment home.")).toBe(false);
+    expect(sameSentence(sinclair, "Base Rent shown is not the lowest possible rental price for the selected apartment home.")).toBe(false);
   });
 
-  it("does not read it where a guarantee of it is denied, across the list of what is not guaranteed", () => {
-    expectAll(
-      [
-        "Base Rent shown cannot be guaranteed to be the lowest possible rental price.",
-        "We do not guarantee that the Base Rent shown is the lowest possible rental price.",
-        "We cannot guarantee that the rent shown is the lowest possible.",
-        "There is no guarantee that the rent shown is the lowest possible.",
-        "Prices shown are not guaranteed to be lowest possible.",
-        "Prices shown are not guaranteed as the lowest possible.",
-        "Rent is never guaranteed to be the lowest possible.",
-        "Rents are subject to change and are not guaranteed to be the lowest possible.",
-        "We can't promise the rent shown is the lowest possible.",
-        "No representation or warranty is made that prices shown are the lowest possible.",
-        "There is no express or implied warranty that the rent shown is the lowest possible.",
-        "We cannot guarantee availability or that the rent shown is the lowest possible.",
-        "We cannot guarantee availability, or that the rent shown is the lowest possible.",
-        "We make no guarantee as to availability, accuracy or that prices shown are the lowest possible.",
-        "We don't charge fees or guarantee that rent shown is the lowest possible.",
-        "Neither availability nor pricing is guaranteed to be the lowest possible.",
-      ],
-      false,
-    );
-    // A guarantee denied in a clause of its own, or a guarantee given.
-    expectAll(
-      [
-        "We cannot guarantee availability, and the rent shown is the lowest possible.",
-        "We cannot guarantee availability, but the rent shown is the lowest possible.",
-        "Pricing is not guaranteed and is subject to change; rent shown is the lowest possible.",
-        "Rent shown is the lowest possible and is not guaranteed.",
-        "Rent shown is the lowest possible. Rent shown is not guaranteed.",
-        "We do not charge fees and guarantee the rent shown is the lowest possible.",
-        "Parking is not available and we guarantee the rent shown is the lowest possible.",
-      ],
-      true,
-    );
+  it("is the same whatever figures they hold: a date or an amount may change from day to day", () => {
+    expect(sameSentence("Pricing as of 12/11/2026 is the lowest possible.", "Pricing as of 12/12/2026 is the lowest possible.")).toBe(true);
+    expect(sameSentence("Rents from $1,500.00 are the lowest possible.", "Rents from $2,075 are the lowest possible.")).toBe(true);
   });
 
-  it("does not read it where the words after a claim that leads its clause deny it", () => {
-    expectAll(
-      [
-        "The lowest possible rent is not guaranteed.",
-        "Lowest possible rent not guaranteed.",
-        "The lowest possible rent may not be available for every home.",
-        "The lowest possible rental price is not shown.",
-        "The lowest possible rent isn't always what is shown.",
-        "The lowest rent possible is never guaranteed.",
-      ],
-      false,
-    );
-    expectAll(
-      [
-        "The lowest possible rent is shown, not the average.",
-        "The lowest possible rent is shown, not including fees.",
-        "The lowest possible rent, not including fees, is shown.",
-        "The lowest possible rent is shown, and fees are not included.",
-        "Rent shown is the lowest possible rent, not the average.",
-        "Rent shown is the lowest possible, not the average.",
-        "Rent shown is the lowest possible rental price, not including fees.",
-        // Where a rent leads the clause, the claim is what is said of it, and what follows is about something else.
-        "Base Rent shown is the lowest possible rental price for apartments not yet leased.",
-      ],
-      true,
-    );
-    // Up to five words after the claim, not six.
-    expect(reads("The lowest possible rent shown here for you is not guaranteed.")).toBe(false);
-    expect(reads("The lowest possible rent is shown for homes that are not leased.")).toBe(true);
-  });
-
-  it("lets a plain denial reach five words to the claim, not six, and not across a new clause or a rent", () => {
-    expect(reads("Base Rent shown isn't always going to be the lowest possible rental price.")).toBe(false);
-    expect(reads("Rent shown, if not paid by the 5th, is the lowest possible.")).toBe(true);
-    expectAll(
-      [
-        "Not all fees are included. Base Rent shown is the lowest possible rental price.",
-        "Not all fees included; Base Rent shown is the lowest possible rental price.",
-        "Not all fees included, and Base Rent shown is the lowest possible rental price.",
-        "Not included: fees. Rent is the lowest possible.",
-        "Fees not included in rent, which is the lowest possible.",
-        "Fees not listed, rent shown is the lowest possible.",
-        "Parking not available, rent shown is the lowest possible.",
-        "Rent excludes fees not shown, the lowest possible rent.",
-        "Rent excludes fees not listed, lowest possible.",
-        "Rent shown, not including fees, is the lowest possible.",
-        "Prices do not include fees; the lowest possible rent is shown.",
-        "Prices do not include utilities, so the lowest possible rent is shown.",
-        "Rents don't include fees and are the lowest possible.",
-        "Rents don't include fees: lowest possible.",
-        "Rent shown does not include parking and is the lowest possible.",
-        "Parking is not available and it is the lowest possible rent.",
-        "We don't charge fees, and the rent shown is the lowest possible.",
-        "We don't charge fees so the rent shown is the lowest possible.",
-        "Rent shown isn't the lowest possible, but rent shown is the lowest possible for 12 months.",
-        "Rents are not always the lowest possible; the rent shown is the lowest possible for a 12-month lease.",
-      ],
-      true,
-    );
-  });
-
-  it("does not take other words for the claim: the dashboard repeats only “lowest possible”, said of a rent", () => {
-    expectAll(
-      [
-        "Base Rent shown is the lowest available rental price.",
-        "Base Rent shown is the starting price; it may increase.",
-        "Base Rent shown is the best possible rental price.",
-        "The figure shown is the lowest possible for this home.",
-      ],
-      false,
-    );
-  });
-
-  it("keeps the first sentence that says it, or else the first with its words, clipped to 240 characters", () => {
-    expect(readRentIsLowest(["Fees vary.", "Rent shown is not the lowest possible. Rent shown is the lowest possible for 12 months."])).toEqual({
-      says: true,
-      sentence: "Rent shown is the lowest possible for 12 months.",
-    });
-    expect(readRentIsLowest(["Fees are kept at the lowest possible level.", "Rent shown is not the lowest possible."])).toEqual({
-      says: false,
-      sentence: "Fees are kept at the lowest possible level.",
-    });
-    expect(readRentIsLowest(["Rent varies by move-in date.", ""])).toEqual({ says: false });
-    expect(readRentIsLowest([])).toEqual({ says: false });
-    // Kept as plain words.
-    expect(readRentIsLowest(["<b>Rent</b> shown is the lowest&nbsp;possible."]).sentence).toBe("Rent shown is the lowest possible.");
-    const long = `Rent shown is the lowest possible for ${"the apartment and ".repeat(20)}its parking.`;
-    const { sentence } = readRentIsLowest([long]);
-    expect(sentence).toHaveLength(240);
-    expect(sentence!.endsWith("…")).toBe(true);
-    expect(long.startsWith(sentence!.slice(0, -1))).toBe(true);
+  it("matches a sentence cut short to one that starts with its words, if 60 characters of it are there", () => {
+    const long = `${sinclair} ${"Monthly cost varies based on Move-In Date and Lease Term. ".repeat(5)}`.replace(/\. /g, ", ");
+    const cut = kept(long);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(sameSentence(cut, long)).toBe(true);
+    expect(sameSentence(long, cut)).toBe(true);
+    expect(sameSentence(cut, long.replace("selected", "chosen"))).toBe(false);
+    // 60 characters of it or more: "base rent shown is the lowest possible rental price for the selected" is 68, and 59
+    // without "selected". Too little of it to go by.
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected…", sinclair)).toBe(true);
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the…", sinclair)).toBe(false);
+    expect(sameSentence("Base Rent shown is the lowest possible…", sinclair)).toBe(false);
+    // Not cut short, a sentence is the same only in full.
+    expect(sameSentence("Base Rent shown is the lowest possible rental price for the selected.", sinclair)).toBe(false);
   });
 });
