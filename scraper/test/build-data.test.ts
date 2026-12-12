@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { AlsoListed, BuildingHistory, CompiledConfig, DataWarning, WeekdayBrief } from "../../shared/src/types";
 import { bounded } from "../src/adapters/smallPrint";
-import { buildData, computeWarnings, readSinceOf, withLastPrices, type OkRun } from "../src/build-data";
+import { buildData, computeWarnings, readSinceOf, sightingsOf, withLastPrices, type OkRun } from "../src/build-data";
 
 const ROOT = join(tmpdir(), `chiapartment-builddata-${process.pid}`);
 
@@ -91,8 +91,14 @@ describe("buildData metrics and warnings", () => {
     writeSnapshot("2026-07-08T12:00:00Z", "ok", [unit("101", 1900), unit("202", 2500)]);
     buildData(ROOT);
     const h = readHistory();
-    expect(h.perUnitMeta["101"]).toEqual({ firstSeen: "2026-07-01T12:00:00Z", firstPrice: 2000 });
-    expect(h.perUnitMeta["202"]).toEqual({ firstSeen: "2026-07-08T12:00:00Z", firstPrice: 2500 });
+    // 101 was there when the building was first read; 202 came a week after the run before.
+    expect(h.perUnitMeta["101"]).toEqual({ firstSeen: "2026-07-01T12:00:00Z", firstPrice: 2000, bound: "first-reading" });
+    expect(h.perUnitMeta["202"]).toEqual({
+      firstSeen: "2026-07-08T12:00:00Z",
+      firstPrice: 2500,
+      bound: "unread-gap",
+      readBefore: "2026-07-01T12:00:00Z",
+    });
     expect(h.warnings).toEqual([]);
     expect(h.lastAttempt).toEqual({ timestamp: "2026-07-08T12:00:00Z", status: "ok" });
     expect(h.focusDelta).toMatchObject({ chicagoTo: "2026-07-08", focusBeds: [] });
@@ -267,6 +273,7 @@ describe("buildData metrics and warnings", () => {
       firstSeen: "2026-11-14T18:00:00Z",
       firstPrice: 3529,
       firstTerm: 18,
+      bound: "first-reading",
     });
     expect(h.perUnitMeta["103"]).toMatchObject({ firstSeen: "2026-11-15T18:00:00Z" });
     expect(h.delta?.newUnits.map((u) => u.unitNumber)).toEqual(["103"]);
@@ -845,6 +852,108 @@ describe("buildData: how far ahead of a move-in day the building lists", () => {
     write("2026-08-04T21:00:00Z", "sightmap", [dated("101", "2026-09-01")]);
     buildData(ROOT);
     expect(readHistory().listingLead).toBeUndefined();
+  });
+});
+
+describe("sightingsOf: when a listing was first seen, whether the tracker saw it appear, and its times off the site", () => {
+  const at = (timestamp: string, units: object[], extra: Partial<OkRun> = {}) =>
+    ({ timestamp, adapter: "apartments", units, alsoListed: [], ...extra }) as OkRun;
+  const day = (d: number, hour = 15) => `2026-11-${String(d).padStart(2, "0")}T${hour}:00:00Z`;
+  const unpriced = (unitNumber: string) => ({ unitNumber, floorplanName: "A1", beds: 1, note: "$-1" });
+  const four = ["101", "102", "103", "104"];
+  const stock = (...extra: string[]) => [...four, ...extra].map((n) => unit(n, 2000));
+
+  it("knows a listing in the first run, after a run read another way, and after days not read; not one it saw appear", () => {
+    const seen = sightingsOf([
+      at(day(10), stock()),
+      at(day(11), stock("201")),
+      // read another way: a floor plan's row where its apartments were
+      at(day(12), [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }], { adapter: "plans" }),
+      at(day(13), stock("201", "301")),
+      // read 3 days after the run before (still vouched for), then 4 days after (not)
+      at(day(16), stock("201", "301", "401")),
+      at(day(20), stock("201", "301", "401", "501")),
+    ]);
+    expect(seen.get("101")).toEqual({ firstSeen: day(10), bound: "first-reading" });
+    expect(seen.get("201")).toEqual({ firstSeen: day(11) });
+    expect(seen.get("fp:1:Plan A")).toEqual({ firstSeen: day(12), bound: "read-another-way" });
+    expect(seen.get("301")).toEqual({ firstSeen: day(13), bound: "read-another-way" });
+    expect(seen.get("401")).toEqual({ firstSeen: day(16) });
+    expect(seen.get("501")).toEqual({ firstSeen: day(20), bound: "unread-gap", readBefore: day(16) });
+  });
+
+  it("keeps the bound of an apartment first read at a change of reader when the readers take turns", () => {
+    // Apartments on 13 Nov, plans on 14 Nov (a reverted change), apartments again on 15 Nov.
+    const plans = [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }];
+    const seen = sightingsOf([
+      at(day(12), plans, { adapter: "plans" }),
+      at(day(13), stock()),
+      at(day(14), plans, { adapter: "plans" }),
+      at(day(15), stock("501")),
+    ]);
+    // Not listed in the run read by plans: that says nothing of whether they were there.
+    expect(seen.get("101")).toEqual({ firstSeen: day(13), bound: "read-another-way" });
+    expect(seen.get("501")).toEqual({ firstSeen: day(15), bound: "read-another-way" });
+  });
+
+  it("counts a listing without a price as a sighting, and records its last time off the site", () => {
+    const seen = sightingsOf([
+      at(day(10), stock()),
+      at(day(11), stock(), { alsoListed: [unpriced("601")] }),
+      at(day(12), stock("601")),
+      at(day(13), stock()),
+      at(day(14), stock()),
+      // back without a price, then priced; then gone and back once more
+      at(day(15), stock(), { alsoListed: [unpriced("601")] }),
+      at(day(16), stock("601")),
+      at(day(17), stock()),
+      at(day(18), stock("601")),
+    ]);
+    expect(seen.get("601")).toEqual({ firstSeen: day(11), away: { from: day(17), back: day(18), times: 2 } });
+    expect(seen.get("101")).toEqual({ firstSeen: day(10), bound: "first-reading" });
+  });
+
+  it("takes nothing as gone in a run read another way or in a run that lost half of what the one before listed", () => {
+    const seen = sightingsOf([
+      at(day(10), stock("601", "602", "603", "604")),
+      // the old lease cap's first run, 8 Sep 2026: half the stock dropped and not recorded
+      at(day(11), stock().slice(0, 3)),
+      at(day(12), [{ ...unit("x", 2000), unitNumber: null, floorplanName: "Plan A" }], { adapter: "plans" }),
+      at(day(13), stock("601", "602", "603", "604")),
+    ]);
+    for (const n of ["101", "104", "601"]) expect(seen.get(n), n).toEqual({ firstSeen: day(10), bound: "first-reading" });
+  });
+});
+
+describe("buildData: what the table is told of when a unit was first seen", () => {
+  const write = (ts: string, units: object[], alsoListed: object[] = []) =>
+    writeFileSync(
+      join(ROOT, "data", "snapshots", `${ts.replaceAll(":", "-")}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        timestamp: ts,
+        buildings: [{ buildingId: "test-bldg", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://example.com/" }, units, alsoListed }],
+      }),
+    );
+
+  it("dates a unit from its first sighting in any form, its price from the first run that priced it", () => {
+    setup();
+    // Old Town Park II #3004: listed at "$-1" on 2 Dec, priced from 3 Dec.
+    write("2026-12-01T18:00:00Z", [unit("101", 2000), unit("102", 2100)]);
+    write("2026-12-02T18:00:00Z", [unit("101", 2000), unit("102", 2100)], [{ unitNumber: "3004", floorplanName: "A1", beds: 1, note: "$-1" }]);
+    write("2026-12-03T18:00:00Z", [unit("101", 2000), unit("102", 2100), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    write("2026-12-04T18:00:00Z", [unit("101", 2000), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    write("2026-12-05T18:00:00Z", [unit("101", 1950), unit("102", 2100), { ...unit("3004", 3809), leaseTermMonths: 13 }]);
+    buildData(ROOT);
+    const meta = readHistory().perUnitMeta;
+    expect(meta["3004"]).toEqual({ firstSeen: "2026-12-02T18:00:00Z", firstPrice: 3809, firstTerm: 13, firstPricedAt: "2026-12-03T18:00:00Z" });
+    expect(meta["101"]).toEqual({ firstSeen: "2026-12-01T18:00:00Z", firstPrice: 2000, bound: "first-reading" });
+    expect(meta["102"]).toEqual({
+      firstSeen: "2026-12-01T18:00:00Z",
+      firstPrice: 2100,
+      bound: "first-reading",
+      away: { from: "2026-12-04T18:00:00Z", back: "2026-12-05T18:00:00Z", times: 1 },
+    });
   });
 });
 

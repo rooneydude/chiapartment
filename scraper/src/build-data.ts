@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFi
 import { join } from "node:path";
 import { assembleWeekdayBrief, focusDeltaFromRuns } from "../../shared/src/brief";
 import {
+  alsoListedKey,
   alsoListedKeys,
   chicagoDate,
   comparablePrev,
@@ -11,7 +12,7 @@ import {
   priorChicagoDayRun,
   sameReader,
 } from "../../shared/src/delta";
-import { listingLeads } from "../../shared/src/leaseStart";
+import { listingLeads, unvouched } from "../../shared/src/leaseStart";
 import { comparePrices, uniformReprice } from "../../shared/src/listing";
 import {
   SnapshotSchema,
@@ -26,6 +27,7 @@ import {
   type MethodChange,
   type OmittedListing,
   type Snapshot,
+  type UnitFirstSeen,
   type UnitListing,
 } from "../../shared/src/types";
 import { siteDisagreements, type Observed } from "./observed";
@@ -92,6 +94,73 @@ export function withLastPrices(rows: AlsoListed[], okRuns: OkRun[]): AlsoListedC
     }
     return row;
   });
+}
+
+/**
+ * A run that lists fewer than half of what the run before it did (of at
+ * least 4) is most likely a partial read, not a building half let in a day:
+ * the count-drop warning, and what is missing from it is not taken as gone.
+ */
+const halved = (before: number, now: number): boolean => before >= 4 && now < before * 0.5;
+
+/** The keys of BuildingHistory.perUnitMeta a run lists, in any form: with a price, left out by the old lease cap, or without a price. */
+function listedKeys(run: OkRun): Set<string> {
+  const keys = new Set<string>();
+  for (const u of run.units) keys.add(u.unitNumber || listingKey(u));
+  for (const o of run.omitted ?? []) if (o.unitNumber) keys.add(o.unitNumber);
+  for (const a of run.alsoListed ?? []) {
+    const key = a.unitNumber || alsoListedKey(a);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+/**
+ * For every listing the runs (oldest first) show, keyed as perUnitMeta is:
+ * the first run that listed it in any form, why that may not be when it was
+ * listed (`unvouched`), and its last time off the site (UnitFirstSeen).
+ * Two kinds of run say nothing of whether it was still there: one read
+ * another way than the last one that listed it (an apartment can sit inside
+ * a floor plan's row), and one that lost half of what the run before it
+ * listed (`halved`: on 8 Sep 2026 the old lease cap first dropped units
+ * without recording them).
+ */
+export function sightingsOf(
+  okRuns: readonly OkRun[],
+): Map<string, Pick<UnitFirstSeen, "firstSeen" | "bound" | "readBefore" | "away">> {
+  const out = new Map<string, Pick<UnitFirstSeen, "firstSeen" | "bound" | "readBefore" | "away">>();
+  const lastListedIn = new Map<string, OkRun>();
+  const gone = new Map<string, string>();
+  let listedBefore = new Set<string>();
+  okRuns.forEach((run, i) => {
+    const previous = i > 0 ? okRuns[i - 1]! : null;
+    const listed = listedKeys(run);
+    const partial = halved(listedBefore.size, listed.size);
+    listedBefore = listed;
+    for (const key of listed) {
+      const seen = out.get(key);
+      if (!seen) {
+        const bound = unvouched(previous, run);
+        out.set(key, {
+          firstSeen: run.timestamp,
+          ...(bound ? { bound } : {}),
+          ...(bound === "unread-gap" ? { readBefore: previous!.timestamp } : {}),
+        });
+      } else {
+        const from = gone.get(key);
+        if (from !== undefined) {
+          seen.away = { from, back: run.timestamp, times: (seen.away?.times ?? 0) + 1 };
+          gone.delete(key);
+        }
+      }
+      lastListedIn.set(key, run);
+    }
+    if (partial) return;
+    for (const [key, last] of lastListedIn) {
+      if (!listed.has(key) && !gone.has(key) && sameReader(last, run)) gone.set(key, run.timestamp);
+    }
+  });
+  return out;
 }
 
 /**
@@ -177,7 +246,7 @@ export function computeWarnings(
     });
   }
 
-  if (latest.units.length > 0 && prev.units.length >= 4 && latest.units.length < prev.units.length * 0.5) {
+  if (latest.units.length > 0 && halved(prev.units.length, latest.units.length)) {
     const omitted = latestOmitted.length;
     const accounted = latest.units.length + omitted;
     if (omitted > 0 && accounted >= prev.units.length * 0.5) {
@@ -433,6 +502,21 @@ export function buildData(root: string): void {
       };
     }
 
+    // When each listing was first seen in any form, and since (sightingsOf);
+    // its first price is the first run that priced it.
+    const sightings = sightingsOf(okRuns);
+    const firstPriced = (key: string, at: string, price: number, term: number | null | undefined): UnitFirstSeen => {
+      const seen = sightings.get(key);
+      return {
+        firstSeen: seen?.firstSeen ?? at,
+        firstPrice: price,
+        ...(term != null ? { firstTerm: term } : {}),
+        ...(seen && seen.firstSeen !== at ? { firstPricedAt: at } : {}),
+        ...(seen?.bound ? { bound: seen.bound } : {}),
+        ...(seen?.readBefore ? { readBefore: seen.readBefore } : {}),
+        ...(seen?.away ? { away: seen.away } : {}),
+      };
+    };
     for (const run of okRuns) {
       history.runs.push(run.timestamp);
       const byPlan = new Map<string, number[]>();
@@ -445,19 +529,12 @@ export function buildData(root: string): void {
             price: u.price,
             ...(u.leaseTermMonths != null ? { term: u.leaseTermMonths } : {}),
           });
-          history.perUnitMeta[u.unitNumber] ??= {
-            firstSeen: run.timestamp,
-            firstPrice: u.price,
-            ...(u.leaseTermMonths != null ? { firstTerm: u.leaseTermMonths } : {}),
-          };
+          history.perUnitMeta[u.unitNumber] ??= firstPriced(u.unitNumber, run.timestamp, u.price, u.leaseTermMonths);
         } else {
           // Floorplan / stack listings (Stead 220) have no unit number; they
           // get first-seen metadata under the identity deltas use for them.
-          history.perUnitMeta[listingKey(u)] ??= {
-            firstSeen: run.timestamp,
-            firstPrice: u.price,
-            ...(u.leaseTermMonths != null ? { firstTerm: u.leaseTermMonths } : {}),
-          };
+          const key = listingKey(u);
+          history.perUnitMeta[key] ??= firstPriced(key, run.timestamp, u.price, u.leaseTermMonths);
         }
         const prices = byPlan.get(u.floorplanName) ?? [];
         prices.push(u.price);
@@ -478,11 +555,7 @@ export function buildData(root: string): void {
           price: o.advertisedPrice,
           term: o.leaseTermMonths,
         });
-        history.perUnitMeta[o.unitNumber] ??= {
-          firstSeen: run.timestamp,
-          firstPrice: o.advertisedPrice,
-          firstTerm: o.leaseTermMonths,
-        };
+        history.perUnitMeta[o.unitNumber] ??= firstPriced(o.unitNumber, run.timestamp, o.advertisedPrice, o.leaseTermMonths);
       }
       for (const [plan, prices] of byPlan) {
         const point: FloorplanPoint = {

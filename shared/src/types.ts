@@ -861,6 +861,40 @@ export type AlsoListedCompiled = AlsoListed & {
   lastPricedAt?: string;
 };
 
+/**
+ * Why the day a listing was first seen is only the earliest day the tracker
+ * could have seen it: the run that first listed it was the building's first
+ * good run ("first-reading"), the first read another way than the good run
+ * before it ("read-another-way": an apartment could be inside a floor plan's
+ * row then), or the first after days in which the building was not read
+ * ("unread-gap", UNREAD_GAP_DAYS in shared/src/leaseStart.ts).
+ */
+export type FirstSeenBound = "first-reading" | "read-another-way" | "unread-gap";
+
+/** When the tracker first saw a unit listed, and what it has seen of it since (BuildingHistory.perUnitMeta). */
+export interface UnitFirstSeen {
+  /** The first run that listed it in any form: with a price, left out by the old lease cap, or without a price. */
+  firstSeen: string;
+  /** The first price it was listed at, and the lease length that price was for, when the site said — "since first listed" is compared like for like. */
+  firstPrice: number;
+  firstTerm?: number;
+  /**
+   * When it was first listed with that price, when it was listed before
+   * without a price or a bed count (from `firstSeen`, in `alsoListed`). Additive.
+   */
+  firstPricedAt?: string;
+  /** Why `firstSeen` is only the earliest day the tracker could have seen it. Absent when the tracker watched it appear. Additive. */
+  bound?: FirstSeenBound;
+  /** With `bound` "unread-gap": the building's good run before the days it was not read. Additive. */
+  readBefore?: string;
+  /**
+   * Its last time off the site: the first run, read the way the last one
+   * that listed it was, that did not list it, and the run it was listed
+   * again. `times` counts every such time. Additive.
+   */
+  away?: { from: string; back: string; times: number };
+}
+
 export interface BuildingHistory {
   buildingId: string;
   latest: { timestamp: string; units: UnitListing[] } | null;
@@ -870,13 +904,11 @@ export interface BuildingHistory {
   /** floorplanName → aggregate series */
   perFloorplan: Record<string, FloorplanPoint[]>;
   /**
-   * unitNumber → first time (and price at which) the unit was ever listed.
-   * Floorplan / stack listings without a unit number are keyed by their
-   * listing key ("fp:<beds>:<floorplanName>"). `firstTerm` is the lease
-   * length that first price was quoted for, when the site said — needed to
-   * compare "since first listing" like for like.
+   * unitNumber → when the tracker first saw the unit listed, and at what
+   * price — see UnitFirstSeen. Floorplan / stack listings without a unit
+   * number are keyed by their listing key ("fp:<beds>:<floorplanName>").
    */
-  perUnitMeta: Record<string, { firstSeen: string; firstPrice: number; firstTerm?: number }>;
+  perUnitMeta: Record<string, UnitFirstSeen>;
   /** Data-sanity alarms for the latest state of this building. */
   warnings: DataWarning[];
   /** Timestamps of every snapshot run that included this building (ok only). */

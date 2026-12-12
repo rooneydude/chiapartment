@@ -18,6 +18,7 @@ import {
   startFitWords,
   startInForce,
   startOutlook,
+  unvouched,
   type LeadRun,
 } from "../src/leaseStart";
 import { addDays } from "../src/time";
@@ -280,6 +281,25 @@ describe("how long before its move-in day an apartment is listed", () => {
     ]);
     // 3 and 4 carry a day that is today or past: listed when free, whatever their flag says.
     expect(lead).toEqual({ days: [30], listedWhenFree: 2, first: "2026-12-02", last: "2026-12-02" });
+  });
+});
+
+describe("whether the run before can vouch that a listing was not there yet", () => {
+  const run = (timestamp: string, adapter = "sightmap") => ({ timestamp, adapter });
+
+  it("cannot in the first run, after a run read another way, or after days not read", () => {
+    expect(unvouched(null, run("2026-11-13T18:00:00Z"))).toBe("first-reading");
+    expect(unvouched(run("2026-11-12T18:00:00Z", "playwright-generic"), run("2026-11-13T18:00:00Z"))).toBe("read-another-way");
+    expect(unvouched(run("2026-11-12T18:00:00Z"), run("2026-11-13T18:00:00Z"))).toBeNull();
+    expect(unvouched(run("2026-11-12T18:00:00Z"), run(`2026-11-${12 + UNREAD_GAP_DAYS - 1}T18:00:00Z`))).toBeNull();
+    expect(unvouched(run("2026-11-12T18:00:00Z"), run(`2026-11-${12 + UNREAD_GAP_DAYS}T18:00:00Z`))).toBe("unread-gap");
+  });
+
+  it("counts the days in Chicago, as the runs' own days", () => {
+    // 9pm on 12 Nov in Chicago, then 16 Nov: four days there, three in UTC.
+    expect(unvouched(run("2026-11-13T03:00:00Z"), run("2026-11-16T18:00:00Z"))).toBe("unread-gap");
+    // Noon on 15 Nov in Chicago, then 11pm on 18 Nov there: four days in UTC, three in Chicago.
+    expect(unvouched(run("2026-11-15T18:00:00Z"), run("2026-11-19T05:00:00Z"))).toBeNull();
   });
 });
 
