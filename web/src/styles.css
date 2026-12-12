@@ -1176,6 +1176,8 @@ table.units tbody tr.empty-row td {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  /* Error text and a site's own words can hold a long unbroken run (an address, a code) */
+  overflow-wrap: anywhere;
 }
 
 .info-banner {
@@ -1186,6 +1188,8 @@ table.units tbody tr.empty-row td {
   padding: 8px 14px;
   font-size: 13px;
   margin-bottom: 10px;
+  /* A building's notices are its site's own words */
+  overflow-wrap: anywhere;
 }
 
 .loading,

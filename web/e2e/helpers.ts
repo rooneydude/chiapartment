@@ -9,6 +9,7 @@ import {
   SnapshotSchema,
   type AlsoListed,
   type BuildingHistory,
+  type BuildingSnapshot,
   type CompiledConfig,
   type OmittedListing,
   type UnitListing,
@@ -58,6 +59,8 @@ export interface BuildingDay {
   omitted?: OmittedListing[];
   notices?: string[];
   gaps?: string[];
+  /** What the run read on the site of what buildings.json records (a SightMap feed's small print). */
+  observed?: NonNullable<BuildingSnapshot["observed"]>;
   /** A scrape that failed. With `blocked`, the site's bot protection refused it. */
   error?: string;
   blocked?: boolean;
@@ -152,6 +155,7 @@ export function compileWorld(
               ...(d.omitted ? { omitted: d.omitted } : { alsoListed: d.alsoListed ?? [] }),
               ...(d.notices ? { notices: d.notices } : {}),
               ...(d.gaps ? { gaps: d.gaps } : {}),
+              ...(d.observed ? { observed: d.observed } : {}),
             },
       ),
     });

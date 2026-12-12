@@ -255,13 +255,11 @@ export default function LeaseStartPanel({
                     {u.sqft ? ` · ${u.sqft} sqft` : ""}
                   </div>
                 </td>
-                <td
-                  className="num"
-                  title={
-                    c.building.publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : undefined
-                  }
-                >
-                  {priceLabel(u.price, u.priceMax)}
+                <td className="num">
+                  {/* The site's claim is about the rent it advertises, not the comparison price below it. */}
+                  <span title={c.building.publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : undefined}>
+                    {priceLabel(u.price, u.priceMax)}
+                  </span>
                   {u.leaseTermMonths != null ? (
                     <div className="start-minor">
                       {u.leaseTermMonths}-mo lease

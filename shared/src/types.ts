@@ -198,9 +198,10 @@ export const BuildingConfigSchema = z.object({
        * cost, and it gives prices by lease length and move-in date only in its
        * application portal. The dashboard says so on the building's card, in
        * an apartment's row detail, in the lease-start table (in its note, and
-       * in the title of each such rent), in the title of each such rent in the
-       * building's table and of a lease length's price there, and on a
-       * "Cheapest" tile such a rent wins (on its "regular" line too); the
+       * in the title of each such rent), in the building's table (in the
+       * title of each such rent and of the lease length it is quoted for; a
+       * price from a lease table names the advertised rent instead), and on
+       * a "Cheapest" tile such a rent wins (on its "regular" line too); the
        * phone alert says so after each such rent, and brief.json marks the
        * building.
        */

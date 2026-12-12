@@ -43,17 +43,26 @@ export interface ShownPrice {
   term: number | null;
   /** A lease length was asked for that this unit has no published price for. */
   termUnavailable: boolean;
+  /**
+   * The price shown is the rent the site advertises for the unit, not one
+   * from its lease table: no lease length was chosen, the one chosen has no
+   * price, or its price is the advertised rent at the advertised length.
+   */
+  advertised: boolean;
 }
 
 export function shownPrice(u: UnitListing, leaseTerm: number | null): ShownPrice {
   if (leaseTerm !== null) {
     const at = priceAtTerm(u, leaseTerm);
-    if (at !== null) return { price: at, term: leaseTerm, termUnavailable: false };
+    if (at !== null) {
+      return { price: at, term: leaseTerm, termUnavailable: false, advertised: leaseTerm === u.leaseTermMonths && at === u.price };
+    }
     return {
       price: u.price,
       ...(u.priceMax !== undefined ? { priceMax: u.priceMax } : {}),
       term: u.leaseTermMonths ?? null,
       termUnavailable: true,
+      advertised: true,
     };
   }
   return {
@@ -61,6 +70,7 @@ export function shownPrice(u: UnitListing, leaseTerm: number | null): ShownPrice
     ...(u.priceMax !== undefined ? { priceMax: u.priceMax } : {}),
     term: u.leaseTermMonths ?? null,
     termUnavailable: false,
+    advertised: true,
   };
 }
 
@@ -781,7 +791,14 @@ export default function AvailabilityTable({
                             shown.termUnavailable
                               ? `No ${leaseTerm}-month price is published for this listing — showing the advertised price.`
                               : "",
-                            publishes?.rentIsLowest ? LOWEST_POSSIBLE_RENT : "",
+                            // The site's claim is about the rent it advertises: a price from its lease table names that rent instead.
+                            publishes?.rentIsLowest
+                              ? shown.advertised
+                                ? LOWEST_POSSIBLE_RENT
+                                : `The site calls the rent it advertises for this apartment (${priceLabel(u.price, u.priceMax)}${
+                                    u.leaseTermMonths != null ? `, for ${monthLease(u.leaseTermMonths)}` : ""
+                                  }) the lowest possible; this is the price it gives for ${monthLease(shown.term)}.`
+                              : "",
                           ]
                             .filter(Boolean)
                             .join(" ") || undefined
@@ -804,8 +821,9 @@ export default function AvailabilityTable({
                             (leaseTerm === null && shortest !== null && shortest < shown.term
                               ? `Advertised with ${monthLease(shown.term)}, but ${monthLease(shortest)} costs the same`
                               : `Rent shown is for ${monthLease(shown.term)}`) +
-                            // Where the site calls it the lowest possible, the lease length is not all the rent depends on.
-                            (publishes?.rentIsLowest
+                            // Where the site calls the rent it advertises the lowest possible, the lease length is not all
+                            // that rent depends on; a price from its lease table is not the rent the site says it of.
+                            (publishes?.rentIsLowest && shown.advertised
                               ? `; the site calls it the lowest possible rent for the apartment, so ${monthLease(shown.term)} from a given move-in date can cost more.`
                               : "")
                           }

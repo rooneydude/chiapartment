@@ -272,11 +272,15 @@ this snapshot" (an older snapshot, or a detail request that failed). Its
 `rentIsLowest` records a site that calls each rent it lists the lowest
 possible for the apartment (The Sinclair): the rent for a given move-in
 date and lease length can be higher. The dashboard says so on the
-building's card, in a row's detail, in the title of each such rent in the
-building's table and in the lease-start table, under the lease-start
-table, and on a “Cheapest” tile such a rent wins; the phone alert says so
-after each such rent, and `brief.json` marks the building
-(`rentIsLowest: true`).
+building's card, in a row's detail, in the building's table (in the title
+of each such rent and of the lease length it is quoted for), in the
+lease-start table (in the title of each such rent, and under the table),
+and on a “Cheapest” tile such a rent wins or names as the cheapest
+regular one; the phone alert says so after each such rent, and
+`brief.json` marks the building (`rentIsLowest: true`). Where a lease
+length is picked and the site's lease table prices it, the price shown is
+not the rent the claim is made of, so its title names the advertised rent
+instead.
 
 Whether a site makes that claim is for a person to judge, from its own
 words: `lowestPossibleSentences` records the sentences of its small print
