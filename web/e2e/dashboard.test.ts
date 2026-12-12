@@ -787,6 +787,69 @@ describe("the dashboard", () => {
     expect(old).toContain("2 BR $4,874"); // the cheapest two-bedroom is one the old scraper left out
     await context.close();
   });
+
+  it("fits a phone where the sites' own names on the dashboard and in the chart's legend hold a long unbroken run of letters", async () => {
+    // The name a site gives a type or a plan is not the tracker's: it can hold a code or a web address too long for
+    // the width of a phone. The Cheapest tiles, the biggest drop, the lease-start table, a card's prices and the
+    // chart's legend all carry such names.
+    const run = "X".repeat(120);
+    // a web address as a site might print one: "?", "=", "&" and "_" give a line no place to break
+    const url = "https://www.example-apartments.com/specials/winter-2026/terms-and-conditions?utm_source=sightmap&utm_medium=feed&utm_campaign=winter";
+    /** How far each box runs past its own width. */
+    const spill = (page: Page, selector: string): Promise<number[]> =>
+      page.locator(selector).evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth));
+    /** Each box that runs past the right edge of the tile, card or panel it sits in. */
+    const pastTheirBox = (page: Page): Promise<string[]> =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".stat-tile *, .card *, .panel *")].flatMap((el) => {
+          if (el.closest("svg")) return [];
+          const box = el.parentElement!.closest(".stat-tile, .card, .panel")!.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.right > box.right + 1 ? [`${el.tagName.toLowerCase()}.${el.className}`] : [];
+        }),
+      );
+    for (const [label, s] of [["a run", run], ["a web address", url]] as const) {
+      // The Leo's two apartments and Stead's studio are free near the start day; Stead's rent dropped the most.
+      const leo = (twoBed: number): Run[string] => ({
+        units: [
+          unit("1203", 0, 2075, { planType: `Studio ${s}`, floorplanName: `S${s}`, availableDate: "2027-07-20" }),
+          unit("1204", 2, twoBed, { planType: `Two ${s}`, floorplanName: `B${s}`, availableDate: "2027-07-25" }),
+        ],
+      });
+      const stead = (price: number): Run[string] => ({
+        units: [unit(null, 0, price, { floorplanName: `Large Studio ${s} - Unit 01`, sqft: null, availableDate: "2027-07-10" })],
+      });
+      const data = compileWorld("long-names", [
+        [DAY2, { "the-leo": leo(3775), "stead-220": stead(2675) }],
+        [DAY3, { "the-leo": leo(3675), "stead-220": stead(2475) }],
+      ]);
+      const dash = await openApp(noWebgl, site.origin, data, { route: "/", width: 375, height: 812 });
+      const holding = (selector: string) => dash.page.locator(selector, { hasText: s }).count();
+      // the Cheapest Studio and 2 BR tiles name the Leo's types, the biggest drop names Stead's plan
+      expect(await holding(".stat-sub"), `${label}: the tiles`).toBe(3);
+      expect(await spill(dash.page, ".stat-sub"), `${label}: the tiles`).toEqual(Array(await dash.page.locator(".stat-sub").count()).fill(0));
+      // the lease-start table: Stead's plan where the unit number goes, and the Leo's two types
+      expect(await holding("table.start-table td"), `${label}: the lease-start table`).toBe(3);
+      expect(await spill(dash.page, ".start-tbl-wrap"), `${label}: the lease-start table`).toEqual([0]);
+      // the Leo's card names the type of each of its prices
+      expect(await holding(".card .prices > span"), `${label}: the Leo's card`).toBe(2);
+      expect(await spill(dash.page, ".card .prices"), `${label}: the cards`).toEqual(Array(IDS.length).fill(0));
+      expect(await pastTheirBox(dash.page), `${label}: the dashboard`).toEqual([]);
+      expect(await overflowX(dash.page), `${label}: the dashboard`).toBe(0);
+      expect(dash.errors).toEqual([]);
+      await dash.context.close();
+
+      // The chart's legend names each of the Leo's plans; a key squeezed by its name keeps its colour.
+      const bldg = await openApp(noWebgl, site.origin, data, { route: "/b/the-leo", width: 375, height: 812 });
+      await expect.poll(() => bldg.page.locator(".legend-row .key", { hasText: s }).count(), { timeout: 20_000 }).toBe(2);
+      expect(await spill(bldg.page, ".legend-row"), `${label}: the legend`).toEqual([0]);
+      expect(await bldg.page.locator(".legend-row .swatch").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width))).toEqual([10, 10]);
+      expect(await pastTheirBox(bldg.page), `${label}: the Leo's page`).toEqual([]);
+      expect(await overflowX(bldg.page), `${label}: the Leo's page`).toBe(0);
+      expect(bldg.errors).toEqual([]);
+      await bldg.context.close();
+    }
+  });
 });
 
 describe("a building's page", () => {
@@ -1430,6 +1493,47 @@ describe("a building's page", () => {
       expect(table, `${route}: the unit table`).toBe(0);
       expect(await overflowX(page), route).toBe(0);
       await context.close();
+    }
+  });
+
+  it("keeps the chart's Floorplans / Units switch whole on a phone, with a hint beside it or not", async () => {
+    // The switch hides what runs past it: squeezed by a hint beside it, it cut off its own buttons, and on a building
+    // with no history its Units button could not be reached at all.
+    const title = (page: Page) =>
+      page.locator(".panel-title:has(.seg)").evaluate((t) => {
+        const panel = t.closest(".panel")!.getBoundingClientRect();
+        const seg = t.querySelector(".seg") as HTMLElement;
+        const box = seg.getBoundingClientRect();
+        return {
+          hidden: seg.scrollWidth - seg.clientWidth,
+          buttons: [...seg.querySelectorAll("button")].map((b) => {
+            const r = b.getBoundingClientRect();
+            return `${b.textContent}: ${r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && r.right <= panel.right ? "whole" : "cut off"}`;
+          }),
+          hints: [...t.querySelectorAll(".hint")].map((h) =>
+            h.getBoundingClientRect().right <= panel.right + 0.5 && h.scrollWidth <= h.clientWidth ? "inside" : "past the panel",
+          ),
+        };
+      });
+    const whole = ["Floorplans: whole", "Units: whole"];
+    for (const width of [320, 375]) {
+      // A building with a history: a hint comes with the Units view.
+      const otp = await openApp(noWebgl, site.origin, ordinaryData, { route: "/b/old-town-park-1", width, height: 812 });
+      await otp.page.locator(".seg button", { hasText: "Units" }).click();
+      expect(await title(otp.page), `${width} px, the Units view`).toEqual({ hidden: 0, buttons: whole, hints: ["inside"] });
+      await otp.page.locator(".seg button", { hasText: "Floorplans" }).click();
+      expect(await title(otp.page), `${width} px, the floor plans`).toEqual({ hidden: 0, buttons: whole, hints: [] });
+      expect(await overflowX(otp.page)).toBe(0);
+      await otp.context.close();
+      // A building never read: a hint says so beside the switch from the start.
+      const never = await openApp(noWebgl, site.origin, roughData, { route: "/b/old-town-park-2", width, height: 812 });
+      expect(await title(never.page), `${width} px, never read`).toEqual({ hidden: 0, buttons: whole, hints: ["inside"] });
+      const units = never.page.locator(".seg button", { hasText: "Units" });
+      await units.click();
+      expect(await units.getAttribute("aria-pressed")).toBe("true");
+      expect(await title(never.page), `${width} px, never read, the Units view`).toEqual({ hidden: 0, buttons: whole, hints: ["inside", "inside"] });
+      expect(await overflowX(never.page)).toBe(0);
+      await never.context.close();
     }
   });
 

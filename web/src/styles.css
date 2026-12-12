@@ -195,6 +195,9 @@ button {
 .stat-sub {
   font-size: 12px;
   color: var(--text-secondary);
+  /* It names the site's type or plan: a long run in one breaks anywhere. The tile's width does not follow its
+     text, so no ordinary word is split. */
+  overflow-wrap: anywhere;
 }
 
 /* ---- skeletons ---- */
@@ -304,6 +307,9 @@ button {
   gap: 6px 16px;
   font-size: 13px;
   color: var(--text-secondary);
+  /* A price names the site's type for it: a long run in one breaks rather than widen the card. A price only wraps
+     when it is wider than the card, which no ordinary one is. */
+  overflow-wrap: anywhere;
 }
 
 .card .prices strong {
@@ -990,6 +996,8 @@ table.units tbody tr.empty-row td {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* a plan's name is the site's own: a long run in one breaks rather than run past the panel */
+  overflow-wrap: anywhere;
 }
 
 .legend-row .swatch {
@@ -997,6 +1005,8 @@ table.units tbody tr.empty-row td {
   height: 10px;
   border-radius: 3px;
   display: inline-block;
+  /* a key squeezed by a long name keeps its colour */
+  flex-shrink: 0;
 }
 
 .seg {
@@ -1004,6 +1014,13 @@ table.units tbody tr.empty-row td {
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
+}
+
+/* The chart's title: on a phone a hint goes under the Floorplans / Units switch rather than squeeze it. The switch
+   hides what runs past it, so squeezed it would cut off its own buttons. */
+.chart-title {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .seg button {
@@ -1569,6 +1586,13 @@ table.start-table td {
 
 table.start-table td .unit-link {
   white-space: normal;
+}
+
+/* A run in a site's own words longer than any word a site has used (a code, a web address), in a table whose
+   columns follow their content: it may break anywhere. Only such runs are in this box, so no ordinary word can be
+   split. */
+.long-run {
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {

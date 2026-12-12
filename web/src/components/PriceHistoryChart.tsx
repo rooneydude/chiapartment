@@ -215,7 +215,7 @@ export default function PriceHistoryChart({
 
   return (
     <div className="panel">
-      <div className="panel-title">
+      <div className="panel-title chart-title">
         Price history
         <span className="seg">
           <button

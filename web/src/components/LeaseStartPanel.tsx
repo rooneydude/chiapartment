@@ -16,6 +16,7 @@ import { priceAtTerm } from "../../../shared/src/listing";
 import { addDays, chicagoDate, daysBetween, isIsoDay } from "../../../shared/src/time";
 import type { BuildingConfig, BuildingHistory } from "../../../shared/src/types";
 import { bedsLabel, longDate, LOWEST_POSSIBLE_RENT, money, moveIn, priceLabel, shortDate } from "../lib/format";
+import { siteWords } from "../lib/siteWords";
 import { useStore } from "../state/store";
 
 interface Row {
@@ -247,11 +248,12 @@ export default function LeaseStartPanel({
                 <td>
                   <Link className="unit-link" to={`/b/${c.building.id}`}>
                     {c.building.name}
-                    {u.unitNumber ? ` #${u.unitNumber}` : ` · ${u.floorplanName}`}
+                    {/* The site's own names for a plan and a type: a long run in one wraps rather than widen the table. */}
+                    {u.unitNumber ? ` #${u.unitNumber}` : <> · {siteWords(u.floorplanName)}</>}
                   </Link>
                   <div className="start-minor">
                     {bedsLabel(u.beds)}
-                    {u.planType ? ` · ${u.planType}` : ""}
+                    {u.planType ? <> · {siteWords(u.planType)}</> : null}
                     {u.sqft ? ` · ${u.sqft} sqft` : ""}
                   </div>
                 </td>
