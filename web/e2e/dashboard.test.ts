@@ -1117,6 +1117,8 @@ describe("a building's page", () => {
     const everything = page.locator(".chip", { hasText: "show everything" });
     const listed = () => say(page, "table.units tbody");
     const unreadable = (box: Locator) => box.evaluate((input: HTMLInputElement) => input.validity.badInput);
+    const border = (box: Locator) => box.evaluate((input: HTMLInputElement) => getComputedStyle(input).borderTopColor);
+    const RED = "rgb(208, 59, 59)";
     await page.locator(".chip", { hasText: "All beds" }).click();
     expect(await everything.count()).toBe(0);
     const all = await listed();
@@ -1129,6 +1131,9 @@ describe("a building's page", () => {
     await expect.poll(() => lowest.getAttribute("aria-invalid")).toBe("true");
     expect(await lowest.getAttribute("title")).toBe(UNREADABLE);
     expect(await highest.getAttribute("aria-invalid")).toBeNull();
+    // Marked in red, where the other box is not.
+    expect(await border(lowest)).toBe(RED);
+    expect(await border(highest)).not.toBe(RED);
     expect(await listed()).toBe(all);
     expect(await everything.count()).toBe(1);
     // "Show everything" clears the text with the filters.
@@ -1137,6 +1142,7 @@ describe("a building's page", () => {
     expect(await lowest.inputValue()).toBe("");
     expect(await lowest.getAttribute("aria-invalid")).toBeNull();
     expect(await lowest.getAttribute("title")).toBeNull();
+    expect(await border(lowest)).not.toBe(RED);
     expect(await everything.count()).toBe(0);
     // A number in the box filters, unmarked: floor 7 up holds #705 alone…
     await lowest.fill("7");
@@ -1367,9 +1373,10 @@ describe("the 3D view", () => {
     try {
       // Exhibit's floor map puts apartments in its base on floor 2 alone. Floor 2 filtered rings the base as
       // well as the tower; without the floor map no apartment is known to be in the base, and the same filter
-      // rings the tower alone. Each picture is set against the one with no floor filter in the same world, so
-      // what the floor map changes elsewhere (where the marks stand) is left out.
-      const ringed = async (overrides?: Record<string, { status: number; body: string }>): Promise<number> => {
+      // rings the tower alone. Floor 20, high above the base, rings the tower alone in either world. Each picture
+      // is set against the one with no floor filter in the same world, so what the floor map changes elsewhere
+      // (where the marks stand) is left out.
+      const ringed = async (overrides?: Record<string, { status: number; body: string }>): Promise<{ two: number; twenty: number }> => {
         const opened = await openApp(webgl, site.origin, ordinaryData, { route: "/b/exhibit-on-superior", ...(overrides ? { overrides } : {}) });
         const { page } = opened;
         await expect.poll(() => page.locator(".scene-wrap canvas").count(), { timeout: 60_000 }).toBe(1);
@@ -1379,20 +1386,33 @@ describe("the 3D view", () => {
         await page.locator(".chip", { hasText: "3+ BR" }).click();
         await page.mouse.move(4, 4);
         const bare = await scenePictureAtRest(page);
-        await page.getByLabel("Lowest floor").fill("2");
-        await page.getByLabel("Highest floor").fill("2");
-        const two = await scenePictureAtRest(page);
-        const { changed } = await comparePictures(page, bare, two);
+        const floors = async (lowest: string, highest: string): Promise<string> => {
+          await page.getByLabel("Lowest floor").fill(lowest);
+          await page.getByLabel("Highest floor").fill(highest);
+          return scenePictureAtRest(page);
+        };
+        const two = await floors("2", "2");
+        // 1.5 to 2.5 is floor 2 alone, the base's band included: the picture is the same.
+        await page.getByLabel("Lowest floor").fill("1.5");
+        await page.getByLabel("Highest floor").fill("2.5");
+        await expect
+          .poll(async () => (await comparePictures(page, two, await scenePicture(page))).changed, { timeout: 20_000, message: "floors 1.5 to 2.5, against 2" })
+          .toBe(0);
+        const twenty = await floors("20", "20");
+        const changed = { two: (await comparePictures(page, bare, two)).changed, twenty: (await comparePictures(page, bare, twenty)).changed };
         expect(opened.errors).toEqual([]);
         expect(opened.consoleErrors).toEqual([]);
         await opened.context.close();
         return changed;
       };
-      // (Measured: 1,363 pixels change with the floor map, 862 without; the base's band is the 501 between.)
+      // (Measured: at floor 2, 1,363 pixels change with the floor map, 862 without, the base's band the 501
+      // between; at floor 20, 1,354 in both.)
       const withMap = await ringed();
       const withoutMap = await ringed({ "unitmaps/exhibit-on-superior.json": { status: 404, body: "not found" } });
-      expect(withoutMap).toBeGreaterThan(200);
-      expect(withMap - withoutMap).toBeGreaterThan(250);
+      expect(withoutMap.two).toBeGreaterThan(200);
+      expect(withMap.two - withoutMap.two).toBeGreaterThan(250);
+      expect(withoutMap.twenty).toBeGreaterThan(200);
+      expect(Math.abs(withMap.twenty - withoutMap.twenty)).toBeLessThan(100);
     } finally {
       await webgl.close();
     }
@@ -1414,15 +1434,25 @@ describe("the 3D view", () => {
       const onTower = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
       await page.mouse.click(onTower.x, onTower.y);
       await expect.poll(() => lowest.inputValue(), { timeout: 20_000, message: "the floor clicked" }).toMatch(/^[0-9]+$/);
-      expect(await highest.inputValue()).toBe(await lowest.inputValue());
+      const clicked = await lowest.inputValue();
+      expect(await highest.inputValue()).toBe(clicked);
       expect(await lowest.getAttribute("aria-invalid")).toBeNull();
-      // …and the same floor clicked again at once clears the filter, as the click goes by the filter as it is,
-      // not as it was when the picture last drew: the box is left empty, and unmarked.
+      // …and the same floor clicked again clears the filter: the box is left empty, and unmarked.
       await page.mouse.click(onTower.x, onTower.y);
       await expect.poll(() => lowest.inputValue(), { timeout: 20_000, message: "the floor clicked again" }).toBe("");
+      expect(await highest.inputValue()).toBe("");
       expect(await lowest.evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(false);
       expect(await lowest.getAttribute("aria-invalid")).toBeNull();
       expect(await page.locator(".chip", { hasText: "show everything" }).count()).toBe(0);
+      // Clicked twice at once, as in a double click, from a filter on another floor: the first click filters the
+      // floor clicked, and the second clears it, as it goes by the filter as it is, not as it was when the picture
+      // last drew (the other floor, which would have the second click filter the floor clicked once more).
+      const other = clicked === "5" ? "6" : "5";
+      await lowest.fill(other);
+      await highest.fill(other);
+      await page.mouse.dblclick(onTower.x, onTower.y);
+      await expect.poll(() => lowest.inputValue(), { timeout: 20_000, message: "the floor double-clicked" }).toBe("");
+      expect(await highest.inputValue()).toBe("");
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
       await context.close();
