@@ -69,8 +69,17 @@ function outlineAreaM2(ring: readonly (readonly [number, number])[]): number {
   return Math.abs(twice) / 2;
 }
 
-/** Two corners of an outline nearer than this are one corner written twice (with other rounding, say). */
-const REPEAT_M = 0.01;
+/**
+ * Two corners of an outline nearer than this are one corner written twice: copied with other rounding, say. At the
+ * seven decimals buildings.json is written to, one unit of the last decimal is 8.3 mm of longitude and 11.1 mm of
+ * latitude here, so a corner copied two units off on a diagonal lies 2.8 cm from itself.
+ */
+const REPEAT_M = 0.03;
+/** A distance between two corners in millimetres, rounded down, so a corner refused never reads as at the limit. */
+const millimetres = (m: number): string => {
+  const tenths = Math.floor(m * 1e4) / 10;
+  return tenths < 0.1 ? "under 0.1 mm" : `${tenths.toFixed(1)} mm`;
+};
 /** Less than this is not a building: points repeated, or in a line. */
 const MIN_OUTLINE_AREA_M2 = 10;
 /** A drawn outline's corners lie this close to the building's own lat/lon. */
@@ -241,22 +250,23 @@ export const BuildingConfigSchema = z.object({
     } else if (outlineAreaM2(ring) >= MIN_OUTLINE_AREA_M2) {
       const metres = ring.map(([lon, lat]) => metresFrom(b.lon, b.lat, lon, lat));
       const apart = (i: number, j: number) => Math.hypot(metres[i]![0] - metres[j]![0], metres[i]![1] - metres[j]![1]);
-      // A corner written twice in a row (the closing point twice, say), or twice a few millimetres apart (copied with
-      // other rounding), is an edge of next to no length, which throws the floor band and the parapet drawn round the
-      // outline off by up to a metre: the repeat is named. The closing point is the first written again exactly.
+      // A corner written twice in a row (the closing point twice, say), or twice under 3 cm apart (copied with other
+      // rounding), is an edge of next to no length in a direction of its own, which throws the floor band and the
+      // parapet drawn round the outline off by up to a metre: the repeat is named. The closing point is the first
+      // written again exactly.
       const repeat = metres.findIndex((_, i) => i > 0 && apart(i, i - 1) < REPEAT_M);
       const last = metres.length - 1;
       if (repeat > 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["geometry", key, repeat],
-          message: `point ${repeat} of ${key} repeats point ${repeat - 1}${apart(repeat, repeat - 1) > 0 ? ` (${(apart(repeat, repeat - 1) * 1000).toFixed(1)} mm from it)` : ""}: write each corner once (the first may be written again at the end)`,
+          message: `point ${repeat} of ${key} repeats point ${repeat - 1}${apart(repeat, repeat - 1) > 0 ? ` (${millimetres(apart(repeat, repeat - 1))} from it)` : ""}: write each corner once (the first may be written again at the end)`,
         });
       } else if (last > 0 && apart(last, 0) > 0 && apart(last, 0) < REPEAT_M) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["geometry", key, last],
-          message: `the last point of ${key} lies ${(apart(last, 0) * 1000).toFixed(1)} mm from the first: to close the outline, write the first point again exactly, or leave it out`,
+          message: `the last point of ${key} lies ${millimetres(apart(last, 0))} from the first: to close the outline, write the first point again exactly, or leave it out`,
         });
       } else if (!isSimpleRing(normalizeRing(metres))) {
         ctx.addIssue({

@@ -130,16 +130,26 @@ describe("a tower drawn on its own outline, with its lot as the base it stands o
     ]);
     // Written again once at the end, the first corner is no repeat.
     expect(issues({ baseOutline: [...baseOutline, baseOutline[0]!] })).toEqual([]);
-    // A corner written again a millimetre off (copied with other rounding, say) is a repeat too, and the closing point
-    // a few millimetres off the first is named; 2 cm from the corner before it, a corner is a corner. (A degree of
-    // latitude is 110,574 m.)
-    expect(issues({ footprint: [c0, c1, [c1[0], c1[1] + 1e-8], c2, c3] })).toEqual([
-      "geometry.footprint.2: point 2 of footprint repeats point 1 (1.1 mm from it): write each corner once (the first may be written again at the end)",
-    ]);
-    expect(issues({ footprint: [c0, c1, c2, c3, [c0[0], c0[1] + 3e-8]] })).toEqual([
-      "geometry.footprint.4: the last point of footprint lies 3.3 mm from the first: to close the outline, write the first point again exactly, or leave it out",
-    ]);
-    expect(issues({ footprint: [c0, c1, [c1[0], c1[1] - 2e-7], c2, c3] })).toEqual([]);
+    // A corner written again under 3 cm off (copied with other rounding, say) is a repeat too, and so is a closing
+    // point that near the first: at buildings.json's seven decimals, one unit of the last is 11.1 mm of latitude here,
+    // and two units on a diagonal are 2.8 cm. Each is named, its distance rounded down, so none reads as at the limit;
+    // 3.3 cm from the corner before it, a corner is a corner. (A degree of latitude is 110,574 m; of longitude, here,
+    // 82,856 m.)
+    const repeats = (corner: [number, number]) => issues({ footprint: [c0, c1, corner, c2, c3] });
+    const repeatOf1 = (distance: string) => [
+      `geometry.footprint.2: point 2 of footprint repeats point 1 (${distance} from it): write each corner once (the first may be written again at the end)`,
+    ];
+    expect(repeats([c1[0], c1[1] + 4e-10])).toEqual(repeatOf1("under 0.1 mm"));
+    expect(repeats([c1[0], c1[1] + 1e-8])).toEqual(repeatOf1("1.1 mm"));
+    expect(repeats([c1[0], c1[1] + 1e-7])).toEqual(repeatOf1("11.0 mm"));
+    expect(repeats([c1[0] + 2e-7, c1[1] + 2e-7])).toEqual(repeatOf1("27.6 mm"));
+    expect(repeats([c1[0], c1[1] + 2.7095e-7])).toEqual(repeatOf1("29.9 mm"));
+    expect(repeats([c1[0], c1[1] - 3e-7])).toEqual([]);
+    const closing = (distance: string) => [
+      `geometry.footprint.4: the last point of footprint lies ${distance} from the first: to close the outline, write the first point again exactly, or leave it out`,
+    ];
+    expect(issues({ footprint: [c0, c1, c2, c3, [c0[0], c0[1] + 3e-8]] })).toEqual(closing("3.3 mm"));
+    expect(issues({ footprint: [c0, c1, c2, c3, [c0[0], c0[1] + 1e-7]] })).toEqual(closing("11.0 mm"));
     // The Sinclair's roof is at 5 + 35 × 3.1 = 113.5 m.
     expect(issues({ baseHeightM: 500 })).toEqual([
       "geometry.baseHeightM: a base 500 m tall would stand as high as the tower's roof (113.5 m) and hide it",
