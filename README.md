@@ -297,7 +297,8 @@ is for the person who records it.
 Each SightMap run reads its feed's small print (the calculator, map and
 pricing disclaimers and any unit disclaimers; not its fees' own notes nor
 its pictures' captions), as a page shows it (not its comments, scripts,
-styles or struck-out text; words a style hides are still read), for every
+styles or struck-out text, though words a style hides are still read; and
+each paragraph as one, however its lines are wrapped), for every
 sentence with the claim's words in it: "lowest possible", or "least",
 "minimum" or "cheapest possible", run together or set apart by spaces,
 hyphens, commas, brackets or quotation marks, with up to three words

@@ -185,26 +185,70 @@ function withoutStruck(text: string): string {
   return parts.filter((_, i) => i % 2 === 0 || i === parts.length - 1).join("");
 }
 
+/** A Markdown heading's marks: "#" to "######", then a space or the line's end. The line is a block of its own. */
+const HEADING = /^[^\S\n]*#{1,6}(?=[^\S\n]|$)/;
+/** The marks that may close a Markdown heading ("## Fees ##"). */
+const HEADING_CLOSE = /[^\S\n]#+[^\S\n]*$/;
+/** A list item's mark: "-", "*" or "+", or a number and "." or ")"; then a space, and words. It starts a block. */
+const LIST_ITEM = /^[^\S\n]*(?:([-*+])|(\d{1,9})[.)])[^\S\n]+(?=\S)/;
+/** A quotation's marks (">", "> >"). A quoted line starts a block, unless the line before it is quoted too. */
+const QUOTE = /^[^\S\n]*>(?:[^\S\n]*>)*[^\S\n]?/;
+/** A rule, or the line under a heading ("---", "* * *", "___", "==="): it ends the block before it, and is no words. */
+const RULE = /^[^\S\n]*(?:(?:-[^\S\n]*){3,}|(?:\*[^\S\n]*){3,}|(?:_[^\S\n]*){3,}|=+[^\S\n]*)$/;
+
 /**
- * Small print as plain words, as a page shows them: comments, scripts,
- * styles and struck-out text (<del>, <s>, <strike>, Markdown's "~~") out
- * with what they hold (text a style hides is still read: no style is
- * applied); other tags out (an element that starts a new line, as a
- * paragraph or a line break does, a new line),
- * a Markdown link or picture reduced to its words, HTML entities decoded
- * (by number, and by name the Latin-1 signs and letters and the marks and
- * spaces small print uses; any other name left as written), and decoded
- * again where the text was encoded twice over ("&amp;nbsp;"), soft hyphens
- * and zero-width joiners dropped, every kind of dash a hyphen and every
- * kind of apostrophe or quotation mark a plain one, Markdown's marks out
- * ("**", "_", "`", "~", and "#" or ">" at the start of a line), and every
- * run of space within a line one space. Lines are kept, but not blank ones.
- * Only the first 100,000 characters of a text are read.
+ * Lines as a page sets them out, each block one line: a paragraph, a
+ * heading, a list item or a quotation, as Markdown and HTML show it. A line
+ * broken within a paragraph goes on in it, as a space, so how the small
+ * print is wrapped does not change it; a blank line, a heading, a rule, a
+ * list item (one numbered other than 1 only where no paragraph is going
+ * on, as in Markdown) or a quotation starts a new one. Heading, list and
+ * quotation marks are taken out.
  */
-export function plainWords(text: string): string {
-  return withoutStruck(withoutHidden(text.slice(0, TEXT_READ_CHARS).replace(/\r\n?/g, "\n")))
-    .replace(BLOCK_TAG, "\n")
-    .replace(TAG, " ")
+function blocksOf(text: string): string[] {
+  const blocks: string[] = [];
+  let lines: string[] = [];
+  let kind: "paragraph" | "item" | "quotation" | undefined;
+  const end = (): void => {
+    if (lines.length > 0) blocks.push(lines.join(" "));
+    lines = [];
+    kind = undefined;
+  };
+  for (const line of text.split("\n")) {
+    if (!/\S/.test(line) || RULE.test(line)) {
+      end();
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading) {
+      end();
+      blocks.push(line.slice(heading[0].length).replace(HEADING_CLOSE, ""));
+      continue;
+    }
+    const quote = QUOTE.exec(line);
+    if (quote) {
+      if (kind !== "quotation") end();
+      kind = "quotation";
+      lines.push(line.slice(quote[0].length));
+      continue;
+    }
+    const item = LIST_ITEM.exec(line);
+    if (item && (kind === undefined || kind === "item" || item[1] !== undefined || Number(item[2]) === 1)) {
+      end();
+      kind = "item";
+      lines.push(line.slice(item[0].length));
+      continue;
+    }
+    kind ??= "paragraph";
+    lines.push(line);
+  }
+  end();
+  return blocks;
+}
+
+/** A block's words, its markup taken out: see plainWords. */
+function wordsOf(block: string): string {
+  return block
     .replace(LINK, "$1")
     // Twice: small print encoded twice over ("&amp;nbsp;") reads as it was written.
     .replace(ENTITY, (entity, name: string) => decodeEntity(entity, name))
@@ -216,10 +260,35 @@ export function plainWords(text: string): string {
     .replace(/(?<=\p{L})`(?=\p{L})/gu, "'")
     .replace(/[\u201c\u201d\u201e\u201f\u00ab\u00bb\u2033]/g, '"')
     .replace(/[*_`~]+/g, "")
-    .replace(/^[^\S\n]*(?:#{1,6}|>+)(?=\s)/gm, " ")
-    .replace(/[^\S\n]+/g, " ")
-    .split("\n")
-    .map((line) => line.trim())
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Small print as plain words, as a page shows them: comments, scripts,
+ * styles and struck-out text (<del>, <s>, <strike>, Markdown's "~~") out
+ * with what they hold (text a style hides is still read: no style is
+ * applied); other tags out; and each block one line, as Markdown and HTML
+ * set it out (blocksOf): an element that starts a new line, as a paragraph
+ * or a line break does, a blank line, a heading, a list item or a
+ * quotation starts a new one, and a line broken within a paragraph goes on
+ * in it, as a space. Within a line: a Markdown link or picture reduced to
+ * its words, HTML entities decoded (by number, and by name the Latin-1
+ * signs and letters and the marks and spaces small print uses; any other
+ * name left as written), and decoded again where the text was encoded
+ * twice over ("&amp;nbsp;"), soft hyphens and zero-width joiners dropped,
+ * every kind of dash a hyphen and every kind of apostrophe or quotation
+ * mark a plain one, Markdown's marks out ("**", "_", "`", "~", and the
+ * marks of a heading, a list item or a quotation), and every run of space
+ * one space. No line is blank. Only the first 100,000 characters of a text
+ * are read.
+ */
+export function plainWords(text: string): string {
+  const markup = withoutStruck(withoutHidden(text.slice(0, TEXT_READ_CHARS).replace(/\r\n?/g, "\n")))
+    .replace(BLOCK_TAG, "\n\n")
+    .replace(TAG, " ");
+  return blocksOf(markup)
+    .map(wordsOf)
     .filter((line) => line.length > 0)
     .join("\n");
 }
@@ -229,8 +298,9 @@ const ABBREVIATION =
   /(?:^|[\s(])(?:approx|incl|excl|est|apt|apts|bldg|ste|fl|no|nos|st|ave|blvd|rd|dr|sq|ft|mo|mos|yr|yrs|wk|wks|min|max|vs|etc|dept|tel|ph|jr|sr|mr|mrs|ms|e\.g|i\.e|u\.s|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.$/i;
 
 /**
- * Plain words split into sentences. A new line starts one, unless it starts
- * with a word in lower case (a line broken mid-sentence). Within a line, one
+ * Plain words split into sentences. A new line (a new block, as plainWords
+ * sets them out) starts one, unless it starts with a word in lower case (a
+ * sentence a tag or a blank line breaks, as "<br>" may). Within a line, one
  * ends at ".", "!", "?" or ";" followed by a space, but not at an
  * abbreviation's full stop ("approx. $1,500", "Apt. No. 1205"), nor at the
  * ";" of an entity left as written, and, but for ";", not before a word in

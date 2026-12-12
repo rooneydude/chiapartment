@@ -5,8 +5,34 @@
  * are the same to it. What a kept sentence means is left to a person: these
  * tests hold the reader to finding the words, however they are set.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { kept, lowestPossibleSentences, plainWords, sameSentence, sentencesOf } from "../src/adapters/smallPrint";
+
+/** The small print of each SightMap feed captured as a fixture, by feed and field, as the site wrote it. */
+function capturedSmallPrint(): [string, string][] {
+  const fixtures = join(__dirname, "..", "fixtures");
+  const out: [string, string][] = [];
+  for (const file of [
+    "the-sinclair/00-app-api-v1-m1ywyg77wq0-sightmaps-12856.json",
+    "exhibit-on-superior/00-app-api-v1-40vl6g8lvle-sightmaps-92401.json",
+    "1225-old-town/00-app-api-v1-60p7xoklv7n-sightmaps-87594.json",
+  ]) {
+    const { data } = JSON.parse(readFileSync(join(fixtures, file), "utf8")) as { data: Record<string, unknown> };
+    const pricing = (data.pricing_disclaimer as { pricing_disclaimer?: Record<string, unknown> } | undefined)?.pricing_disclaimer;
+    for (const [field, text] of Object.entries({
+      calculator_disclaimer: data.calculator_disclaimer,
+      disclaimer: data.disclaimer,
+      disclaimer_short: data.disclaimer_short,
+      "pricing_disclaimer.long_description": pricing?.long_description,
+      "pricing_disclaimer.short_description": pricing?.short_description,
+    })) {
+      if (typeof text === "string" && text.trim() !== "") out.push([`${file.split("/")[0]} ${field}`, text]);
+    }
+  }
+  return out;
+}
 
 describe("plainWords", () => {
   it("takes out tags, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
@@ -51,11 +77,78 @@ describe("plainWords", () => {
     expect(plainWords("\u201ca\u201d \u201eb\u201f \u00abc\u00bb d\u2033 &laquo;e&raquo;")).toBe('"a" "b" "c" d" "e"');
   });
 
-  it("takes out Markdown's marks, keeps each line but no blank one, and makes every run of space in a line one space", () => {
-    expect(plainWords("#### **bold** _it_ ~~gone~~ ~kept~ `code`\n> quote\nfees > $100 #1205")).toBe("bold it kept code\nquote\nfees > $100 #1205");
+  it("takes out Markdown's marks, and makes every run of space one space", () => {
+    expect(plainWords("#### **bold** _it_ ~~gone~~ ~kept~ `code`\n> quote\nfees > $100 #1205")).toBe("bold it kept code\nquote fees > $100 #1205");
     // A mark is dropped, not made a space, so none is left before a stop.
     expect(plainWords("Rent shown is the lowest possible*. **Fees** apply_.")).toBe("Rent shown is the lowest possible. Fees apply.");
-    expect(plainWords(" a\r\n\r\n\tb\u00a0\u202f\u2007c \rd ")).toBe("a\nb c\nd");
+    expect(plainWords(" a\r\n\r\n\tb\u00a0\u202f\u2007c \rd ")).toBe("a\nb c d");
+  });
+
+  it("sets each block on a line of its own, and goes on with a paragraph over a line broken in it", () => {
+    // A line broken within a paragraph is a space, as Markdown and HTML show it: before a capital, a figure, a
+    // quotation mark, a sign or a bracket too.
+    expect(plainWords("Base Rent shown is the lowest possible rental price for the selected\r\nApartment Home.")).toBe(
+      "Base Rent shown is the lowest possible rental price for the selected Apartment Home.",
+    );
+    expect(plainWords('fees. Base\nRent for\n12 months, the\n"lowest"\n$1,500\n(base) rent\ra&#10;B')).toBe(
+      'fees. Base Rent for 12 months, the "lowest" $1,500 (base) rent a B',
+    );
+    // A blank line, and an element that starts a new line, start one.
+    expect(plainWords("Pets not allowed\n\nThe lowest possible rent\n \t\nshown\r\ra")).toBe("Pets not allowed\nThe lowest possible rent\nshown\na");
+    expect(plainWords("a<br>B<p>c</p>D<li>e</li>")).toBe("a\nB\nc\nD\ne");
+    // A heading is a line of its own, without its marks; "#" with no space after it is no heading mark.
+    expect(plainWords("#### All fees paid to property unless indicated by \u2b82 symbol.\r\n\r\n*Total Monthly Leasing Price includes\r\nbase rent")).toBe(
+      "All fees paid to property unless indicated by \u2b82 symbol.\nTotal Monthly Leasing Price includes base rent",
+    );
+    expect(plainWords("Rent\n## Fees ##\nBase rent\n#\n#1205 is\nlisted\n####### seven")).toBe("Rent\nFees\nBase rent\n#1205 is listed ####### seven");
+    // A list item starts one, without its mark, and goes on over a line broken in it; a number other than 1
+    // starts one only where no paragraph is going on, as in Markdown.
+    expect(plainWords("Fees:\n- Parking is\nextra\n* Storage $50\n+ Bike $10\n1. First\n2) Second\n-5 degrees\n1.5 baths")).toBe(
+      "Fees:\nParking is extra\nStorage $50\nBike $10\nFirst\nSecond -5 degrees 1.5 baths",
+    );
+    expect(plainWords("a lease of\n12. months\n\n12. Twelfth\n1) First")).toBe("a lease of 12. months\nTwelfth\nFirst");
+    expect(plainWords("Fees are:\n1. Parking\n2. Storage")).toBe("Fees are:\nParking\nStorage");
+    // A quotation starts one, without its marks, and goes on over the lines after it until a blank line or a block.
+    expect(plainWords("Note\n> Rent is\n>> the lowest\npossible\n\n> Fees\n- vary")).toBe("Note\nRent is the lowest possible\nFees\nvary");
+    // A rule, or the line under a heading, ends the block before it and is no words. Under a heading, it makes
+    // the paragraph above it the heading, as Markdown does: "d" and "Title" are one line.
+    expect(plainWords("a\n---\nb\n***\nc\n___\nd\nTitle\n=====\nBody\n--\ne\n* * *\nf")).toBe("a\nb\nc\nd Title\nBody -- e\nf");
+  });
+
+  it("reads the small print the sites serve the same however it is wrapped, but for a heading's own line", () => {
+    const texts = capturedSmallPrint();
+    expect(texts.map(([name]) => name)).toEqual([
+      "the-sinclair calculator_disclaimer",
+      "the-sinclair pricing_disclaimer.long_description",
+      "the-sinclair pricing_disclaimer.short_description",
+      "exhibit-on-superior disclaimer_short",
+      "1225-old-town calculator_disclaimer",
+      "1225-old-town disclaimer_short",
+      "1225-old-town pricing_disclaimer.long_description",
+      "1225-old-town pricing_disclaimer.short_description",
+    ]);
+    // 1225's calculator disclaimer is a heading, a blank line and a paragraph wrapped at about 80 characters:
+    // read as one paragraph, as if unwrapped.
+    const wrapped = texts.find(([name]) => name === "1225-old-town calculator_disclaimer")![1];
+    expect(wrapped.split("\r\n").length).toBe(13);
+    const [heading, paragraph] = wrapped.split("\r\n\r\n");
+    expect(plainWords(wrapped)).toBe(plainWords(`${heading}\n\n${paragraph!.replace(/\r\n/g, " ")}`));
+    expect(plainWords(wrapped).split("\n")).toHaveLength(2);
+    // Wrapped again at any space, by any line break, each reads as it did: the same sentences. A heading is one
+    // line in Markdown, so a line break in its own line is left out.
+    let wraps = 0;
+    for (const [name, text] of texts) {
+      const read = sentencesOf(plainWords(text));
+      for (let at = text.indexOf(" "); at >= 0; at = text.indexOf(" ", at + 1)) {
+        if (/^[ \t]*#{1,6}[ \t]/.test(text.slice(text.lastIndexOf("\n", at) + 1))) continue;
+        for (const lineBreak of ["\r\n", "\n"]) {
+          wraps++;
+          const rewrapped = `${text.slice(0, at)}${lineBreak}${text.slice(at + 1)}`;
+          expect(sentencesOf(plainWords(rewrapped)), `${name} wrapped at ${at}`).toEqual(read);
+        }
+      }
+    }
+    expect(wraps).toBe(1_332);
   });
 
   it("drops comments, scripts, styles and struck-out text with what they hold: the page does not say them", () => {
@@ -132,6 +225,15 @@ describe("plainWords", () => {
       ["struck text of two kinds", `${"<s>".repeat(10_000)}${"</del>".repeat(14_000)}`],
       ["claim words apart, by commas and brackets", "lowest (, ".repeat(10_000)],
       ["tildes", "~~".repeat(50_000)],
+      ["lines", "a\n".repeat(50_000)],
+      ["blank lines", "\n".repeat(100_000)],
+      ["list items", "- a\n".repeat(25_000)],
+      ["numbers in a paragraph", "a\n2. b\n".repeat(14_000)],
+      ["quoted lines", "> a\n".repeat(25_000)],
+      ["headings", "# a\n".repeat(25_000)],
+      ["a rule begun", `${"- ".repeat(49_000)}x`],
+      ["heading marks", `# ${" #".repeat(49_000)}x`],
+      ["quotation marks", `${"> ".repeat(49_000)}x`],
     ] as const) {
       const start = performance.now();
       lowestPossibleSentences([text]);
@@ -266,6 +368,12 @@ describe("lowestPossibleSentences", () => {
       "Base Rent shown is the lowest\u200bpossible rental price.",
       "Base Rent shown is the low\u00adest possible rental price.",
       "Base Rent shown is the lowest\r\npossible rental price.",
+      "Base\r\nRent shown is the lowest possible rental price.",
+      "Base Rent shown is the\nLowest possible rental price.",
+      'Base Rent shown is the lowest possible\n"rental" price.',
+      "> Base Rent shown is the lowest\n> possible rental price.",
+      "- Base Rent shown is the lowest\npossible rental price.",
+      "1. Base Rent shown is the lowest possible rental price.",
       "Base Rent shown is the\r\nlowest possible rental price.",
       "Base Rent\r\n\r\nshown is the lowest possible rental price.",
       "Base Rent shown is the lowest possible<br>rental price.",
