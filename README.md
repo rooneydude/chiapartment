@@ -95,10 +95,14 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   (also `focusDelta` on each `data/buildings/<id>.json`). Studios + 2-beds
   only: new / removed / price drops since the last successful scrape on a
   **prior Chicago calendar day**. Same-day extra refreshes do not reset
-  “since yesterday.” The existing Grok bot can keep reading live building
-  JSON; `delta` is unchanged in shape (additive `beds` on price changes,
-  plus floorplan identity for rows without a unit number, as Stead 220's
-  were until it was read apartment by apartment).
+  “since yesterday.” On the day a site comes to be read another way (see
+  below), the prior day's scrape was read the old way, so the building's
+  first run read the new way reports no change, and a later run that day
+  reports what changed since that first one. The existing Grok bot can
+  keep reading live building JSON; `delta` is unchanged in shape
+  (additive `beds` on price changes, plus floorplan identity for rows
+  without a unit number, such as Stead 220's plan rows before it was read
+  apartment by apartment and its plans that list no apartment since).
 - **Nothing is filtered at scrape time.** Every unit a leasing site lists is
   recorded, at the rent and lease length the site itself advertises — so a
   row can be checked against the website at a glance. No lease-length cap,
@@ -156,17 +160,40 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   the site (`source.adapter`). When that changes — Stead 220 went from one
   row per floor plan to one per apartment — the first run read the new way
   is not compared with the last run read the old way: its `delta` starts
-  afresh (`from: null`, as on a building's first run), the alerts and the
-  brief report no change for it, and the concession check is skipped
-  (the other data checks still compare the two). The price chart
-  draws a dashed line with a note saying how the site was read before and
-  after; the card's sparkline keeps the plan prices of the runs before
-  (`readSince` on the building's JSON names the first run read the way
-  the latest was); and the Listed column marks with “≥” the days of a unit
-  first seen on that run, as for one first seen on the tracker's first
-  reading of the building, since it may have been listed for longer.
-  1225 Old Town and The Leo carry such a line on 3 Aug 2026, when they
-  were first read apartment by apartment.
+  afresh (`from: null`, as on a building's first run), and the alerts and
+  the brief report no change for it; the next run is compared with it as
+  usual. The data checks that compare two runs (a list emptied or halved,
+  prices jumping, a concession) hold the latest to the last run of an
+  earlier Chicago day or, when that was read another way, to the most
+  recent earlier run read the way the latest was, within 14 runs, so a
+  second run on the day of the change is held to the first. With no such
+  run they hold it to the old reading, all but the concession check,
+  which is skipped. The price chart draws a dashed line with a note
+  saying how the site was read before and after; the card's sparkline
+  keeps the plan prices of the runs before (`readSince` on the
+  building's JSON names the first run read the way the latest was).
+  1225 Old Town and The Leo carry such a line on 3 Aug 2026, when each
+  came to be read by a reader of its own: until then 1225's rows were
+  mostly floor plans, and The Leo's were apartments without their
+  numbers. Read apartment by apartment, Stead 220 lists a plan with no
+  apartment to offer as one row for the plan; that row and the plan's
+  apartments are one listing: the plan is not new when its last
+  apartment is let, nor gone when it comes to list one, and its last
+  price comes from the last run that priced it or any of its apartments,
+  the lowest of them.
+- **Listed days.** The Listed column counts the days since the tracker
+  first saw a unit listed, with a price or without (`perUnitMeta` on the
+  building's JSON). It marks them “≥” when the unit may have been listed
+  before then: it was in the tracker's first reading of the building, the
+  reading before was done another way, or the building's last successful
+  reading before was 4 or more Chicago days earlier. A unit that went
+  missing from the tracker's readings and came back has no “≥”, since it
+  was not listed all those days; the cell's title says when it was
+  missing and when it was listed again. A reading that listed under half
+  of what the one before did (when that was four or more: a partial
+  read), or that was done another way than the unit's last listing, never
+  counts it as missing. The row's detail says the same, and the Σ change
+  is measured from the unit's first rent in the table.
 - **Price alerts.** When a refresh finds a like-for-like focus-bed price
   drop or a new listing (a row without a unit number counts by its floor
   plan's name), the workflow opens a GitHub issue that states the lease
@@ -199,7 +226,8 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   **side estimated** (the floor is parsed from the unit number, the side
   comes from the hand-made `unitMapping.stacks` table, which is mostly
   unverified), **side unknown** (a band round the floor) or **floor
-  unknown** (a strip up a face, for a site that lists plan stacks). Units
+  unknown** (a strip up a face, for a row that is a floor-plan stack
+  rather than an apartment: a Stead 220 plan that lists none). Units
   outside the current filter are drawn hollow, not hidden. Hovering or
   clicking a mark shows the unit, rent and move-in date and selects its
   row. The scene is lit for today's sun over Chicago at the hour on the
