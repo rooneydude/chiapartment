@@ -150,12 +150,17 @@ function crossingOf(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { point: Vec2; t: numbe
  * corners or edges lie that near it. With `mergeOwnCorners`, an outline's own
  * corners within `snapM` of each other are taken as one as well (its edges
  * still only where they meet): a step in one outline's wall then joins as its
- * corners do with another's, at the cost of pinching a neck that narrow.
+ * corners do with another's, at the cost of pinching a neck that narrow, and
+ * of dropping a fin or strip of an outline that narrow whole. With
+ * "beside another", they are taken as one only where another outline has a
+ * corner within `snapM` of the first of them, the corner they are taken to:
+ * the step beside another outline's corner joins, and a neck, fin or strip
+ * anywhere else keeps its ground.
  */
 export function unionOutlines(
   rings: readonly (readonly Vec2[])[],
   snapM = 0.25,
-  { mergeOwnCorners = false }: { mergeOwnCorners?: boolean } = {},
+  { mergeOwnCorners = false }: { mergeOwnCorners?: boolean | "beside another" } = {},
 ): Vec2[][] {
   return traceUnion(rings, snapM, mergeOwnCorners).outlines;
 }
@@ -167,7 +172,7 @@ const ON_EDGE_M = 1e-6;
 function traceUnion(
   rings: readonly (readonly Vec2[])[],
   snapM: number,
-  mergeOwnCorners = false,
+  mergeOwnCorners: boolean | "beside another" = false,
 ): { outlines: Vec2[][]; holes: Vec2[][] } {
   // Corners shared by every outline; each outline is a cycle of indices into them.
   const points: Vec2[] = [];
@@ -182,21 +187,23 @@ function traceUnion(
 
   // 1. A corner near an earlier outline's corner is that corner. Near a corner of its own outline, it is that corner
   //    only where the two meet (rounding), as in step 2, so that a narrow neck in one outline is not pinched shut;
-  //    with mergeOwnCorners, wherever it is near.
+  //    with mergeOwnCorners, wherever it is near, or "beside another", where another outline has a corner near the one
+  //    it is taken to (the corner it would move to: only there can the other outline's corner then join it).
+  const given = rings.filter((r) => r.length >= 3).map((r) => normalizeRing(r.map((p): Vec2 => [p[0], p[1]])));
+  const besideAnother = (q: Vec2, ri: number) =>
+    given.some((r, oi) => oi !== ri && r.some((c) => Math.hypot(c[0] - q[0], c[1] - q[1]) <= snapM));
   const usedBy: Set<number>[] = [];
   const cornerOf = (p: Vec2, ri: number): number => {
-    const found = points.findIndex(
-      (q, k) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= (usedBy[k]!.has(ri) && !mergeOwnCorners ? ON_EDGE_M : snapM),
-    );
+    const found = points.findIndex((q, k) => {
+      const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (!usedBy[k]!.has(ri) || mergeOwnCorners === true) return d <= snapM;
+      return d <= ON_EDGE_M || (mergeOwnCorners === "beside another" && d <= snapM && besideAnother(q, ri));
+    });
     const k = found >= 0 ? found : points.push(p) - 1;
     (usedBy[k] ??= new Set()).add(ri);
     return k;
   };
-  let cycles = cyclesOf(
-    rings
-      .filter((r) => r.length >= 3)
-      .map((r, ri) => normalizeRing(r.map((p): Vec2 => [p[0], p[1]])).map((p) => cornerOf(p, ri))),
-  );
+  let cycles = cyclesOf(given.map((r, ri) => r.map((p) => cornerOf(p, ri))));
   // Each edge of `cycles` split at the corners `extra` names inside it, in order along it.
   const split = (extra: (ci: number, a: number, b: number) => { k: number; t: number }[]): number[][] =>
     cycles.map((cycle, ci) =>

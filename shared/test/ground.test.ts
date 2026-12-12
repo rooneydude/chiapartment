@@ -70,11 +70,18 @@ describe("the ground a building's halo rings", () => {
     // The Sinclair's tower and garage, joined: one outline, round both.
     for (const p of [...tower, ...garage]) expect(outsideBy(p, site.groundRing)).toBeLessThan(0.25);
     // A join that loses the garage gives the tower's outline alone. Where the exact join, tried next, and the join
-    // taking each part's own corners under 25 cm apart as one, tried last, do too, the halo rings both, on their hull…
+    // taking each part's own corners under 25 cm apart as one where the other part has a corner beside them, tried
+    // last, do too, the halo rings both, on their hull…
+    vi.mocked(unionOutlines).mockClear();
     vi.mocked(unionOutlines).mockReturnValueOnce([tower]).mockReturnValueOnce([tower]).mockReturnValueOnce([tower]);
     const lost = resolveSite(sinclair, config.buildings, skyline);
     expect(lost.groundRing).toEqual(convexHull([...tower, ...garage]));
     for (const p of [...tower, ...garage]) expect(outsideBy(p, lost.groundRing)).toBeLessThan(1e-9);
+    expect(vi.mocked(unionOutlines).mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      [0.25, { mergeOwnCorners: false }],
+      [0, { mergeOwnCorners: false }],
+      [0.25, { mergeOwnCorners: "beside another" }],
+    ]);
     // …and where it does not, it rings what the exact join gives. (The Sinclair's garage, as drawn, lies 2 to 5 mm off
     // the tower's walls and meets it at one corner: joined exactly, they are two outlines, so that join is mocked here.)
     expect(unionOutlines([tower, garage], 0)).toHaveLength(2);
@@ -170,34 +177,162 @@ describe("the ground a building's halo rings", () => {
     expect(resolveSite(sinclair, config.buildings, skyline).groundRing).toEqual(convexHull([...tower, ...garage]));
   });
 
-  it("is the join, not the hull, where a tower's wall steps a few centimetres beside its base's corner, whichever corner its outline starts at", () => {
+  /** A tower whose east wall steps `step` metres in at its middle. */
+  const stepped = (step: number): Vec2[] => [[-10, -15], [0, -15], [0, -5], [-step, -5], [-step, 5], [-10, 5]];
+  /** `ring` starting at its corner `k`. */
+  const from = (ring: Vec2[], k: number): Vec2[] => [...ring.slice(k), ...ring.slice(0, k)];
+
+  it("is the join, not the hull, where a tower's wall steps a few centimetres beside its base's corner, whichever corners the outlines start at", () => {
     // The tower's east wall steps 21 cm in at its middle; the base's corner lies 1 cm off the step's inner corner and
     // 20 cm from its outer one. Taken to be the outer corner, it leaves the inner one apart from it and laid on both
-    // its edges: two outlines, both at 25 cm and exactly (the parts are a centimetre apart). Joined with each part's
-    // own corners that near taken as one, they are one outline round both. So too with the base 15 cm off the step:
-    // that join closes a gap as wide as the first closes, up to 25 cm.
-    const tower: Vec2[] = [[-10, -15], [0, -15], [0, -5], [-0.21, -5], [-0.21, 5], [-10, 5]];
-    for (const [off, x] of [[1, -0.2], [15, -0.06]] as const) {
-      const base: Vec2[] = [[x, -4.99], [10, -4.99], [10, 15], [x, 15]];
-      for (let k = 0; k < tower.length; k++) {
-        const drawn = drawnOn([...tower.slice(k), ...tower.slice(0, k)], base);
+    // its edges: two outlines, both at 25 cm and exactly (the parts are a centimetre apart). Joined with the step's two
+    // corners taken as one, as the base's corner lies beside them, they are one outline round both. So too with the
+    // base 15 cm off the step, and with a step 24 cm deep and the base's corner 1 cm off its outer corner, 23 cm from
+    // its inner one: there a last join under 24 cm would leave the step's corners apart, and the halo ring the hull.
+    // And with the base's corner halfway along a 24 cm step and 18 cm off it, 21.6 cm from each of its corners.
+    for (const [step, x, y, name] of [
+      [0.21, -0.2, -4.99, "21 cm step, the base 1 cm off it"],
+      [0.21, -0.06, -4.99, "21 cm step, the base 15 cm off it"],
+      [0.24, -0.01, -4.99, "24 cm step, the base 1 cm off its outer corner"],
+      [0.24, -0.12, -4.82, "24 cm step, the base's corner 21.6 cm from each of its corners"],
+    ] as const) {
+      let lastJoins = 0;
+      for (let k = 0; k < 6; k++) {
+        for (let j = 0; j < 4; j++) {
+          vi.mocked(unionOutlines).mockClear();
+          const drawn = drawnOn(from(stepped(step), k), from([[x, y], [10, y], [10, 15], [x, 15]], j));
+          if (vi.mocked(unionOutlines).mock.calls.length === 3) lastJoins++;
+          const parts = [drawn.ring, drawn.outline.base!.ring];
+          const what = `${name}, outlines starting at corners ${k} and ${j}`;
+          expect(drawn.groundRing, what).not.toEqual(convexHull(parts.flat()));
+          expect(ringSignedArea(drawn.groundRing), what).toBeGreaterThan(399.5);
+          expect(ringSignedArea(drawn.groundRing), what).toBeLessThan(403);
+          for (const p of parts.flat()) expect(outsideBy(p, drawn.groundRing), what).toBeLessThan(0.25);
+        }
+      }
+      // In some order, only the last join joins them.
+      expect(lastJoins, name).toBeGreaterThan(0);
+    }
+  });
+
+  it("takes a step's corners as one at the outer corner beside the base's corner, and gives the hull where the inner one comes first", () => {
+    // A step 24.9 cm deep, the base flush with the tower's outer wall and 3 cm off: the base's corner lies 3 cm from
+    // the step's outer corner and 25.1 cm from its inner one. Where the outer corner comes first in the tower's
+    // outline, the inner one is taken to it, beside the base's corner, and they join. Where the outline starts at the
+    // inner corner, the outer one would be taken to the inner, out of the base corner's reach: they are kept apart,
+    // and the halo rings the hull (in that one order of the six).
+    for (let k = 0; k < 6; k++) {
+      for (let j = 0; j < 4; j++) {
+        const drawn = drawnOn(from(stepped(0.249), k), from([[0, -4.97], [10, -4.97], [10, 15], [0, 15]], j));
         const parts = [drawn.ring, drawn.outline.base!.ring];
-        const name = `base ${off} cm off, outline starting at corner ${k}`;
-        expect(drawn.groundRing, name).not.toEqual(convexHull(parts.flat()));
-        expect(ringSignedArea(drawn.groundRing), name).toBeGreaterThan(400);
-        expect(ringSignedArea(drawn.groundRing), name).toBeLessThan(403);
-        for (const p of parts.flat()) expect(outsideBy(p, drawn.groundRing), name).toBeLessThan(0.25);
+        const what = `outlines starting at corners ${k} and ${j}`;
+        if (k === 3) expect(drawn.groundRing, what).toEqual(convexHull(parts.flat()));
+        else expect(drawn.groundRing, what).not.toEqual(convexHull(parts.flat()));
+      }
+    }
+  });
+
+  it("takes a cluster of a part's corners beside the other part's corner as one where that corner can join them, in every order", () => {
+    // A case of the sixth check's fuzz, to a tenth of a millimetre: a tower whose west wall has three corners within
+    // 21 cm of each other (a chamfer and a jog), the base's corner 8 cm from the last of them, 24 cm from the middle
+    // one and 28.5 cm from the first, and the two parts' walls a few centimetres apart beside them. Only the last join
+    // makes one outline of them. Taken as one at the first corner, the three would move 21 cm from the base's corner,
+    // out of its reach, and that join would leave two outlines: the halo would ring the hull, in 20 of the 28 orders.
+    // Taken as one only at a corner the base's corner lies beside, they join in every order.
+    const tower: Vec2[] = [
+      [9.9875, 12.9868],
+      [-13.991, 8.524],
+      [-12.4026, -0.0103],
+      [-12.4329, -0.0543],
+      [-12.5995, -0.0853],
+      [-10.1913, -13.0247],
+      [13.991, -8.524],
+    ];
+    const base: Vec2[] = [[-12.6528, -0.1472], [-29.0346, -3.1503], [-26.6213, -16.117], [-10.1182, -13.4854]];
+    let lastJoins = 0;
+    for (let k = 0; k < tower.length; k++) {
+      for (let j = 0; j < base.length; j++) {
+        vi.mocked(unionOutlines).mockClear();
+        const drawn = drawnOn(from(tower, k), from(base, j));
+        if (vi.mocked(unionOutlines).mock.calls.length === 3) lastJoins++;
+        const parts = [drawn.ring, drawn.outline.base!.ring];
+        const what = `outlines starting at corners ${k} and ${j}`;
+        expect(drawn.groundRing, what).not.toEqual(convexHull(parts.flat()));
+        for (const p of parts.flat()) expect(outsideBy(p, drawn.groundRing), what).toBeLessThan(0.25);
+      }
+    }
+    expect(lastJoins).toBeGreaterThan(0);
+  });
+
+  it("is the hull where the step beside the base's corner is deeper than 25 cm, its corners too far apart to take as one", () => {
+    // A step 27 cm deep, the base's corner 1 cm off its outer corner and 26 cm from its inner one: the base stands 26 cm
+    // off the tower's upper wall all along it, further than any join closes, so the halo rings their hull.
+    for (let k = 0; k < 6; k++) {
+      for (let j = 0; j < 4; j++) {
+        const drawn = drawnOn(from(stepped(0.27), k), from([[-0.01, -4.99], [10, -4.99], [10, 15], [-0.01, 15]], j));
+        const parts = [drawn.ring, drawn.outline.base!.ring];
+        expect(drawn.groundRing, `outlines starting at corners ${k} and ${j}`).toEqual(convexHull(parts.flat()));
+      }
+    }
+  });
+
+  it("keeps a fin or strip of either part narrower than 25 cm where it lies away from the other part, in every order", () => {
+    // The 24 cm step above, with a fin 24 cm wide and 6 m long on the tower's far wall and a strip 15 cm wide and 6 m
+    // long on the base's. Taking each part's own corners under 25 cm apart as one wherever they lie, the last join
+    // would drop both whole (no point of the ground check's grid lies half a metre inside either), and the fin would
+    // stand 6 m out of the ground, through the 5 m halo. Taken as one only beside the other part's corner, they keep
+    // their ground.
+    const tower: Vec2[] = [...stepped(0.24), [-10, -4.88], [-16, -4.88], [-16, -5.12], [-10, -5.12]];
+    const base: Vec2[] = [[-0.01, -4.99], [10, -4.99], [10, 4.925], [16, 4.925], [16, 5.075], [10, 5.075], [10, 15], [-0.01, 15]];
+    let lastJoins = 0;
+    for (let k = 0; k < tower.length; k++) {
+      for (let j = 0; j < base.length; j++) {
+        vi.mocked(unionOutlines).mockClear();
+        const drawn = drawnOn(from(tower, k), from(base, j));
+        if (vi.mocked(unionOutlines).mock.calls.length === 3) lastJoins++;
+        const parts = [drawn.ring, drawn.outline.base!.ring];
+        const what = `outlines starting at corners ${k} and ${j}`;
+        expect(drawn.groundRing, what).not.toEqual(convexHull(parts.flat()));
+        for (const p of parts.flat()) expect(outsideBy(p, drawn.groundRing), what).toBeLessThan(0.25);
+      }
+    }
+    expect(lastJoins).toBeGreaterThan(0);
+  });
+
+  it("is the hull where a join leaves out a fin or strip too narrow for the grid, its far corners over half a metre out", () => {
+    // A join that leaves out a fin 20 cm wide on the tower's far wall, or a strip 20 cm wide on the base's: no point of
+    // the ground check's grid lies half a metre inside either, so only their corners show them gone. 6 m and 53 cm
+    // long, they are gone, and the halo rings the hull. 47 cm long, no further out than the grid lets a wall be moved
+    // in, the join is taken.
+    const plain: Vec2[] = [[-10, -15], [0, -15], [0, 5], [-10, 5]];
+    const square: Vec2[] = [[0, -5], [10, -5], [10, 15], [0, 15]];
+    const without = drawnOn(plain, square);
+    const [finless] = unionOutlines([without.ring, without.outline.base!.ring]);
+    for (const [length, gone] of [[6, true], [0.53, true], [0.47, false]] as const) {
+      const fin: Vec2[] = [...plain, [-10, -4.9], [-10 - length, -4.9], [-10 - length, -5.1], [-10, -5.1]];
+      const strip: Vec2[] = [[0, -5], [10, -5], [10, 4.9], [10 + length, 4.9], [10 + length, 5.1], [10, 5.1], [10, 15], [0, 15]];
+      for (const [what, tower, base] of [["a fin", fin, square], ["a strip", plain, strip]] as const) {
+        vi.mocked(unionOutlines).mockClear();
+        for (let i = 0; i < (gone ? 3 : 1); i++) vi.mocked(unionOutlines).mockReturnValueOnce([finless!]);
+        const drawn = drawnOn(tower, base);
+        const parts = [drawn.ring, drawn.outline.base!.ring];
+        const name = `${what} ${length} m long`;
+        expect(drawn.groundRing, name).toEqual(gone ? convexHull(parts.flat()) : finless);
+        expect(vi.mocked(unionOutlines).mock.calls, name).toHaveLength(gone ? 3 : 1);
       }
     }
   });
 });
 
 describe("the check that a join takes in a part's ground", () => {
-  /** A 20 m by 12 m part turned `angle` degrees and moved off the grid's lines by `dx`, `dy`. */
-  const part = (angle: number, dx: number, dy: number): Vec2[] => {
+  /**
+   * A part `w` by `h` metres, turned `angle` degrees. (Where it stands does not matter: the check's grid starts at
+   * the part's own box, and moves with it.)
+   */
+  const part = (w: number, h: number, angle: number): Vec2[] => {
     const [c, s] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
-    const corners: Vec2[] = [[0, 0], [20, 0], [20, 12], [0, 12]];
-    return corners.map(([x, y]): Vec2 => [103.17 + dx + x * c - y * s, -51.29 + dy + x * s + y * c]);
+    const corners: Vec2[] = [[0, 0], [w, 0], [w, h], [0, h]];
+    return corners.map(([x, y]): Vec2 => [103.17 + x * c - y * s, -51.29 + x * s + y * c]);
   };
   /** `ring` with a wing `w` metres along each wall cut from its corner `at`. */
   const wingCut = (ring: Vec2[], at: number, w: number): Vec2[] => {
@@ -216,30 +351,31 @@ describe("the check that a join takes in a part's ground", () => {
       ...ring.slice(at + 1),
     ];
   };
-  const turns = Array.from({ length: 18 }, (_, k) => k * 5);
-  const offsets = [0, 0.3, 0.6];
+  const turns = Array.from({ length: 90 }, (_, k) => k);
+  // Sizes that put a wing or strip at its hardest against the grid: a grid 1.2 m apart misses a wing on the second at
+  // some angles, a check that looks 0.65 m in from the walls misses one on the third, and a grid 1.2 m apart one way
+  // only misses one on the fourth, at 45 degrees.
+  const sizes: [number, number][] = [[20, 12], [20, 12.29], [20.37, 12], [20.2, 12]];
 
   it("finds a wing 2 m wide and 2 m deep cut from any corner, and a strip 2 m deep cut from any wall, at any angle", () => {
-    for (const angle of turns) {
-      for (const dx of offsets) {
-        for (const dy of offsets) {
-          const ring = part(angle, dx, dy);
-          for (let at = 0; at < 4; at++) {
-            expect(takesIn(wingCut(ring, at, 2), ring), `wing at corner ${at}, ${angle}°, ${dx}, ${dy}`).toBe(false);
-            expect(takesIn(wallMovedIn(ring, at, 2), ring), `strip from wall ${at}, ${angle}°, ${dx}, ${dy}`).toBe(false);
-          }
+    for (const [w, h] of sizes) {
+      for (const angle of turns) {
+        const ring = part(w, h, angle);
+        for (let at = 0; at < 4; at++) {
+          expect(takesIn(wingCut(ring, at, 2), ring), `${w} × ${h} m, wing at corner ${at}, ${angle}°`).toBe(false);
+          expect(takesIn(wallMovedIn(ring, at, 2), ring), `${w} × ${h} m, strip from wall ${at}, ${angle}°`).toBe(false);
         }
       }
     }
   });
 
   it("keeps a sliver under half a metre deep along any wall, and the part itself", () => {
-    for (const angle of turns) {
-      for (const dx of offsets) {
-        for (const dy of offsets) {
-          const ring = part(angle, dx, dy);
-          expect(takesIn(ring, ring)).toBe(true);
-          for (let at = 0; at < 4; at++) expect(takesIn(wallMovedIn(ring, at, 0.45), ring), `wall ${at}, ${angle}°`).toBe(true);
+    for (const [w, h] of sizes) {
+      for (const angle of turns) {
+        const ring = part(w, h, angle);
+        expect(takesIn(ring, ring)).toBe(true);
+        for (let at = 0; at < 4; at++) {
+          expect(takesIn(wallMovedIn(ring, at, 0.45), ring), `${w} × ${h} m, wall ${at}, ${angle}°`).toBe(true);
         }
       }
     }

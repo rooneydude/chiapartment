@@ -232,26 +232,45 @@ export function resolveSite(
  * 25 cm onto the other part's corners and edges: it can drop a sliver
  * narrower than about 50 cm between them, or snap an overlap that a corner
  * reaches less than 25 cm into to a touch at that corner, leaving two
- * outlines. So it is checked for the ground at least half a metre inside each
- * part, on a 1 m grid (takesIn: ground it left out is always found where it
- * is 2 m wide and 2 m deep). Where it fails, the parts are joined exactly, as
- * drawn; where that fails too (parts drawn a few centimetres apart), they are
- * joined at 25 cm with each part's own corners that near taken as one, as
- * where a wall steps a few centimetres beside the other part's corner; and
- * where that fails as well, their convex hull is taken.
+ * outlines. So a join is taken only where it is one outline that takes in the
+ * ground at least half a metre inside each part, on a 1 m grid (takesIn:
+ * ground it left out is always found where it is 2 m wide and 2 m deep), and
+ * leaves no corner of either part more than half a metre out (keepsCorners,
+ * as takesIn lets ground under half a metre deep go). Where it fails, the
+ * parts are joined exactly, as drawn; where that fails too (parts drawn a few
+ * centimetres apart), they are joined at 25 cm with each part's own corners
+ * that near taken as one where the other part has a corner beside the one
+ * they are taken to, as where a wall steps a few centimetres beside the
+ * other part's corner. There,
+ * that join pinches shut a neck of either part narrower than 25 cm, and drops
+ * a fin or strip that narrow whole: the checks refuse it then. Where it fails
+ * as well, their convex hull is taken.
  */
 function groundOutline(outline: TowerOutline): Vec2[] {
   const rings = [outline.ring, ...(outline.base ? [outline.base.ring] : [])];
-  const joins: [snapM: number, mergeOwnCorners: boolean][] = [
+  const joins: [snapM: number, mergeOwnCorners: boolean | "beside another"][] = [
     [0.25, false],
     [0, false],
-    [0.25, true],
+    [0.25, "beside another"],
   ];
   for (const [snapM, mergeOwnCorners] of joins) {
     const joined = unionOutlines(rings, snapM, { mergeOwnCorners });
-    if (joined.length === 1 && rings.every((r) => takesIn(joined[0]!, r))) return joined[0]!;
+    if (joined.length === 1 && rings.every((r) => takesIn(joined[0]!, r) && keepsCorners(joined[0]!, r))) return joined[0]!;
   }
   return convexHull(rings.flat());
+}
+
+/** How far out of the joined ground a part's corner may lie: as far in as takesIn lets a part's walls be moved. */
+const CORNER_SLACK_M = 0.5;
+
+/**
+ * Whether every corner of `part` lies in `ground` or within half a metre of
+ * it. A fin or strip of a part narrower than a metre holds no point of
+ * takesIn's grid half a metre in from its walls, so ground that leaves it out
+ * passes that check: its far corners do not pass this one.
+ */
+export function keepsCorners(ground: Vec2[], part: Vec2[]): boolean {
+  return part.every((p) => pointInRing(p, ground) || distanceToRing(p, ground) <= CORNER_SLACK_M);
 }
 
 /**
