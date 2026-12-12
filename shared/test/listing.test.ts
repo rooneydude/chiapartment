@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cheapestTerm,
   comparePrices,
+  isAdvertisedRent,
   isAvailableNow,
   omittedAsListings,
   leaseTermTable,
@@ -89,6 +90,24 @@ describe("lease-term tables", () => {
   it("finds the cheapest term, shortest lease winning ties", () => {
     expect(cheapestTerm(unit)).toEqual({ months: 13, price: 3774 });
     expect(cheapestTerm({ price: 2400 })).toBeNull();
+  });
+
+  it("tells the rent the site advertises from a price in its lease table", () => {
+    expect(isAdvertisedRent(unit, 3774, 18)).toBe(true);
+    expect(isAdvertisedRent(unit, 4955, 12)).toBe(false);
+    // The advertised price at another length, even one the table gives it at, or another price at the advertised
+    // length, is not the advertised rent; nor is a price given for no length where the site gives one.
+    expect(isAdvertisedRent(unit, 3774, 13)).toBe(false);
+    expect(isAdvertisedRent(unit, 3802, 18)).toBe(false);
+    expect(isAdvertisedRent(unit, 3774, null)).toBe(false);
+    // Where neither gives a length, null and undefined alike, the price alone decides.
+    for (const months of [null, undefined]) {
+      for (const leaseTermMonths of [null, undefined]) {
+        expect(isAdvertisedRent({ price: 2400, leaseTermMonths }, 2400, months)).toBe(true);
+        expect(isAdvertisedRent({ price: 2400, leaseTermMonths }, 2350, months)).toBe(false);
+        expect(isAdvertisedRent({ price: 2400, leaseTermMonths }, 2400, 12)).toBe(false);
+      }
+    }
   });
 });
 

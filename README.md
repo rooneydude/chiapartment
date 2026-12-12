@@ -276,8 +276,10 @@ building's card, in a row's detail, in the building's table (in the title
 of each such rent and of the lease length it is quoted for), in the
 lease-start table (in the title of each such rent, and under the table),
 and on a “Cheapest” tile such a rent wins or names as the cheapest
-regular one; the phone alert says so after each such rent, and
-`brief.json` marks the building (`rentIsLowest: true`). Where a lease
+regular one; the phone alert says so after each such rent (after a drop
+to a price from a lease table, it names the advertised rent instead), and
+`brief.json` marks the building (`rentIsLowest: true`) and any such drop
+(`advertised: false`). Where a lease
 length is picked and the site's lease table prices it, the price shown is
 not the rent the claim is made of, so its title names the advertised rent
 instead.

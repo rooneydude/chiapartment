@@ -244,6 +244,44 @@ describe("buildAlerts", () => {
     for (const line of exhibit) expect(line).not.toContain("lowest possible");
   });
 
+  it("says it after the rent the site advertises only: after a drop to a price from its lease table, it names that rent", () => {
+    const run = (timestamp: string, sinclair: UnitListing[], exhibit: UnitListing[]): Snapshot => ({
+      schemaVersion: 1,
+      timestamp,
+      buildings: [
+        { buildingId: "the-sinclair", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://sightmap.com/" }, units: sinclair },
+        { buildingId: "exhibit-on-superior", status: "ok", source: { adapter: "sightmap", fetchedUrl: "https://sightmap.com/" }, units: exhibit },
+      ],
+    });
+    // #0905: 12 months at $5,348 and no table, then $5,200 advertised for 18 months, its table giving 12 at $5,300.
+    const before = (n: string): UnitListing => ({ ...unit(n, 2, 5348), leaseTermMonths: 12 });
+    const after = (n: string): UnitListing => ({
+      ...unit(n, 2, 5200),
+      leaseTermMonths: 18,
+      leaseTerms: [{ months: 12, price: 5300 }, { months: 18, price: 5200 }],
+    });
+    // #1010 the other way round: a table, then $5,300 advertised for 12 months with none.
+    const tabled: UnitListing = { ...unit("1010", 2, 5200), leaseTermMonths: 18, leaseTerms: [{ months: 12, price: 5400 }, { months: 18, price: 5200 }] };
+    const untabled: UnitListing = { ...unit("1010", 2, 5300), leaseTermMonths: 12 };
+    // #0213 with no lease length, given as null.
+    const bare = (price: number): UnitListing => ({ ...unit("0213", 0, price), leaseTermMonths: null });
+    // #1111 as #0905, its advertised rent a range.
+    const prev = run("2026-12-10T18:00:00Z", [before("0905"), before("1111"), tabled, bare(2412)], [before("1001")]);
+    const curr = run("2026-12-11T18:00:00Z", [after("0905"), { ...after("1111"), priceMax: 5400 }, untabled, bare(2400)], [after("1001")]);
+    const r = buildAlerts(ROOT, [prev, curr]);
+    expect(r.drops).toBe(5);
+    const lines = r.markdown!.split("\n");
+    expect(lines).toContain(
+      "- **The Sinclair** #0905 (2 BR, 600 sqft, 12-mo lease): $5,348 → **$5,300** (▼$48) · the site's lowest possible rent for it is the one it advertises, $5,200 (18-mo lease)",
+    );
+    expect(lines).toContain(
+      "- **The Sinclair** #1111 (2 BR, 600 sqft, 12-mo lease): $5,348 → **$5,300** (▼$48) · the site's lowest possible rent for it is the one it advertises, $5,200–$5,400 (18-mo lease)",
+    );
+    expect(lines).toContain("- **The Sinclair** #1010 (2 BR, 600 sqft, 12-mo lease): $5,400 → **$5,300** (▼$100) · the site's lowest possible rent for it");
+    expect(lines).toContain("- **The Sinclair** #0213 (studio, 600 sqft): $2,412 → **$2,400** (▼$12) · the site's lowest possible rent for it");
+    expect(lines).toContain("- **Exhibit on Superior** #1001 (2 BR, 600 sqft, 12-mo lease): $5,348 → **$5,300** (▼$48)");
+  });
+
   it("does not alert when Old Town Park flips between a range and a single price", () => {
     // Tower I #1715 (2 BR) 'dropped' $4,849 → $4,528 on 2026-08-31 and was
     // back at $4,903 the next day: the site alternating pricing states.

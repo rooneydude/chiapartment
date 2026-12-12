@@ -211,8 +211,10 @@ export const BuildingConfigSchema = z.object({
        * title of each such rent and of the lease length it is quoted for; a
        * price from a lease table names the advertised rent instead), and on
        * a "Cheapest" tile such a rent wins (on its "regular" line too); the
-       * phone alert says so after each such rent, and brief.json marks the
-       * building. Set only with the site's sentence saying so recorded below,
+       * phone alert says so after each such rent (after a drop to a price
+       * from a lease table, it names the advertised rent instead), and
+       * brief.json marks the building (and such a drop, advertised: false).
+       * Set only with the site's sentence saying so recorded below,
        * for each run to hold the site to: the config is refused otherwise.
        */
       rentIsLowest: z.boolean().optional(),
@@ -593,6 +595,13 @@ export interface PriceChange {
   fromTerm?: number;
   toTerm?: number;
   /**
+   * Set when `to` is not the rent the site advertises for the apartment but
+   * its lease table's price for `toTerm`, compared like for like with an
+   * earlier quote at that length (comparePrices, case 3). What a site says
+   * of its advertised rent (publishes.rentIsLowest) is not said of it.
+   */
+  toAdvertised?: false;
+  /**
    * Set when `from` and `to` are not like for like, so this is NOT a real
    * price move and must never be alerted on:
    *   "lease-term" — the site headlines a different lease length now and no
@@ -703,6 +712,14 @@ export interface BriefDrop {
   to: number;
   /** Lease term both prices are quoted for, when known. */
   leaseTermMonths?: number;
+  /**
+   * Set where `to` is not the rent the site advertises for the apartment
+   * (which `listings` has) but its lease table's price for
+   * `leaseTermMonths`, compared like for like with an earlier quote at that
+   * length. Where the building is marked `rentIsLowest`, the site's claim is
+   * made of the advertised rent, not of this price.
+   */
+  advertised?: false;
   /** Set when `from` is an earlier run's price, not the prior day's (see PriceChange.since). */
   since?: string;
   /**
@@ -768,9 +785,11 @@ export interface WeekdayBriefBuilding {
    */
   stale?: boolean;
   /**
-   * The site calls each rent it lists the lowest possible for the apartment
-   * (publishes.rentIsLowest): the rent for a given move-in date and lease
-   * length, the one listed included, can be higher. Additive.
+   * The site calls the rent it advertises for each apartment (a listing's
+   * `price`) the lowest possible for it (publishes.rentIsLowest): the rent
+   * for a given move-in date and lease length, the one listed included, can
+   * be higher. It says so of no price from a lease table, nor of a drop
+   * marked `advertised: false`. Additive.
    */
   rentIsLowest?: true;
 }

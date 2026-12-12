@@ -133,11 +133,24 @@ function moveInSide(u: UnitListing | null, asOf: string): string {
 }
 
 /**
- * Said after a rent whose site calls it the lowest possible for the apartment
- * (publishes.rentIsLowest): the rent for a given move-in date and lease
- * length, the one shown included, can be higher.
+ * Said after the rent a site advertises for an apartment, where it calls
+ * that rent the lowest possible for it (publishes.rentIsLowest): the rent
+ * for a given move-in date and lease length, the one shown included, can be
+ * higher.
  */
 const LOWEST = "the site's lowest possible rent for it";
+
+/**
+ * Said instead after a drop to a price that is not the rent the site
+ * advertises (one from the apartment's lease table, compared like for like
+ * with an earlier quote at that length: PriceChange.toAdvertised): the claim
+ * is not made of that price, so this names the rent it is made of.
+ */
+function lowestIsAdvertised(u: UnitListing): string {
+  const range = u.priceMax !== undefined ? `–${usd(u.priceMax)}` : "";
+  const term = u.leaseTermMonths != null ? ` (${u.leaseTermMonths}-mo lease)` : "";
+  return `the site's lowest possible rent for it is the one it advertises, ${usd(u.price)}${range}${term}`;
+}
 
 /** "18-mo lease; 12-mo $4,955" — whatever the site publishes about terms. */
 function leaseText(u: UnitListing, compareTerm: number): string {
@@ -274,8 +287,10 @@ export function buildAlerts(root: string, snapshots?: Snapshot[]): AlertResult {
       const setOn = c.sourceUpdatedAt ? ` — set by the building on ${shortDay(c.sourceUpdatedAt)}` : "";
       // Measured from an earlier run when the unit was printed in another form in between.
       const since = c.since ? ` (since ${shortDay(c.since)})` : "";
+      // The claim after the rent the site advertises; after another price, the rent it is made of.
+      const claim = lowest === "" || c.toAdvertised !== false ? lowest : unit ? ` · ${lowestIsAdvertised(unit)}` : "";
       (concession ? concessionLines : dropLines).push(
-        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${lowest}${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
+        `- **${name}** ${label} (${detail.join(", ")}): ${usd(c.from)} → **${usd(c.to)}** (▼${usd(c.from - c.to)})${since}${setOn}${claim}${unit ? nearMark(building.id, unit, pair.curr.timestamp) : ""}`,
       );
     }
     if (concession && concessionLines.length > concessionLinesBefore) {

@@ -63,7 +63,7 @@ export interface BriefBuildingInput {
   id: string;
   name: string;
   history: BuildingHistory;
-  /** The site calls each rent it lists the lowest possible for the apartment (publishes.rentIsLowest). */
+  /** The site calls the rent it advertises for each apartment the lowest possible for it (publishes.rentIsLowest). */
   rentIsLowest?: boolean;
 }
 
@@ -163,6 +163,8 @@ export function briefBuilding(
         ...(c.fromTerm !== undefined && c.fromTerm === c.toTerm
           ? { leaseTermMonths: c.fromTerm }
           : {}),
+        // A price from the apartment's lease table: the site's claim (rentIsLowest) is not made of it.
+        ...(c.toAdvertised === false ? { advertised: false as const } : {}),
         ...(c.since ? { since: c.since } : {}),
         // Every unit moved by the same ratio at once: a concession netted
         // into the advertised rents, not a cut in base rent.

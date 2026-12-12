@@ -51,6 +51,32 @@ describe("focusDeltaFromRuns", () => {
 });
 
 describe("weekday brief", () => {
+  it("marks a drop to a price from a lease table: a site's claim on its advertised rent is not made of it", () => {
+    // #0905: 12 months at $5,348 and no table, then $5,200 advertised for 18 months, its table giving 12 at $5,300.
+    const okRuns = [
+      { timestamp: "2026-12-10T18:00:00Z", units: [{ ...unit("0905", 2, 5348), leaseTermMonths: 12 }, { ...unit("0213", 0, 2412), leaseTermMonths: 12 }] },
+      {
+        timestamp: "2026-12-11T18:00:00Z",
+        units: [
+          { ...unit("0905", 2, 5200), leaseTermMonths: 18, leaseTerms: [{ months: 12, price: 5300 }, { months: 18, price: 5200 }] },
+          { ...unit("0213", 0, 2400), leaseTermMonths: 12 },
+        ],
+      },
+    ];
+    const h = history({
+      latest: okRuns[1]!,
+      lastAttempt: { timestamp: "2026-12-11T18:00:00Z", status: "ok" },
+      focusDelta: focusDeltaFromRuns(okRuns, [0, 2]),
+    });
+    const row = briefBuilding({ id: "s", name: "S", history: h, rentIsLowest: true }, [0, 2]);
+    expect(row.rentIsLowest).toBe(true);
+    expect(row.drops).toEqual([
+      { label: "#0905", unitNumber: "0905", floorplanName: "A", beds: 2, from: 5348, to: 5300, leaseTermMonths: 12, advertised: false },
+      { label: "#0213", unitNumber: "0213", floorplanName: "A", beds: 0, from: 2412, to: 2400, leaseTermMonths: 12 },
+    ]);
+    expect(row.listings?.find((l) => l.unitNumber === "0905")).toMatchObject({ price: 5200, leaseTermMonths: 18 });
+  });
+
   it("emits focus-bed new/removed/drops a morning brief can consume", () => {
     const h = history({
       latest: {

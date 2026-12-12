@@ -49,6 +49,18 @@ export function priceAtTerm(u: Priced, months: number): number | null {
   return null;
 }
 
+/**
+ * Is `price`, quoted for a lease of `months` months (or for none: null and
+ * undefined alike), the rent the site advertises for the apartment, its
+ * `price` at the length it quotes that for? A price from its lease table at
+ * another length is not, nor one at the advertised length that the table
+ * prices otherwise. What a site says of its advertised rent
+ * (publishes.rentIsLowest) is said of no other price.
+ */
+export function isAdvertisedRent(u: Pick<UnitListing, "price" | "leaseTermMonths">, price: number, months: number | null | undefined): boolean {
+  return price === u.price && (months ?? null) === (u.leaseTermMonths ?? null);
+}
+
 /** Cheapest row of the lease-term table (shortest term wins ties), or null. */
 export function cheapestTerm(u: Priced): LeaseTermPrice | null {
   let best: LeaseTermPrice | null = null;
