@@ -11,7 +11,7 @@ import { kept, lowestPossibleSentences, plainWords, sameSentence, sentencesOf } 
 describe("plainWords", () => {
   it("takes out tags, a new line where an element starts one, and a Markdown link or picture down to its words", () => {
     expect(plainWords("<p>Base <b>Rent</b></p><br/>shown")).toBe("Base Rent\nshown");
-    expect(plainWords("<div class='x'>Rent</div><span>shown</span><!-- note -->")).toBe("Rent\nshown note");
+    expect(plainWords("<div class='x'>Rent</div><span>shown</span><!-- note -->")).toBe("Rent\nshown");
     expect(plainWords("the [lowest possible](https://example.com/terms) rent")).toBe("the lowest possible rent");
     expect(plainWords("![a pixel](https://example.com/p.png) Rent")).toBe("a pixel Rent");
     // A "<" that starts no tag stays, and so does markup written as entities: the page shows it as text.
@@ -52,10 +52,47 @@ describe("plainWords", () => {
   });
 
   it("takes out Markdown's marks, keeps each line but no blank one, and makes every run of space in a line one space", () => {
-    expect(plainWords("#### **bold** _it_ ~~gone~~ `code`\n> quote\nfees > $100 #1205")).toBe("bold it gone code\nquote\nfees > $100 #1205");
+    expect(plainWords("#### **bold** _it_ ~~gone~~ ~kept~ `code`\n> quote\nfees > $100 #1205")).toBe("bold it kept code\nquote\nfees > $100 #1205");
     // A mark is dropped, not made a space, so none is left before a stop.
     expect(plainWords("Rent shown is the lowest possible*. **Fees** apply_.")).toBe("Rent shown is the lowest possible. Fees apply.");
     expect(plainWords(" a\r\n\r\n\tb\u00a0\u202f\u2007c \rd ")).toBe("a\nb c\nd");
+  });
+
+  it("drops comments, scripts, styles and struck-out text with what they hold: the page does not say them", () => {
+    expect(plainWords("lowest possible<!-- not --> rental price")).toBe("lowest possible rental price");
+    expect(plainWords("Rent<!--\r\nnot\r\n--> shown")).toBe("Rent shown");
+    // Empty comments; and one left open hides the rest, as on a page.
+    expect(plainWords("a<!---->b<!-->c<!--->d")).toBe("abcd");
+    expect(plainWords("Rent shown<!-- is the lowest possible")).toBe("Rent shown");
+    expect(plainWords("Rent is <del>not </del>the lowest possible. <S>Fees</S> vary <strike>old</strike>new <DEL class='x'>gone</DEL>kept")).toBe(
+      "Rent is the lowest possible. vary new kept",
+    );
+    // Struck text within struck text runs to its own end.
+    expect(plainWords("<del>a <del>b</del> c</del>d")).toBe("d");
+    // A script or a style holds text, not tags, nor comments: its own closing tag ends it.
+    expect(plainWords("<script>var a = '<s>'; if (a < b) {}</script>Rent<style>p > a { }</style> shown")).toBe("Rent shown");
+    expect(plainWords("<script>var a = '<!--';</script>Rent <SCRIPT type='x'>a</Script >shown<style>b</style foo>.")).toBe("Rent shown.");
+    // A comment holds no tags; struck text holds comments, scripts and styles, and its own kind's closing tag in
+    // one of them does not end it.
+    expect(plainWords("<!-- <del> -->Rent <!-- <script> -->shown")).toBe("Rent shown");
+    expect(plainWords("<del>a <!-- </del> --> b</del>Rent <s><script>'</s>'</script></s>shown")).toBe("Rent shown");
+    // Struck text of one kind within another's: each ends at its own kind's closing tag, and another kind's with
+    // none of it open ends nothing.
+    expect(plainWords("<del>a <s>b</del> c</s>Rent shown")).toBe("Rent shown");
+    expect(plainWords("<del>a </s> b</script></del>Rent shown")).toBe("Rent shown");
+    // A comment left open within struck text hides the rest.
+    expect(plainWords("Rent <del>a <!-- b</del> shown")).toBe("Rent");
+    // Left open, each hides the rest.
+    expect(plainWords("Rent <del>is not the lowest possible")).toBe("Rent");
+    expect(plainWords("Rent shown<script>var a = 'the lowest possible rent'")).toBe("Rent shown");
+    expect(plainWords("Rent shown<style>p::after { content: 'the lowest possible rent' }")).toBe("Rent shown");
+    // Tags that only start alike are other tags; a closing tag with none open is a tag like any other.
+    expect(plainWords("<span>Rent</span> <strong>is</strong> <sup>1</sup> <small>the</small> <samp>lowest</samp> <sub>possible</sub>")).toBe(
+      "Rent is 1 the lowest possible",
+    );
+    expect(plainWords("</del>Rent</s> shown</script>")).toBe("Rent shown");
+    // Markdown's struck text goes in pairs of marks: a "~~" with none after it strikes nothing.
+    expect(plainWords("Rent is ~~not ~~the lowest possible ~~left")).toBe("Rent is the lowest possible left");
   });
 
   it("reads the first 100,000 characters of a text, and no more", () => {
@@ -83,6 +120,18 @@ describe("plainWords", () => {
           "Plan S has the lowest possible rent. ".repeat(2_600),
       ],
       ["claim words apart", "lowest a b c ".repeat(7_700)],
+      ["claim words apart, with figures and signs", "lowest 1 (2) $3, ".repeat(5_800)],
+      ["comments left open", "<!--".repeat(25_000)],
+      ["comments", "<!-- a -->".repeat(10_000)],
+      ["struck text left open", "<del>".repeat(20_000)],
+      ["struck text in struck text", `${"<s>".repeat(16_000)}${"</s>".repeat(12_000)}`],
+      ["scripts left open", "<script>".repeat(12_000)],
+      ["scripts", "<script>a</script>".repeat(5_500)],
+      ["struck tags begun", "<s".repeat(50_000)],
+      ["struck tags left open", `<s${" ".repeat(998)}`.repeat(100)],
+      ["struck text of two kinds", `${"<s>".repeat(10_000)}${"</del>".repeat(14_000)}`],
+      ["claim words apart, by commas and brackets", "lowest (, ".repeat(10_000)],
+      ["tildes", "~~".repeat(50_000)],
     ] as const) {
       const start = performance.now();
       lowestPossibleSentences([text]);
@@ -175,6 +224,15 @@ describe("lowestPossibleSentences", () => {
       "Rent shown is the cheapest possible.",
       "Rent shown is the LOWEST-POSSIBLE.",
       "Rent shown is the lowestpossible.",
+      // Figures and signs among the words between, set apart by commas, brackets or quotation marks too.
+      "Base Rent shown is the lowest 12-month rent possible.",
+      "Base Rent shown is the lowest rent ($) possible.",
+      "The lowest 12 month rent possible.",
+      "The lowest, and best, rent possible.",
+      "The lowest 1-bedroom rent possible.",
+      "The lowest $1,500.00 rent possible.",
+      'The lowest "base" rent "possible" is shown.',
+      "Rent shown is the lowest, possible.",
     ]) {
       expect(lowestPossibleSentences([sentence]), sentence).toEqual([sentence]);
     }
@@ -187,8 +245,9 @@ describe("lowestPossibleSentences", () => {
       "The best possible price is shown.",
       // "at least" is no claim, though "possible" follows within three words.
       "Give notice of at least sixty days where possible.",
-      // Four words between are too many.
+      // Four words between are too many, figures among them.
       "The lowest rent is shown where possible.",
+      "The lowest 12 month base rent possible.",
       "The lowest rent possibly shown.",
     ]) {
       expect(lowestPossibleSentences([sentence]), sentence).toEqual([]);
@@ -235,6 +294,21 @@ describe("lowestPossibleSentences", () => {
     ]) {
       expect(lowestPossibleSentences([text]), JSON.stringify(text)).toHaveLength(1);
     }
+  });
+
+  it("keeps no claim the page does not show: commented out or struck out", () => {
+    // The sixth check's cases: the claim commented out, the page's own words kept.
+    expect(lowestPossibleSentences([`*Prices include fees. <!-- ${sinclair} --> Lease terms are subject to change.`])).toEqual([]);
+    expect(
+      lowestPossibleSentences([`*Prices include fees.\r\n<!--\r\n${sinclair}\r\n-->\r\nBase Rent shown is the starting rental price.`]),
+    ).toEqual([]);
+    for (const text of [`<del>${sinclair}</del>`, `<s>${sinclair}</s>`, `<strike>${sinclair}</strike>`, `~~${sinclair}~~`, `<script>// ${sinclair}</script>`]) {
+      expect(lowestPossibleSentences([text]), text).toEqual([]);
+    }
+    // Words struck out of it are not read into it.
+    expect(lowestPossibleSentences(["Base Rent shown is <del>not</del> the lowest possible rental price."])).toEqual([
+      "Base Rent shown is the lowest possible rental price.",
+    ]);
   });
 
   it("keeps with a sentence that points back the one before it", () => {

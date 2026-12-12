@@ -296,10 +296,14 @@ seen. Whether a sentence makes the claim, and so whether the flag is set,
 is for the person who records it.
 Each SightMap run reads its feed's small print (the calculator, map and
 pricing disclaimers and any unit disclaimers; not its fees' own notes nor
-its pictures' captions) for every sentence with the claim's words in it:
-"lowest possible", or "least", "minimum" or "cheapest possible", run
-together, hyphenated or with up to three words between ("lowest rent
-possible"), whatever the sentence says of them, a denial included. A
+its pictures' captions), as a page shows it (not its comments, scripts,
+styles or struck-out text; words a style hides are still read), for every
+sentence with the claim's words in it: "lowest possible", or "least",
+"minimum" or "cheapest possible", run together or set apart by spaces,
+hyphens, commas, brackets or quotation marks, with up to three words
+between, figures and signs among them ("lowest rent possible", "lowest
+12-month rent possible"), whatever the sentence says of them, a denial
+included. A
 sentence that points back ("It is the lowest possible.") is kept with the
 one before it. The run records them in its snapshot
 (`observed.lowestPossibleSentences`). Where one recorded is gone or

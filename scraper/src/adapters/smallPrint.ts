@@ -117,8 +117,80 @@ const TAG = /<\/?[a-z][a-z0-9-]{0,30}(?:[\s/][^<>]{0,1000})?>|<!--|-->/gi;
 const LINK = /!?\[([^[\]\n]{0,300})\]\([^()\s]{0,500}\)/g;
 
 /**
- * Small print as plain words, as a page shows them: tags out (an element
- * that starts a new line, as a paragraph or a line break does, a new line),
+ * What hides words on a page, in the order a page reads it: a comment's
+ * "<!--", or the opening or closing tag of a script or a style (whose words
+ * a page does not show) or of struck-out text (del, s, strike).
+ */
+const HIDING = /<!--|<(\/?)(script|style|del|s|strike)(?:[\s/][^<>]{0,1000})?>/gi;
+/** The closing tag of a script and of a style: each holds text, not tags, so its first closing tag ends it. */
+const TEXT_ENDS = new Map([
+  ["script", /<\/script(?:[\s/][^<>]{0,1000})?>/gi],
+  ["style", /<\/style(?:[\s/][^<>]{0,1000})?>/gi],
+]);
+
+/**
+ * A text without what a page does not show, nor what it shows struck out,
+ * each with all it holds: comments, scripts and styles, and del, s and
+ * strike elements. Read once through, in order, as a page reads it: a
+ * comment ends at the first "-->" after its "<!--" (at once, as "<!-->"
+ * does), a script or a style at its first closing tag, and struck text at
+ * the closing tag of its own kind that matches its opening one, struck text
+ * of that kind within it counted in turn; a comment, a script or a style
+ * within struck text is read as one. One left open hides the rest, as it
+ * does on a page; a closing tag with none of its kind open is left, a tag
+ * like any other.
+ */
+function withoutHidden(text: string): string {
+  let out = "";
+  let at = 0; // where the words shown go on from, once no struck text is open
+  const open = new Map<string, number>(); // the struck text open, by kind
+  let struck = 0; // and in all
+  HIDING.lastIndex = 0;
+  for (let m = HIDING.exec(text); m; m = HIDING.exec(text)) {
+    const kind = m[2]?.toLowerCase();
+    if (m[1] === "/") {
+      const n = kind === undefined ? 0 : (open.get(kind) ?? 0);
+      if (n > 0) {
+        open.set(kind!, n - 1);
+        struck -= 1;
+        if (struck === 0) at = HIDING.lastIndex;
+      }
+      continue;
+    }
+    if (struck === 0) out += text.slice(at, m.index);
+    if (kind === "del" || kind === "s" || kind === "strike") {
+      open.set(kind, (open.get(kind) ?? 0) + 1);
+      struck += 1;
+      continue;
+    }
+    let end = -1;
+    if (kind === undefined) {
+      const close = text.indexOf("-->", m.index + 2);
+      if (close >= 0) end = close + 3;
+    } else {
+      const ends = TEXT_ENDS.get(kind)!;
+      ends.lastIndex = HIDING.lastIndex;
+      if (ends.exec(text)) end = ends.lastIndex;
+    }
+    if (end < 0) return out;
+    HIDING.lastIndex = end;
+    if (struck === 0) at = end;
+  }
+  return struck > 0 ? out : out + text.slice(at);
+}
+
+/** A text without what Markdown strikes out ("~~…~~"); a "~~" with none after it is left, its mark taken out later. */
+function withoutStruck(text: string): string {
+  const parts = text.split("~~");
+  return parts.filter((_, i) => i % 2 === 0 || i === parts.length - 1).join("");
+}
+
+/**
+ * Small print as plain words, as a page shows them: comments, scripts,
+ * styles and struck-out text (<del>, <s>, <strike>, Markdown's "~~") out
+ * with what they hold (text a style hides is still read: no style is
+ * applied); other tags out (an element that starts a new line, as a
+ * paragraph or a line break does, a new line),
  * a Markdown link or picture reduced to its words, HTML entities decoded
  * (by number, and by name the Latin-1 signs and letters and the marks and
  * spaces small print uses; any other name left as written), and decoded
@@ -130,9 +202,7 @@ const LINK = /!?\[([^[\]\n]{0,300})\]\([^()\s]{0,500}\)/g;
  * Only the first 100,000 characters of a text are read.
  */
 export function plainWords(text: string): string {
-  return text
-    .slice(0, TEXT_READ_CHARS)
-    .replace(/\r\n?/g, "\n")
+  return withoutStruck(withoutHidden(text.slice(0, TEXT_READ_CHARS).replace(/\r\n?/g, "\n")))
     .replace(BLOCK_TAG, "\n")
     .replace(TAG, " ")
     .replace(LINK, "$1")
@@ -190,11 +260,16 @@ export function sentencesOf(words: string): string[] {
 
 /**
  * The claim's words: "lowest", "least" (not "at least"), "minimum" or
- * "cheapest", then "possible", spaced, hyphenated or run together, or with
- * up to three words between ("lowest rent possible", "lowest monthly rent
- * possible").
+ * "cheapest", then "possible": run together, or set apart by spaces,
+ * hyphens, commas, brackets or quotation marks, with up to three words
+ * between ("lowest rent possible", "lowest monthly rent possible"), figures
+ * and signs among them ("lowest 12-month rent possible", "lowest rent ($)
+ * possible"). A word between and what sets words apart share no character,
+ * so a run of them reads only one way, and no run of text takes long to
+ * read.
  */
-const CLAIM_WORDS = /\b(?:lowest|(?<!\bat\s{1,3})least|minimum|cheapest)(?:[\s-]*|(?:[\s-]+[\p{L}']+){1,3}?[\s-]+)possible\b/iu;
+const CLAIM_WORDS =
+  /\b(?:lowest|(?<!\bat\s{1,3})least|minimum|cheapest)(?:[\s,()[\]"-]*|(?:[\s,()[\]"-]+[\p{L}\p{N}'$%./&+#]+){1,3}?[\s,()[\]"-]+)possible\b/iu;
 /** A sentence that starts by pointing back, as "It is the lowest possible." does: kept with the sentence before it. */
 const POINTS_BACK = /^["'(]*(?:it|this|that|these|those|they|which|such|said)\b/i;
 /** The longest sentence kept, in characters; a longer one is cut at a word, and marked "…". */
@@ -262,8 +337,10 @@ export function sameSentence(a: string, b: string): boolean {
  * The sentences of a site's small print that speak of the lowest possible
  * rent, as plain words: each with the claim's words in it ("lowest
  * possible"; or "least", "minimum" or "cheapest possible"; or up to three
- * words between, as in "lowest rent possible"), whatever it says of them,
- * for a person to read. A sentence that points back ("It is the lowest
+ * words between, figures and signs among them, as in "lowest rent possible"
+ * or "lowest 12-month rent possible"), whatever it says of them, for a
+ * person to read. Only the words a page shows are read (plainWords): not
+ * its comments, scripts or styles, nor its struck-out text. A sentence that points back ("It is the lowest
  * possible.") is kept with the one before it, and one longer than 240
  * characters is cut short. Each is kept once (sameSentence), in the order
  * read, and no more than 20.
