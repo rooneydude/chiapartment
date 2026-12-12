@@ -1764,11 +1764,16 @@ in the browser:
     a module of its own: it reads the small print as plain words,
     sentence by sentence, and takes the claim only where it is said of
     a rent, price or rate and not denied. The warning quotes the
-    sentence it rests on. It is held to 180 sentences.
+    sentence it rests on, where one has the claim's words (not where a
+    site words the claim otherwise). It is held to 180 sentences. The
+    next check found it still misread claims and denials; it now leaves
+    what a sentence means to a person (see the next entry).
   - The caveat now goes with The Sinclair's rent on a Cheapest tile's
     "regular … from" line, and into the title of its lease cell, which
-    said only that the rent shown is for a 12-month lease. Its wording
-    is kept in one place.
+    said only that the rent shown is for a 12-month lease. The titles
+    on such rents share one wording; the lease cell, the card, the row
+    detail, the lease-start note and the phone alert each word it for
+    their place.
   - The halo's outline join merged any two corners under 25 cm apart,
     two of one outline's among them: a narrow neck was cut, and a strip
     narrower than 25 cm lost. Where only a corner of a tower reached a
@@ -1779,15 +1784,17 @@ in the browser:
     join before the hull. No tracked building's halo changed.
   - The floor filter's band. Its heights now come from one helper with
     unit tests. The 3D tests now check that a range past the top floor
-    stops at the roof, that changing the lowest floor alone moves the
-    band, and that Exhibit's base is ringed on floor 2 only when its
-    floor map puts apartments there. A test comment said the picture
-    had no marks (The Leo's two are drawn, muted), and a test gave
-    Exhibit apartments it does not have; both are corrected.
+    draws what one left open does (the helper's unit tests pin that to
+    the roof), that changing the lowest floor alone moves the band, and
+    that Exhibit's base is ringed on floor 2 only when its floor map
+    puts apartments there. A test comment said the picture had no marks
+    (The Leo's two are drawn, muted), and a test gave Exhibit apartments
+    it does not have; both are corrected.
   - Text a floor box cannot read as a number (1e999, or letters in some
-    browsers) filtered nothing, stayed in the box, and left "✕ show
-    everything" hidden; this predates the round. The box is now marked
-    in red, with a title saying it filters nothing, and "show
+    browsers) filtered nothing and stayed in the box; "✕ show
+    everything" did not clear it, and was not offered at all once the
+    other filters were cleared. This predates the round. The box is now
+    marked in red, with a title saying it filters nothing, and "show
     everything" is offered and clears it. Found while testing that: a
     floor clicked twice at once in the 3D view stayed filtered, as the
     second click went by the filter from before the first. It now goes
@@ -1810,11 +1817,102 @@ in the browser:
   caveat's on 12, the join's on 19, and the floor filter's and its
   boxes' on 17. Four breaks of the join still pass: its ground check
   made coarser (a 2 m or 3 m grid, or 1 m or 2 m in from the walls)
-  would only differ on a part about 2.5 m wide, which no tracked
-  building has. Of the floor filter's, one still passes: the 3D view
-  shortening the band by 1.5 m on its own. The browser tests compare
-  pictures with each other, not with heights; the heights are the
-  helper's, and its unit tests catch the same 1.5 m there.
+  would miss lost ground up to about 5 m across, and no tracked
+  building is that narrow anywhere but at a 1.1 m edge on one corner
+  of The Leo. (This said at first that they would only differ on a
+  part about 2.5 m wide. The next round's tests catch all four.) Of
+  the floor filter's, one still passes: the 3D view shortening the
+  band by 1.5 m on its own. The browser tests compare pictures with
+  each other, not with heights; the heights are the helper's, and its
+  unit tests catch the same 1.5 m there.
+
+- **12 Dec 2026 — a fifth check, and what it found, fixed.** Four
+  reviewers each took one part of the round above (the halo; the caveat
+  and the small-print check; the floor filter; the docs), checked it
+  against the code, the data and the captured feeds, and looked for new
+  faults; for each part a second agent tried to refute every finding.
+  Of 26 findings, all low, 25 held. The one refuted said this file's
+  "held to 180 sentences" was loose; it is exact. The commit message
+  behind it (adc9820) is the loose one: of "the independent check's 140
+  sentences" it names, 20 are in no test.
+
+  What changed.
+
+  - The halo. Since the round above, one outline's own corners met only
+    where they touch. A base corner within 25 cm of two tower corners
+    could then be taken to the farther one, and the join parted: in some
+    orders of the corners the ground fell back to the convex hull, and
+    the halo reached up to 13.5 m from the building on one side instead
+    of 5 m. The ground now tries a third join before the hull, at 25 cm
+    with each part's own corners that near taken as one. The band round
+    the ground joined its strips by the same rule, so two corners a few
+    millimetres apart (a chamfer) could leave it in two, or with a
+    sliver of a hole drawn twice; it now takes a strip's own corners
+    under 5 mm apart as one. `buildings.json` now refuses an outline
+    with two corners in a row under 1 cm apart, or a closing point a few
+    millimetres off the first, and names the distance: such a corner
+    threw the floor band and the parapet off by up to a metre, as an
+    exact repeat, refused since the round above, did. In the check's own
+    probes the ground is now never the hull in 400 random cases (13
+    before), the halo reaches at most 5.21 m (13.54 m before), and none
+    of 810 chamfered bands falls back or has a gap (161 and 16 before).
+    No tracked building's halo changed.
+  - The floor tests. The test of a floor clicked twice at once waited
+    between the clicks, so whether it caught the old fault depended on
+    timing; it now double-clicks, and caught it in 4 runs of 4. The
+    base's band is now checked on floor 20 too, where Exhibit's base
+    has no apartments, and the red border of a floor box that is not a
+    number is checked.
+  - The small print. The check of whether a site's small print makes
+    the claim still misread it: as made where "lowest possible" was a
+    goal, a comparison or a question, or was said of parking; denials
+    such as "unable to guarantee" or "by no means" went unseen; and
+    forms such as "lowest pricing possible", a "<" in the text, or an
+    entity encoded twice were missed. It no longer reads meaning. It
+    keeps the sentences that speak of the lowest possible rent, and
+    `buildings.json` records the ones a person last read on the site
+    (`publishes.lowestPossibleSentences`). Where one recorded is gone or
+    another is new, the building's page and the run's summary quote them
+    for a person to judge, so the warning always quotes. The summary
+    escapes Markdown and HTML in a quote (an entity-encoded link or
+    image in the small print became a live one there). Its patterns are
+    bounded: some shapes of feed text took seconds at 100,000 characters
+    or less, and now take under 40 ms. A sentence that points back
+    ("It is the lowest possible.") is quoted with the one before, the
+    Latin-1 names are decoded, and a quote is cut at a space, never
+    inside a character.
+  - The caveat. At a building whose site makes the claim and gives a
+    lease table (none does today), a price from the table was titled as
+    the rent the site calls the lowest possible. Its title now names the
+    advertised rent instead, the lease cell adds the claim only for the
+    advertised length, and in the lease-start table the title is on the
+    rent, not on the cell that also holds the comparison price. Warning
+    and notice banners now wrap a long unbroken run of letters: one in a
+    quoted sentence made a phone's page 516 px wider than the screen.
+  - Docs. The README and the `rentIsLowest` doc now list every place
+    the caveat appears, and plainWords' doc says what it decodes. Five
+    statements in the entry above were corrected: which sentences the
+    warning quoted, where the caveat's wording is kept, what the 3D test
+    checks of a range past the top floor, how the unreadable floor box
+    behaved, and what the coarser ground checks would miss.
+
+  Checked. Typecheck, 697 unit tests, the build and 35 browser tests
+  pass. Each fix's tests were run against copies of its code broken on
+  purpose: the halo's on 27, the floor tests' on 3, the small print's
+  on 47 and the caveat's on 10. All but four failed a test. The four
+  change nothing the tests can see: the band's join at 2 mm instead of
+  5 mm, which no probe told apart; the ground check's grid starting at
+  its box's corner instead of half a metre in, which moves the grid but
+  not what it finds; and two of the small print's patterns put back as
+  they were, which only run slower, still within a second. Limits that
+  stay: a slot exactly as wide as a join's snap (to about 1e-12 m) can
+  still leave a sliver in the band, as before; a base whose neck,
+  narrower than 25 cm, has both corners within 25 cm of one tower
+  corner still falls back to the hull in 4 of 32 orders of the corners
+  (no tracked building has one); a bare web address in a quoted
+  sentence is still made a link in the run's summary by GitHub; and a
+  claim in other words ("lowest available", "starting price") is not
+  read as one, though the sentence it replaced is quoted as gone.
 
 ---
 

@@ -109,7 +109,7 @@ describe("the ground a building's halo rings", () => {
     const ring = joined!;
     const n = ring.length;
     // The garage's corner farthest from the tower, and a wing cut from it: 10 m along the wall before it, 3 m along
-    // the wall after it. A circle 2.5 m across fits in the wing, so the check finds it missing.
+    // the wall after it. The check always finds a wing 2 m wide and 2 m deep, so it finds this one missing.
     const fromTower = (p: Vec2) => Math.min(...tower.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])));
     const at = ring.reduce((best, p, i) => (fromTower(p) > fromTower(ring[best]!) ? i : best), 0);
     const [before, corner, after] = [ring[(at + n - 1) % n]!, ring[at]!, ring[(at + 1) % n]!];
