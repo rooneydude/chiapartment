@@ -2078,6 +2078,105 @@ in the browser:
   its table needs at 641 px (at 667 px too in DejaVu Sans), and which
   elsewhere cost it 20 px of height.
 
+- **12 Dec 2026 — Stead 220 read apartment by apartment.** An
+  independent check of the day's reading against the live sites found
+  Old Town Park I–III and The Leo exact, and Stead 220 wrong in a way the
+  15 Nov audit could not have seen. The site now lists, under each floor
+  plan, the apartments it offers, each with its own floor, rent and
+  move-in day; the tracker still recorded one row per plan, at the plan's
+  “starting from” price. On 12 Dec that was 13 rows for 26 apartments
+  (b3e756a's message says 29: the check's count took in the three
+  “Contact for pricing” plans, which list no apartment). A plan's row
+  stood at its cheapest apartment's rent, so its other apartments were
+  missing, and plan 10's row showed $3,150 available now, while 1210, the
+  apartment at that rent, is free from 30 Dec, and the two free now, 2410
+  and 2710, rent for $3,275 and $3,495. The copies of the site's pages
+  kept from September carry neither the lists of apartments nor the
+  price lists by floor, so both came later.
+
+  What changed.
+
+  - The reader (b3e756a). It follows the site's own scripts, read as
+    text and never run. Each plan's apartments come from the data on the
+    floor-plans page, each apartment's rent from its plan page's price
+    list by floor, else from the plan's “starting from” price, as the
+    site's own table does (apartment 701 today: the list keys its floor
+    as “701”, not 7). “Now”, or a day that has come, is available now; a
+    later day is that day; “Contact for availability” is listed with no
+    day; an apartment the site marks “not listed” is left out, as the
+    site leaves it out. A withheld price stays withheld. A plan page
+    whose price list is empty or missing is not read for rents, since
+    the site then fills its table from built-in placeholder figures. One
+    request for the list, then one per plan with apartments to price, a
+    second apart, at most 40. The reader's id is now
+    `stead220-apartments`.
+  - Two runs read by different readers are not compared (82f2df4).
+    Otherwise the first run read the new way would have counted 23 of
+    the 26 apartments as new and all 10 plan rows as gone (the three
+    penthouses were recorded by number before too); among studios and
+    2-beds, the alert would have announced 10 new apartments, and the
+    brief 10 new and 4 removed. That
+    run's `delta` now starts afresh, the alerts and the brief report no
+    change for it, and the concession check is skipped; the other data
+    checks still compare the two runs.
+  - The price chart marks a change of reader with a dashed line and a
+    note saying how the site was read before and after (c2fc6af). The
+    same rule now marks 3 Aug 2026 on 1225 Old Town's and The Leo's
+    charts, when they were first read apartment by apartment.
+  - The card's sparkline keeps a plan's price for the runs before a
+    change of reader (0348604); `readSince` on the building's JSON names
+    the first run read the way the latest was. Today's sparkline is
+    unchanged for every building.
+  - The Listed column marks with “≥” the days of a unit first seen on
+    that run, or on the tracker's first reading of the building, since
+    it may have been listed for longer (6e4bf07). The cell's title and
+    the row's detail say which. Today that covers every unit of The
+    Sinclair and Exhibit on Superior listed since they were added on
+    11 Dec, and the units of 1225 and The Leo first seen on 3 Aug.
+  - Docs. Stead 220's notes on its page, its row in the README's table,
+    and a README section on a site read another way. The notes no longer
+    say the page is a 1–5 day delayed copy whose rows carry the day the
+    building last edited each price: neither date the site gives dates a
+    change of price (a plan's `updatedAt` moves when any of its fields is
+    edited, and a floor's `effectiveDate` moved on 11 Dec for penthouse
+    2802, whose rent had not changed since August), so no row carries
+    one now. What a visitor sees can still differ from what the tracker
+    reads: as a page loads, the browser asks the site for the same
+    figures again, from `/api/`, which robots.txt asks robots to keep
+    out of, and shows those. On 15 Nov four of the thirteen plan prices
+    in the server's copy differed from what a browser showed; whether
+    they still can is not known.
+
+  Checked. Typecheck, 743 unit tests, the build and 42 browser tests
+  pass. The reader's tests replay the 12 Dec pages and pin all 26
+  apartments, rents and move-in days against an independent reading of
+  the raw pages. A rehearsal in a scratch copy of the data took the
+  replayed reading as the next morning's run: no change reported, no
+  alert, the brief quiet, the chart's note, the sparkline at $2,575;
+  and a made-up run the day after was compared as usual (one apartment
+  new, 1210 gone, 701 down to $2,550, alerted as "1 drop, 1 new"). A
+  browser test opens the building's page on the day of the change and
+  checks the same against a control read one way throughout, which shows
+  "2 new" and "1 removed". Each change's tests were run against copies
+  of its code broken on purpose: 20 breaks, each failed a test.
+
+  Limits that stay. The tracker cannot see what a browser is shown after
+  the page loads. On the day of the change Stead 220 gets no alert and
+  no line in the brief, even for an apartment that is really new or
+  cheaper that day; the table shows it without a NEW badge, and the next
+  run is compared as usual. “≥” says only that a unit was listed at
+  least that long. An apartment's first-seen day starts at the change
+  (a penthouse's does not: each was recorded by number before); the
+  plan rows before it stay in the chart's Floorplans view under their
+  plans' names. Apartment 701 is recorded at its plan's starting
+  price, as the site's own table shows it, while the site's price list
+  keys its floor as “701”. The 3D view's map of the building's stacks
+  has no stack 13, whose plan lists no apartment today; an apartment of
+  it would be placed on the east face, the map's default. More than 40
+  plan pages with apartments to price fail the run, as the page's form
+  would then have changed. The site publishes no square footage and no
+  lease lengths.
+
 ---
 
 # Previous audit — 8 Sep 2026

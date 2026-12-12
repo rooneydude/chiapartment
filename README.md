@@ -97,7 +97,8 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   **prior Chicago calendar day**. Same-day extra refreshes do not reset
   “since yesterday.” The existing Grok bot can keep reading live building
   JSON; `delta` is unchanged in shape (additive `beds` on price changes,
-  plus floorplan identity for Stead stacks).
+  plus floorplan identity for rows without a unit number, as Stead 220's
+  were until it was read apartment by apartment).
 - **Nothing is filtered at scrape time.** Every unit a leasing site lists is
   recorded, at the rent and lease length the site itself advertises — so a
   row can be checked against the website at a glance. No lease-length cap,
@@ -151,9 +152,25 @@ data/skyline.geojson ← OSM footprints+heights via Overpass (rare regeneration)
   if that is impossible — or the site flips between a rent range and a
   single price, which Old Town Park does for some plans within minutes —
   the change is recorded with `notComparable` and never alerted on.
+- **A site read another way.** Each snapshot names the reader that read
+  the site (`source.adapter`). When that changes — Stead 220 went from one
+  row per floor plan to one per apartment — the first run read the new way
+  is not compared with the last run read the old way: its `delta` starts
+  afresh (`from: null`, as on a building's first run), the alerts and the
+  brief report no change for it, and the concession check is skipped
+  (the other data checks still compare the two). The price chart
+  draws a dashed line with a note saying how the site was read before and
+  after; the card's sparkline keeps the plan prices of the runs before
+  (`readSince` on the building's JSON names the first run read the way
+  the latest was); and the Listed column marks with “≥” the days of a unit
+  first seen on that run, as for one first seen on the tracker's first
+  reading of the building, since it may have been listed for longer.
+  1225 Old Town and The Leo carry such a line on 3 Aug 2026, when they
+  were first read apartment by apartment.
 - **Price alerts.** When a refresh finds a like-for-like focus-bed price
-  drop or a new listing (including Stead floorplan/stack identity), the
-  workflow opens a GitHub issue that states the lease term and move-in date.
+  drop or a new listing (a row without a unit number counts by its floor
+  plan's name), the workflow opens a GitHub issue that states the lease
+  term and move-in date.
   Alerts compare the last two **ok** scrapes per building, and only for
   buildings the latest run actually scraped, so neither a failed Leo run nor
   a single-building refresh re-announces old news. A unit that left and
@@ -254,14 +271,15 @@ that takes the call and says nothing.
 
 What each leasing site publishes — and therefore what the tracker can show.
 Verified against the live sites on 15 Nov 2026; The Sinclair and Exhibit on
-Superior, added on 11 Dec 2026, against theirs that day.
+Superior, added on 11 Dec 2026, against theirs that day; Stead 220 again on
+12 Dec 2026, for its apartment-by-apartment reader.
 
 | Building | Adapter | Units | Lease terms | Move-in dates | Notes |
 |---|---|---|---|---|---|
 | 1225 Old Town | `sightmap` | every unit, with sqft | ✅ full table per unit, 2–18 months, for the unit's move-in day | ✅ date per unit; "now" flagged; vacancy date from the marketing page when reachable | Rent is base rent. Required monthly charges on top (a utility bundle, electricity, renter's insurance) are recorded as `monthlyFees` when the feed puts amounts on them ($100–$230 until 16 Nov 2026) and named in `monthlyFeesUnpriced` when it only says "Varies" (since 17 Nov 2026). The marketing page (specials, "vacant since") answers GitHub's runners with HTTP 403 on some days; that is recorded in the snapshot's `gaps` and shown on the page. "18 Months" on the site is the *longest* lease at the cheapest price, not a requirement — often 12 months costs the same. |
 | Old Town Park I–III | `oldtownpark` | every unit; interior + outdoor sqft | ❌ not published — only a rent **range** per unit (cheapest–dearest option). Per-term prices are in the leasing portal behind a bot challenge the tracker does not go around; every row deep-links there. | ✅ "Available" or a date per unit | "Jr. 2 Bed" / "1 Bed + Flex" / "Convertible" kept as `planType`. Penthouse / townhome rows have no published bed count → `alsoListed`. The site alternates between two pricing states for a few plans; the runner takes a second look and the pipeline never treats a range↔single flip as a price move. Rent is base rent: the page's own fee guide adds required monthly charges, recorded since 23 Nov 2026 — a $12 liability waiver as `monthlyFees`, allocated utilities and electricity named in `monthlyFeesUnpriced`. A guide row that names its towers is read on those towers' pages only, and one for a kind of suite is named, not summed; if the guide cannot be read the page says so. A unit the site has not priced yet prints “$-1”; it is listed without a price and said to have none. |
 | The Leo | `leo` | every unit, with sqft | ❌ not published (one "starting at" price, which the site says may already include concessions) | ✅ "Available Now" (+ vacant since) or a date | Read from the page's embedded inventory in one request. A "JR 1 Bedroom" is filed as the site files it (0 bedrooms) under its own name. The site special is recorded as a notice. A page with an empty inventory is an empty building, not an error. When the site's bot protection refuses the request, that is recorded (`blocked`) and left alone — no browser, no retry; the next scheduled run asks again. |
-| Stead 220 | `stead220` | **floorplans/stacks, not units** (penthouse plans are real units); no sqft | ❌ not published | ⚠️ hardly any — an active plan says "Available now" (recorded as available now), now and then a date (kept), and the penthouses "Contact for availability" (nothing recorded) | The page is a **1–5 day delayed copy** of the building's price list; each price carries the day the building last edited it (`sourceUpdatedAt`). "Contact for Pricing" and switched-off plans → `alsoListed` (with the price they last carried). Live and per-floor prices exist only behind `/api/`, which the site's `robots.txt` disallows — the tracker does not fetch it. Real per-unit inventory is in RentCafe behind a bot wall. Whatever the bar across the top of the page says is recorded as a notice (“6 WEEKS FREE on select apartments”, 23 Nov 2026), unless it is only an invitation (“Now leasing in Fulton Market”, 15 Nov), which is logged and left out. |
+| Stead 220 | `stead220` | every apartment the site offers, listed under its floor plan; no sqft | ❌ not published | ✅ per apartment: “now” (also a day that has come), a day, or “Contact for availability” (listed, no day) | Read, as reader `stead220-apartments`, from the data the site's server writes into its floor-plans page (each plan's apartments, with floor, status and move-in day) and into each plan's own page (its price list by floor): One request for the list, then one per plan with apartments to price, a second apart (at most 40). An apartment rents at its floor's price, else at the plan's “starting from” price, as the site's own table does (apartment 701 on 12 Dec 2026; logged when it happens); an apartment the site marks “not listed” is left out, as the site leaves it out. A plan whose price is withheld (“Contact for Pricing”), that is switched off or that lists no apartment → `alsoListed`. As a page loads, a visitor's browser asks the site for the same figures again, from `/api/`, which the site's `robots.txt` disallows — the tracker does not fetch it. On 15 Nov 2026 four of the thirteen plan prices in the server's copy differed from what a browser showed, and a plan a browser showed was missing from it; whether the two still differ cannot be checked without `/api/`. Neither date the site gives dates a change of price (a plan's `updatedAt` moves when any of its fields is edited), so none is recorded; rows read before the change carry that `updatedAt` as `sourceUpdatedAt`. Until then the reader recorded one row per floor plan, at its “starting from” price; the price chart marks the change. Whatever the bar across the top of the page says is recorded as a notice (“6 WEEKS FREE on select apartments”, 23 Nov 2026), unless it is only an invitation (“Now leasing in Fulton Market”, 15 Nov), which is logged and left out. |
 | The Sinclair | `sightmap` | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease: the lease length the feed's flat pricing quotes (the site prints none beside the price). The site calls it the lowest possible rent and says the move-in date and lease length change the cost; it gives prices by lease length and move-in date only in its application portal, so there is no table to show | ✅ date per unit | Read from the SightMap feed behind the building's floor-plans page (bozzuto.com). Rent is base rent. Required monthly charges: the utility bundle, which the feed prices ($120–$220), as `monthlyFees`; electricity billed by a third party and renter's insurance, which it does not, named in `monthlyFeesUnpriced`. |
 | Exhibit on Superior | `sightmap` + the building's Fees page | every unit, with sqft | ⚠️ one price per apartment, for a 12-month lease, the building's standard term; shorter leases are quoted case by case by the leasing office and not published | ✅ date per unit | Rent is base rent. The feed lists no monthly charges, so each run also reads the building's Fees page: a Utility & Service Amenity fee ($95–$195 by floor plan) and Zentro internet ($75–$95, no opt-out) are required, and recorded per floor plan as `monthlyFees` ($170–$290 together). That table is used only when every row adds up; otherwise the apartments stay at base rent and the page says the charges are missing. ComEd electricity and renter's insurance are extra. The building's floor “4M” (apartments 04M01–04M04) is where a fifth floor would be: the table shows it as 4M, and the floor filter and the 3D view count it as floor 5 (`unitMapping.namedFloors`). |
 
