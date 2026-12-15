@@ -4,11 +4,12 @@
   "source": {
     "sightmapId": "12856",
     "geojsonUrl": "https://cdn.sightmap.com/assets/l2/7v/l27vq7zqwox/0f/04/0f049d498cf156046345ecf93699aec5.geojson",
-    "capturedAt": "2026-12-13T21:53:29.158Z"
+    "capturedAt": "2026-12-15T07:46:10.632Z"
   },
   "check": {
     "labels": "zero-padded to 4 digits",
-    "listedOnMap": 16,
+    "undecided": "None of the 2 listed apartments shows how the feed writes 83 of the map's labels, such as “213” (#0213 or #213): they are spelled as the previous map spelled them, zero-padded to 4 digits.",
+    "listedOnMap": 2,
     "listedNotOnMap": []
   },
   "units": {

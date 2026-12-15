@@ -4,11 +4,11 @@
   "source": {
     "sightmapId": "87594",
     "geojsonUrl": "https://cdn.sightmap.com/assets/jl/w0/jlw03719w2y/fc/e9/fce9ad8d3013195248157eba57691583.geojson",
-    "capturedAt": "2026-12-13T21:53:28.863Z"
+    "capturedAt": "2026-12-15T07:46:10.097Z"
   },
   "check": {
     "labels": "as on the map",
-    "listedOnMap": 14,
+    "listedOnMap": 13,
     "listedNotOnMap": []
   },
   "units": {
