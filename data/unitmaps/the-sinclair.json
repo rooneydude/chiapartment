@@ -4,7 +4,7 @@
   "source": {
     "sightmapId": "12856",
     "geojsonUrl": "https://cdn.sightmap.com/assets/l2/7v/l27vq7zqwox/0f/04/0f049d498cf156046345ecf93699aec5.geojson",
-    "capturedAt": "2026-12-16T03:48:37.169Z"
+    "capturedAt": "2026-12-16T15:29:01.879Z"
   },
   "check": {
     "labels": "zero-padded to 4 digits",
