@@ -1,0 +1,4051 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-12-24T18:54:00Z",
+  "buildings": [
+    {
+      "buildingId": "1225-old-town",
+      "status": "ok",
+      "source": {
+        "adapter": "sightmap",
+        "fetchedUrl": "https://sightmap.com/app/api/v1/60p7xoklv7n/sightmaps/87594",
+        "requests": 17
+      },
+      "units": [
+        {
+          "unitNumber": "0406",
+          "floorplanName": "bhra3.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 703,
+          "price": 3081,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 3997
+            },
+            {
+              "months": 3,
+              "price": 3631
+            },
+            {
+              "months": 4,
+              "price": 3447
+            },
+            {
+              "months": 5,
+              "price": 4754
+            },
+            {
+              "months": 6,
+              "price": 3264
+            },
+            {
+              "months": 7,
+              "price": 4283
+            },
+            {
+              "months": 8,
+              "price": 4714
+            },
+            {
+              "months": 9,
+              "price": 3142
+            },
+            {
+              "months": 10,
+              "price": 3118
+            },
+            {
+              "months": 11,
+              "price": 3098
+            },
+            {
+              "months": 12,
+              "price": 3081
+            },
+            {
+              "months": 13,
+              "price": 3081
+            },
+            {
+              "months": 14,
+              "price": 3081
+            },
+            {
+              "months": 15,
+              "price": 3081
+            },
+            {
+              "months": 16,
+              "price": 3081
+            }
+          ],
+          "availableDate": "2027-03-02",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-03-02&UnitId=56&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0417",
+          "floorplanName": "bhre8.1 Convertible",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": 1,
+          "sqft": 595,
+          "price": 2779,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 3524
+            },
+            {
+              "months": 3,
+              "price": 3240
+            },
+            {
+              "months": 4,
+              "price": 3098
+            },
+            {
+              "months": 5,
+              "price": 3013
+            },
+            {
+              "months": 6,
+              "price": 4035
+            },
+            {
+              "months": 7,
+              "price": 2915
+            },
+            {
+              "months": 8,
+              "price": 3741
+            },
+            {
+              "months": 9,
+              "price": 4112
+            },
+            {
+              "months": 10,
+              "price": 2842
+            },
+            {
+              "months": 11,
+              "price": 2827
+            },
+            {
+              "months": 12,
+              "price": 2814
+            },
+            {
+              "months": 13,
+              "price": 2803
+            },
+            {
+              "months": 14,
+              "price": 2794
+            },
+            {
+              "months": 15,
+              "price": 2786
+            },
+            {
+              "months": 16,
+              "price": 2779
+            }
+          ],
+          "availableDate": "2027-02-23",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-02-23&UnitId=243&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0509",
+          "floorplanName": "bhra14.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 941,
+          "price": 3630,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 11288
+            },
+            {
+              "months": 3,
+              "price": 4349
+            },
+            {
+              "months": 4,
+              "price": 3994
+            },
+            {
+              "months": 5,
+              "price": 3885
+            },
+            {
+              "months": 6,
+              "price": 3812
+            },
+            {
+              "months": 7,
+              "price": 3760
+            },
+            {
+              "months": 8,
+              "price": 4810
+            },
+            {
+              "months": 9,
+              "price": 3691
+            },
+            {
+              "months": 10,
+              "price": 4589
+            },
+            {
+              "months": 11,
+              "price": 5036
+            },
+            {
+              "months": 12,
+              "price": 3630
+            },
+            {
+              "months": 13,
+              "price": 3669
+            },
+            {
+              "months": 14,
+              "price": 3630
+            },
+            {
+              "months": 15,
+              "price": 3664
+            },
+            {
+              "months": 16,
+              "price": 3630
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-10-08",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=43&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0511",
+          "floorplanName": "bhre5.1 Convertible",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": 1,
+          "sqft": 573,
+          "price": 2799,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 3544
+            },
+            {
+              "months": 3,
+              "price": 3260
+            },
+            {
+              "months": 4,
+              "price": 3118
+            },
+            {
+              "months": 5,
+              "price": 4337
+            },
+            {
+              "months": 6,
+              "price": 2976
+            },
+            {
+              "months": 7,
+              "price": 3920
+            },
+            {
+              "months": 8,
+              "price": 4322
+            },
+            {
+              "months": 9,
+              "price": 2881
+            },
+            {
+              "months": 10,
+              "price": 2862
+            },
+            {
+              "months": 11,
+              "price": 2847
+            },
+            {
+              "months": 12,
+              "price": 2834
+            },
+            {
+              "months": 13,
+              "price": 2823
+            },
+            {
+              "months": 14,
+              "price": 2814
+            },
+            {
+              "months": 15,
+              "price": 2806
+            },
+            {
+              "months": 16,
+              "price": 2799
+            }
+          ],
+          "availableDate": "2027-03-08",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-03-08&UnitId=223&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0622",
+          "floorplanName": "bhra11.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 858,
+          "price": 3518,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 4428
+            },
+            {
+              "months": 3,
+              "price": 4064
+            },
+            {
+              "months": 4,
+              "price": 3882
+            },
+            {
+              "months": 5,
+              "price": 3773
+            },
+            {
+              "months": 6,
+              "price": 5049
+            },
+            {
+              "months": 7,
+              "price": 3648
+            },
+            {
+              "months": 8,
+              "price": 4679
+            },
+            {
+              "months": 9,
+              "price": 5143
+            },
+            {
+              "months": 10,
+              "price": 3554
+            },
+            {
+              "months": 11,
+              "price": 3535
+            },
+            {
+              "months": 12,
+              "price": 3518
+            },
+            {
+              "months": 13,
+              "price": 3518
+            },
+            {
+              "months": 14,
+              "price": 3518
+            },
+            {
+              "months": 15,
+              "price": 3518
+            },
+            {
+              "months": 16,
+              "price": 3518
+            }
+          ],
+          "availableDate": "2027-02-22",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-02-22&UnitId=23&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0701",
+          "floorplanName": "bhrb4.2 2 BR, 2 BTH",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 1166,
+          "price": 4851,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 6239
+            },
+            {
+              "months": 3,
+              "price": 11173
+            },
+            {
+              "months": 4,
+              "price": 5446
+            },
+            {
+              "months": 5,
+              "price": 5287
+            },
+            {
+              "months": 6,
+              "price": 5181
+            },
+            {
+              "months": 7,
+              "price": 6885
+            },
+            {
+              "months": 8,
+              "price": 6463
+            },
+            {
+              "months": 9,
+              "price": 6098
+            },
+            {
+              "months": 10,
+              "price": 5986
+            },
+            {
+              "months": 11,
+              "price": 4941
+            },
+            {
+              "months": 12,
+              "price": 7553
+            },
+            {
+              "months": 13,
+              "price": 4897
+            },
+            {
+              "months": 14,
+              "price": 4879
+            },
+            {
+              "months": 15,
+              "price": 5804
+            },
+            {
+              "months": 16,
+              "price": 4851
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-11-22",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=142&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0704",
+          "floorplanName": "bhrb3.2 2 BR, 2 BTH",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 1134,
+          "price": 4781,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 14247
+            },
+            {
+              "months": 3,
+              "price": 5640
+            },
+            {
+              "months": 4,
+              "price": 5376
+            },
+            {
+              "months": 5,
+              "price": 5217
+            },
+            {
+              "months": 6,
+              "price": 7158
+            },
+            {
+              "months": 7,
+              "price": 6629
+            },
+            {
+              "months": 8,
+              "price": 6191
+            },
+            {
+              "months": 9,
+              "price": 6048
+            },
+            {
+              "months": 10,
+              "price": 4997
+            },
+            {
+              "months": 11,
+              "price": 7911
+            },
+            {
+              "months": 12,
+              "price": 4941
+            },
+            {
+              "months": 13,
+              "price": 4827
+            },
+            {
+              "months": 14,
+              "price": 5801
+            },
+            {
+              "months": 15,
+              "price": 4794
+            },
+            {
+              "months": 16,
+              "price": 4781
+            }
+          ],
+          "availableDate": "2027-01-19",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-01-19&UnitId=130&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0705",
+          "floorplanName": "bhra7.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 787,
+          "price": 3315,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 10354
+            },
+            {
+              "months": 3,
+              "price": 4099
+            },
+            {
+              "months": 4,
+              "price": 3757
+            },
+            {
+              "months": 5,
+              "price": 3641
+            },
+            {
+              "months": 6,
+              "price": 3561
+            },
+            {
+              "months": 7,
+              "price": 3503
+            },
+            {
+              "months": 8,
+              "price": 4439
+            },
+            {
+              "months": 9,
+              "price": 3420
+            },
+            {
+              "months": 10,
+              "price": 4220
+            },
+            {
+              "months": 11,
+              "price": 4616
+            },
+            {
+              "months": 12,
+              "price": 3340
+            },
+            {
+              "months": 13,
+              "price": 3369
+            },
+            {
+              "months": 14,
+              "price": 3327
+            },
+            {
+              "months": 15,
+              "price": 3351
+            },
+            {
+              "months": 16,
+              "price": 3315
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-11-22",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=89&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0718",
+          "floorplanName": "bhra12.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 864,
+          "price": 3553,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 10740
+            },
+            {
+              "months": 3,
+              "price": 4257
+            },
+            {
+              "months": 4,
+              "price": 3917
+            },
+            {
+              "months": 5,
+              "price": 3808
+            },
+            {
+              "months": 6,
+              "price": 3735
+            },
+            {
+              "months": 7,
+              "price": 3683
+            },
+            {
+              "months": 8,
+              "price": 4665
+            },
+            {
+              "months": 9,
+              "price": 3614
+            },
+            {
+              "months": 10,
+              "price": 4454
+            },
+            {
+              "months": 11,
+              "price": 4873
+            },
+            {
+              "months": 12,
+              "price": 3553
+            },
+            {
+              "months": 13,
+              "price": 3589
+            },
+            {
+              "months": 14,
+              "price": 3553
+            },
+            {
+              "months": 15,
+              "price": 3585
+            },
+            {
+              "months": 16,
+              "price": 3553
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-12-12",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=30&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0725",
+          "floorplanName": "bhra6.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 786,
+          "price": 3361,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 4557
+            },
+            {
+              "months": 3,
+              "price": 3911
+            },
+            {
+              "months": 4,
+              "price": 3727
+            },
+            {
+              "months": 5,
+              "price": 3617
+            },
+            {
+              "months": 6,
+              "price": 3544
+            },
+            {
+              "months": 7,
+              "price": 4596
+            },
+            {
+              "months": 8,
+              "price": 3453
+            },
+            {
+              "months": 9,
+              "price": 4331
+            },
+            {
+              "months": 10,
+              "price": 4765
+            },
+            {
+              "months": 11,
+              "price": 3388
+            },
+            {
+              "months": 12,
+              "price": 3408
+            },
+            {
+              "months": 13,
+              "price": 3361
+            },
+            {
+              "months": 14,
+              "price": 3401
+            },
+            {
+              "months": 15,
+              "price": 3361
+            },
+            {
+              "months": 16,
+              "price": 3361
+            }
+          ],
+          "availableDate": "2027-01-17",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-01-17&UnitId=76&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0812",
+          "floorplanName": "bhre3.1 Studio",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 543,
+          "price": 2298,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 3085
+            },
+            {
+              "months": 3,
+              "price": 6938
+            },
+            {
+              "months": 4,
+              "price": 5885
+            },
+            {
+              "months": 5,
+              "price": 2532
+            },
+            {
+              "months": 6,
+              "price": 3545
+            },
+            {
+              "months": 7,
+              "price": 3629
+            },
+            {
+              "months": 8,
+              "price": 2405
+            },
+            {
+              "months": 9,
+              "price": 2381
+            },
+            {
+              "months": 10,
+              "price": 5787
+            },
+            {
+              "months": 11,
+              "price": 3925
+            },
+            {
+              "months": 12,
+              "price": 2334
+            },
+            {
+              "months": 13,
+              "price": 2323
+            },
+            {
+              "months": 14,
+              "price": 3015
+            },
+            {
+              "months": 15,
+              "price": 2305
+            },
+            {
+              "months": 16,
+              "price": 2298
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-10-08",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=208&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "0918",
+          "floorplanName": "bhra12.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 864,
+          "price": 3448,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 10714
+            },
+            {
+              "months": 3,
+              "price": 4154
+            },
+            {
+              "months": 4,
+              "price": 3812
+            },
+            {
+              "months": 5,
+              "price": 3703
+            },
+            {
+              "months": 6,
+              "price": 3630
+            },
+            {
+              "months": 7,
+              "price": 3578
+            },
+            {
+              "months": 8,
+              "price": 4573
+            },
+            {
+              "months": 9,
+              "price": 3509
+            },
+            {
+              "months": 10,
+              "price": 4360
+            },
+            {
+              "months": 11,
+              "price": 4784
+            },
+            {
+              "months": 12,
+              "price": 3448
+            },
+            {
+              "months": 13,
+              "price": 3485
+            },
+            {
+              "months": 14,
+              "price": 3448
+            },
+            {
+              "months": 15,
+              "price": 3480
+            },
+            {
+              "months": 16,
+              "price": 3448
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-09-09",
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2026-12-24&UnitId=32&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "1022",
+          "floorplanName": "bhra11.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 858,
+          "price": 3603,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 10878
+            },
+            {
+              "months": 3,
+              "price": 4149
+            },
+            {
+              "months": 4,
+              "price": 3967
+            },
+            {
+              "months": 5,
+              "price": 3858
+            },
+            {
+              "months": 6,
+              "price": 3785
+            },
+            {
+              "months": 7,
+              "price": 4917
+            },
+            {
+              "months": 8,
+              "price": 4730
+            },
+            {
+              "months": 9,
+              "price": 4638
+            },
+            {
+              "months": 10,
+              "price": 4516
+            },
+            {
+              "months": 11,
+              "price": 4930
+            },
+            {
+              "months": 12,
+              "price": 3603
+            },
+            {
+              "months": 13,
+              "price": 3603
+            },
+            {
+              "months": 14,
+              "price": 3603
+            },
+            {
+              "months": 15,
+              "price": 3603
+            },
+            {
+              "months": 16,
+              "price": 3603
+            }
+          ],
+          "availableDate": "2027-01-01",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-01-01&UnitId=27&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "1505",
+          "floorplanName": "bhra7.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 787,
+          "price": 3481,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 4397
+            },
+            {
+              "months": 3,
+              "price": 4031
+            },
+            {
+              "months": 4,
+              "price": 3847
+            },
+            {
+              "months": 5,
+              "price": 3737
+            },
+            {
+              "months": 6,
+              "price": 3664
+            },
+            {
+              "months": 7,
+              "price": 4756
+            },
+            {
+              "months": 8,
+              "price": 3573
+            },
+            {
+              "months": 9,
+              "price": 4483
+            },
+            {
+              "months": 10,
+              "price": 4910
+            },
+            {
+              "months": 11,
+              "price": 3498
+            },
+            {
+              "months": 12,
+              "price": 3481
+            },
+            {
+              "months": 13,
+              "price": 3481
+            },
+            {
+              "months": 14,
+              "price": 3481
+            },
+            {
+              "months": 15,
+              "price": 3481
+            },
+            {
+              "months": 16,
+              "price": 3481
+            }
+          ],
+          "availableDate": "2027-01-04",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-01-04&UnitId=96&LeaseTerm=16"
+        },
+        {
+          "unitNumber": "1608",
+          "floorplanName": "bhra6.1 1 BR, 1 BTH",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 786,
+          "price": 3461,
+          "monthlyFeesUnpriced": [
+            "Utility - Electric - Third Party: Usage-Based (Utilities)",
+            "Utility Billing Bundle: Varies",
+            "Renters Liability Insurance - Third Party: Varies"
+          ],
+          "leaseTermMonths": 16,
+          "leaseTerms": [
+            {
+              "months": 2,
+              "price": 4377
+            },
+            {
+              "months": 3,
+              "price": 4011
+            },
+            {
+              "months": 4,
+              "price": 3827
+            },
+            {
+              "months": 5,
+              "price": 3717
+            },
+            {
+              "months": 6,
+              "price": 4971
+            },
+            {
+              "months": 7,
+              "price": 3592
+            },
+            {
+              "months": 8,
+              "price": 4606
+            },
+            {
+              "months": 9,
+              "price": 5060
+            },
+            {
+              "months": 10,
+              "price": 3498
+            },
+            {
+              "months": 11,
+              "price": 3478
+            },
+            {
+              "months": 12,
+              "price": 3461
+            },
+            {
+              "months": 13,
+              "price": 3461
+            },
+            {
+              "months": 14,
+              "price": 3461
+            },
+            {
+              "months": 15,
+              "price": 3461
+            },
+            {
+              "months": 16,
+              "price": 3461
+            }
+          ],
+          "availableDate": "2027-02-16",
+          "availableNow": false,
+          "url": "https://oll-leasing.loftliving.com/oll/?siteId=4401400&MoveInDate=2027-02-16&UnitId=84&LeaseTerm=16"
+        }
+      ],
+      "alsoListed": [],
+      "notices": [
+        "Tour Today, Move Later! Exclusive 2-Week Look & Lease Hold on Select Units!"
+      ],
+      "observed": {
+        "lowestPossibleSentences": []
+      }
+    },
+    {
+      "buildingId": "old-town-park-1",
+      "status": "ok",
+      "source": {
+        "adapter": "oldtownpark",
+        "fetchedUrl": "https://oldtownpark.com/availability-tower-1",
+        "requests": 1
+      },
+      "units": [
+        {
+          "unitNumber": "2413",
+          "floorplanName": "S2",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 565,
+          "price": 2825,
+          "priceMax": 2981,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-01-17",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139574&UnitID=35648582&header=1"
+        },
+        {
+          "unitNumber": "0911",
+          "floorplanName": "A1",
+          "beds": 1,
+          "baths": null,
+          "sqft": 680,
+          "price": 3183,
+          "priceMax": 3337,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-01-18",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139576&UnitID=35648415&header=1"
+        },
+        {
+          "unitNumber": "2111",
+          "floorplanName": "A1",
+          "beds": 1,
+          "baths": null,
+          "sqft": 680,
+          "price": 3265,
+          "priceMax": 3414,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139576&UnitID=35648535&header=1"
+        },
+        {
+          "unitNumber": "1004",
+          "floorplanName": "A2",
+          "beds": 1,
+          "baths": null,
+          "sqft": 690,
+          "outdoorSqft": 69,
+          "price": 3229,
+          "priceMax": 3376,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139577&UnitID=35648423&header=1"
+        },
+        {
+          "unitNumber": "0302",
+          "floorplanName": "A3",
+          "beds": 1,
+          "baths": null,
+          "sqft": 740,
+          "outdoorSqft": 65,
+          "price": 3464,
+          "priceMax": 3613,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-01-10",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139578&UnitID=35648311&header=1"
+        },
+        {
+          "unitNumber": "1906",
+          "floorplanName": "A3A",
+          "beds": 1,
+          "baths": null,
+          "sqft": 705,
+          "outdoorSqft": 65,
+          "price": 3429,
+          "priceMax": 3585,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139579&UnitID=35648500&header=1"
+        },
+        {
+          "unitNumber": "2306",
+          "floorplanName": "A3A",
+          "beds": 1,
+          "baths": null,
+          "sqft": 705,
+          "outdoorSqft": 65,
+          "price": 3345,
+          "priceMax": 3497,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139579&UnitID=35648560&header=1"
+        },
+        {
+          "unitNumber": "1605",
+          "floorplanName": "A4",
+          "beds": 1,
+          "baths": null,
+          "sqft": 710,
+          "price": 3244,
+          "priceMax": 3398,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-05",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139580&UnitID=35648454&header=1"
+        },
+        {
+          "unitNumber": "0622",
+          "floorplanName": "B1",
+          "beds": 2,
+          "baths": null,
+          "sqft": 930,
+          "outdoorSqft": 66,
+          "price": 3998,
+          "priceMax": 4201,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139583&UnitID=35648382&header=1"
+        },
+        {
+          "unitNumber": "2008",
+          "floorplanName": "B2",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1080,
+          "outdoorSqft": 114,
+          "price": 5226,
+          "priceMax": 5448,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-08",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139584&UnitID=35648517&header=1"
+        },
+        {
+          "unitNumber": "2108",
+          "floorplanName": "B2",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1080,
+          "outdoorSqft": 114,
+          "price": 5231,
+          "priceMax": 5453,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-20",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139584&UnitID=35648532&header=1"
+        },
+        {
+          "unitNumber": "2508",
+          "floorplanName": "B2",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1080,
+          "outdoorSqft": 114,
+          "price": 5366,
+          "priceMax": 5595,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-08",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139584&UnitID=35648592&header=1"
+        },
+        {
+          "unitNumber": "0708",
+          "floorplanName": "B3",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1085,
+          "outdoorSqft": 57,
+          "price": 4650,
+          "priceMax": 4886,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3139585&UnitID=35648390&header=1"
+        },
+        {
+          "unitNumber": "0619",
+          "floorplanName": "S3A-2",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 565,
+          "price": 2599,
+          "priceMax": 2726,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=5355927&UnitID=35648379&header=1"
+        }
+      ],
+      "alsoListed": [],
+      "notices": [
+        "Holiday Special — Receive up to a $500 Rent Credit on Select Homes! — Call our leasing team to learn more."
+      ]
+    },
+    {
+      "buildingId": "old-town-park-2",
+      "status": "ok",
+      "source": {
+        "adapter": "oldtownpark",
+        "fetchedUrl": "https://oldtownpark.com/availability-tower-2",
+        "requests": 1
+      },
+      "units": [
+        {
+          "unitNumber": "1712",
+          "floorplanName": "S1-1",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 510,
+          "outdoorSqft": 93,
+          "price": 2565,
+          "priceMax": 2717,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-08",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158320&UnitID=16936335&header=1"
+        },
+        {
+          "unitNumber": "3712",
+          "floorplanName": "S1-1",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 510,
+          "outdoorSqft": 93,
+          "price": 2876,
+          "priceMax": 3017,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158320&UnitID=16936320&header=1"
+        },
+        {
+          "unitNumber": "3209",
+          "floorplanName": "A1-1",
+          "beds": 1,
+          "baths": null,
+          "sqft": 615,
+          "outdoorSqft": 54,
+          "price": 3459,
+          "priceMax": 3652,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-15",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158326&UnitID=16936032&header=1"
+        },
+        {
+          "unitNumber": "1510",
+          "floorplanName": "A1M",
+          "beds": 1,
+          "baths": null,
+          "sqft": 650,
+          "outdoorSqft": 54,
+          "price": 3336,
+          "priceMax": 3488,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158327&UnitID=16936073&header=1"
+        },
+        {
+          "unitNumber": "2506",
+          "floorplanName": "A2-1",
+          "beds": 1,
+          "baths": null,
+          "sqft": 650,
+          "outdoorSqft": 46,
+          "price": 3570,
+          "priceMax": 3721,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-18",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158338&UnitID=16936099&header=1"
+        },
+        {
+          "unitNumber": "0903",
+          "floorplanName": "A3-1",
+          "beds": 1,
+          "planType": "1 Bed + Flex",
+          "baths": null,
+          "sqft": 750,
+          "outdoorSqft": 51,
+          "price": 3660,
+          "priceMax": 3852,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-16",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158341&UnitID=16936146&header=1"
+        },
+        {
+          "unitNumber": "2403",
+          "floorplanName": "A3-1",
+          "beds": 1,
+          "planType": "1 Bed + Flex",
+          "baths": null,
+          "sqft": 750,
+          "outdoorSqft": 51,
+          "price": 3820,
+          "priceMax": 3995,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-01-04",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158341&UnitID=16936168&header=1"
+        },
+        {
+          "unitNumber": "3303",
+          "floorplanName": "A3-1",
+          "beds": 1,
+          "planType": "1 Bed + Flex",
+          "baths": null,
+          "sqft": 750,
+          "outdoorSqft": 51,
+          "price": 3940,
+          "priceMax": 4147,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-08",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158341&UnitID=16936153&header=1"
+        },
+        {
+          "unitNumber": "3603",
+          "floorplanName": "A3-1",
+          "beds": 1,
+          "planType": "1 Bed + Flex",
+          "baths": null,
+          "sqft": 750,
+          "outdoorSqft": 51,
+          "price": 4005,
+          "priceMax": 4188,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-26",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158341&UnitID=16936156&header=1"
+        },
+        {
+          "unitNumber": "2608",
+          "floorplanName": "B2-1",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1055,
+          "outdoorSqft": 61,
+          "price": 5371,
+          "priceMax": 5616,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-01",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158346&UnitID=16936259&header=1"
+        },
+        {
+          "unitNumber": "1811",
+          "floorplanName": "C1-1",
+          "beds": 3,
+          "baths": null,
+          "sqft": 1235,
+          "outdoorSqft": 54,
+          "price": 6646,
+          "priceMax": 6948,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-24",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158347&UnitID=16936302&header=1"
+        },
+        {
+          "unitNumber": "3111",
+          "floorplanName": "C1-1",
+          "beds": 3,
+          "baths": null,
+          "sqft": 1235,
+          "outdoorSqft": 54,
+          "price": 6804,
+          "priceMax": 7095,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-05",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158347&UnitID=16936291&header=1"
+        },
+        {
+          "unitNumber": "3611",
+          "floorplanName": "C1-1",
+          "beds": 3,
+          "baths": null,
+          "sqft": 1235,
+          "outdoorSqft": 54,
+          "price": 6889,
+          "priceMax": 7184,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-02-05",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3158347&UnitID=16936284&header=1"
+        }
+      ],
+      "alsoListed": [],
+      "notices": [
+        "Holiday Special — Receive up to a $500 Rent Credit on Select Homes! — Call our leasing team to learn more."
+      ]
+    },
+    {
+      "buildingId": "old-town-park-3",
+      "status": "ok",
+      "source": {
+        "adapter": "oldtownpark",
+        "fetchedUrl": "https://oldtownpark.com/availability-tower-3",
+        "requests": 1
+      },
+      "units": [
+        {
+          "unitNumber": "3202",
+          "floorplanName": "S1-2",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 505,
+          "price": 2618,
+          "priceMax": 2744,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-07",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573181&UnitID=28539035&header=1"
+        },
+        {
+          "unitNumber": "3803",
+          "floorplanName": "S2-2",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 505,
+          "price": 2837,
+          "priceMax": 2976,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573186&UnitID=28539119&header=1"
+        },
+        {
+          "unitNumber": "3605",
+          "floorplanName": "S3-1",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 505,
+          "price": 2527,
+          "priceMax": 2650,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573188&UnitID=28539094&header=1"
+        },
+        {
+          "unitNumber": "3904",
+          "floorplanName": "S4",
+          "beds": 0,
+          "planType": "Convertible",
+          "baths": null,
+          "sqft": 505,
+          "price": 2791,
+          "priceMax": 2927,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573193&UnitID=28539133&header=1"
+        },
+        {
+          "unitNumber": "3507",
+          "floorplanName": "A",
+          "beds": 1,
+          "baths": null,
+          "sqft": 568,
+          "outdoorSqft": 160,
+          "price": 3317,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-01-06",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573200&UnitID=28539082&header=1"
+        },
+        {
+          "unitNumber": "2406",
+          "floorplanName": "A2-2",
+          "beds": 1,
+          "baths": null,
+          "sqft": 641,
+          "outdoorSqft": 100,
+          "price": 3356,
+          "priceMax": 3508,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573204&UnitID=28538939&header=1"
+        },
+        {
+          "unitNumber": "2606",
+          "floorplanName": "A2-2",
+          "beds": 1,
+          "baths": null,
+          "sqft": 641,
+          "outdoorSqft": 100,
+          "price": 3356,
+          "priceMax": 3508,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573204&UnitID=28538964&header=1"
+        },
+        {
+          "unitNumber": "2513",
+          "floorplanName": "A3-2",
+          "beds": 1,
+          "baths": null,
+          "sqft": 642,
+          "outdoorSqft": 144,
+          "price": 3471,
+          "priceMax": 3629,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573206&UnitID=28538960&header=1"
+        },
+        {
+          "unitNumber": "3613",
+          "floorplanName": "A3-2",
+          "beds": 1,
+          "baths": null,
+          "sqft": 642,
+          "outdoorSqft": 144,
+          "price": 3372,
+          "priceMax": 3525,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573206&UnitID=28539102&header=1"
+        },
+        {
+          "unitNumber": "1110",
+          "floorplanName": "B",
+          "beds": 2,
+          "planType": "Jr. 2 Bed",
+          "baths": null,
+          "sqft": 858,
+          "outdoorSqft": 57,
+          "price": 4010,
+          "priceMax": 4180,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-03-07",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573208&UnitID=28538761&header=1"
+        },
+        {
+          "unitNumber": "2410",
+          "floorplanName": "B",
+          "beds": 2,
+          "planType": "Jr. 2 Bed",
+          "baths": null,
+          "sqft": 858,
+          "outdoorSqft": 57,
+          "price": 4191,
+          "priceMax": 4382,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573208&UnitID=28538943&header=1"
+        },
+        {
+          "unitNumber": "0808",
+          "floorplanName": "C",
+          "beds": 2,
+          "baths": null,
+          "sqft": 867,
+          "outdoorSqft": 194,
+          "price": 4543,
+          "priceMax": 4774,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573211&UnitID=28538717&header=1"
+        },
+        {
+          "unitNumber": "2108",
+          "floorplanName": "C",
+          "beds": 2,
+          "baths": null,
+          "sqft": 867,
+          "outdoorSqft": 194,
+          "price": 4648,
+          "priceMax": 4884,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573211&UnitID=28538899&header=1"
+        },
+        {
+          "unitNumber": "2408",
+          "floorplanName": "C",
+          "beds": 2,
+          "baths": null,
+          "sqft": 867,
+          "outdoorSqft": 194,
+          "price": 4718,
+          "priceMax": 4958,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573211&UnitID=28538941&header=1"
+        },
+        {
+          "unitNumber": "0701",
+          "floorplanName": "C1-2",
+          "beds": 2,
+          "baths": null,
+          "sqft": 976,
+          "outdoorSqft": 94,
+          "price": 4906,
+          "priceMax": 5155,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573213&UnitID=28538696&header=1"
+        },
+        {
+          "unitNumber": "0901",
+          "floorplanName": "C1-2",
+          "beds": 2,
+          "baths": null,
+          "sqft": 976,
+          "outdoorSqft": 94,
+          "price": 4768,
+          "priceMax": 5010,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573213&UnitID=28538724&header=1"
+        },
+        {
+          "unitNumber": "3214",
+          "floorplanName": "C3-1",
+          "beds": 2,
+          "baths": null,
+          "sqft": 1107,
+          "outdoorSqft": 162,
+          "price": 5396,
+          "priceMax": 5625,
+          "monthlyFees": {
+            "min": 14,
+            "max": 14
+          },
+          "monthlyFeesUnpriced": [
+            "Utility – Water / Sewer / Trash / Gas (RUBS): Allocated (Utilities)",
+            "Electricity – ComEd: Billed Directly by ComEd"
+          ],
+          "availableDate": "2027-06-14",
+          "availableNow": false,
+          "url": "https://oldtownpark.securecafe.com/onlineleasing/old-town-park/oleapplication.aspx?stepname=RentalOptions&myOlePropertyId=1093761&FloorPlanID=3573222&UnitID=28539047&header=1"
+        }
+      ],
+      "alsoListed": [
+        {
+          "unitNumber": "4003",
+          "floorplanName": "PH3-1",
+          "beds": null,
+          "sqft": 2039,
+          "outdoorSqft": 1400,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "note": "Penthouse — Contact for Pricing",
+          "url": "https://oldtownpark.com/availability-tower-3"
+        }
+      ],
+      "notices": [
+        "Holiday Special — Receive up to a $500 Rent Credit on Select Homes! — Call our leasing team to learn more."
+      ]
+    },
+    {
+      "buildingId": "the-leo",
+      "status": "ok",
+      "source": {
+        "adapter": "leo",
+        "fetchedUrl": "https://leochicago.com/floorplans/",
+        "requests": 1
+      },
+      "units": [
+        {
+          "unitNumber": "602",
+          "floorplanName": "Jr 1 Bedroom",
+          "beds": 0,
+          "planType": "Jr 1 Bedroom",
+          "baths": 1,
+          "sqft": 508,
+          "price": 2690,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "vacantSince": "2026-11-10",
+          "url": "https://leochicago.com/floorplans/unit-65693080ad3a2ae53adc5aa46c23d990/"
+        },
+        {
+          "unitNumber": "2009",
+          "floorplanName": "Studio",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 476,
+          "price": 2555,
+          "availableDate": "2027-02-14",
+          "availableNow": false,
+          "url": "https://leochicago.com/floorplans/unit-2ec9a518c56759ce78ebc25b594b9698/"
+        },
+        {
+          "unitNumber": "1810",
+          "floorplanName": "1 Bedroom + Den",
+          "beds": 1,
+          "planType": "1 Bedroom + Den",
+          "baths": 1.5,
+          "sqft": 971,
+          "price": 4233,
+          "availableDate": "2027-03-07",
+          "availableNow": false,
+          "url": "https://leochicago.com/floorplans/unit-f2c0fc8bf59e926ae9d1923724690a89/"
+        }
+      ],
+      "alsoListed": [],
+      "notices": [
+        "Make your move to The Leo with a ½ month FREE on select residences. — Ask about limited-time incentives! Schedule a tour with our leasing team to explore The Leo today.",
+        "Prices listed may include concessions (free rent) and/or special offers."
+      ]
+    },
+    {
+      "buildingId": "stead-220",
+      "status": "ok",
+      "source": {
+        "adapter": "stead220-apartments",
+        "fetchedUrl": "https://stead220.com/floorplans",
+        "requests": 13
+      },
+      "units": [
+        {
+          "unitNumber": "701",
+          "floorplanName": "Large Studio - Unit 01",
+          "beds": 0,
+          "baths": 1,
+          "sqft": null,
+          "price": 2575,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/1"
+        },
+        {
+          "unitNumber": "1302",
+          "floorplanName": "Large 1BR + Den - Unit 02",
+          "beds": 1,
+          "planType": "1 Bed + Den",
+          "baths": 1,
+          "sqft": null,
+          "price": 3795,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2"
+        },
+        {
+          "unitNumber": "1502",
+          "floorplanName": "Large 1BR + Den - Unit 02",
+          "beds": 1,
+          "planType": "1 Bed + Den",
+          "baths": 1,
+          "sqft": null,
+          "price": 3825,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2"
+        },
+        {
+          "unitNumber": "1802",
+          "floorplanName": "Large 1BR + Den - Unit 02",
+          "beds": 1,
+          "planType": "1 Bed + Den",
+          "baths": 1,
+          "sqft": null,
+          "price": 3870,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2"
+        },
+        {
+          "unitNumber": "2304",
+          "floorplanName": "Medium 1BR - Unit 04",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3340,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/4"
+        },
+        {
+          "unitNumber": "2404",
+          "floorplanName": "Medium 1BR - Unit 04",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3355,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/4"
+        },
+        {
+          "unitNumber": "2704",
+          "floorplanName": "Medium 1BR - Unit 04",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3400,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/4"
+        },
+        {
+          "unitNumber": "2206",
+          "floorplanName": "Large 1BR - Unit 06",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3780,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/6"
+        },
+        {
+          "unitNumber": "2207",
+          "floorplanName": "Large 1BR - Unit 07",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3610,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/7"
+        },
+        {
+          "unitNumber": "2407",
+          "floorplanName": "Large 1BR - Unit 07",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3630,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/7"
+        },
+        {
+          "unitNumber": "2308",
+          "floorplanName": "Large Studio - Unit 08",
+          "beds": 0,
+          "baths": 1,
+          "sqft": null,
+          "price": 2495,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/8"
+        },
+        {
+          "unitNumber": "2508",
+          "floorplanName": "Large Studio - Unit 08",
+          "beds": 0,
+          "baths": 1,
+          "sqft": null,
+          "price": 2670,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/8"
+        },
+        {
+          "unitNumber": "2708",
+          "floorplanName": "Large Studio - Unit 08",
+          "beds": 0,
+          "baths": 1,
+          "sqft": null,
+          "price": 2700,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/8"
+        },
+        {
+          "unitNumber": "2109",
+          "floorplanName": "Medium 2BR - Unit 09",
+          "beds": 2,
+          "baths": 2,
+          "sqft": null,
+          "price": 4525,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/9"
+        },
+        {
+          "unitNumber": "2309",
+          "floorplanName": "Medium 2BR - Unit 09",
+          "beds": 2,
+          "baths": 2,
+          "sqft": null,
+          "price": 4800,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/9"
+        },
+        {
+          "unitNumber": "2409",
+          "floorplanName": "Medium 2BR - Unit 09",
+          "beds": 2,
+          "baths": 2,
+          "sqft": null,
+          "price": 4815,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/9"
+        },
+        {
+          "unitNumber": "1210",
+          "floorplanName": "Medium 1BR - Unit 10",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3150,
+          "availableDate": "2026-12-30",
+          "availableNow": false,
+          "url": "https://stead220.com/floorplans/10"
+        },
+        {
+          "unitNumber": "2410",
+          "floorplanName": "Medium 1BR - Unit 10",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3275,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/10"
+        },
+        {
+          "unitNumber": "2710",
+          "floorplanName": "Medium 1BR - Unit 10",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3495,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/10"
+        },
+        {
+          "unitNumber": "1612",
+          "floorplanName": "Large 2BR - Unit 12",
+          "beds": 2,
+          "baths": 2,
+          "sqft": null,
+          "price": 5135,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/12"
+        },
+        {
+          "unitNumber": "2612",
+          "floorplanName": "Large 2BR - Unit 12",
+          "beds": 2,
+          "baths": 2,
+          "sqft": null,
+          "price": 5295,
+          "availableDate": "2027-02-07",
+          "availableNow": false,
+          "url": "https://stead220.com/floorplans/12"
+        },
+        {
+          "unitNumber": "2802",
+          "floorplanName": "PH Medium 1BR - Unit 2802",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3785,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2802"
+        },
+        {
+          "unitNumber": "2803",
+          "floorplanName": "PH Medium 1BR - Unit 2803",
+          "beds": 1,
+          "baths": 1,
+          "sqft": null,
+          "price": 3805,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2803"
+        },
+        {
+          "unitNumber": "2809",
+          "floorplanName": "PH Medium Studio - Unit 2809",
+          "beds": 0,
+          "baths": 1,
+          "sqft": null,
+          "price": 3410,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://stead220.com/floorplans/2809"
+        }
+      ],
+      "alsoListed": [
+        {
+          "unitNumber": null,
+          "floorplanName": "Medium Studio - Unit 05",
+          "beds": 0,
+          "baths": 1,
+          "availableDate": null,
+          "note": "Contact for pricing",
+          "url": "https://stead220.com/floorplans/5"
+        },
+        {
+          "unitNumber": null,
+          "floorplanName": "Medium Studio - Unit 11",
+          "beds": 0,
+          "baths": 1,
+          "availableDate": null,
+          "note": "Contact for pricing",
+          "url": "https://stead220.com/floorplans/11"
+        },
+        {
+          "unitNumber": null,
+          "floorplanName": "Large Studio - Unit 13",
+          "beds": 0,
+          "baths": 1,
+          "availableDate": null,
+          "note": "Contact for pricing",
+          "url": "https://stead220.com/floorplans/13"
+        }
+      ],
+      "notices": [
+        "4–6 WEEKS FREE on select apartments"
+      ]
+    },
+    {
+      "buildingId": "the-sinclair",
+      "status": "ok",
+      "source": {
+        "adapter": "sightmap",
+        "fetchedUrl": "https://sightmap.com/app/api/v1/m1ywyg77wq0/sightmaps/12856",
+        "requests": 19
+      },
+      "units": [
+        {
+          "unitNumber": "0203",
+          "floorplanName": "1 Bed/1 Bath-1H-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 760,
+          "price": 3451,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 10,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3493
+            },
+            {
+              "months": 7,
+              "price": 3474
+            },
+            {
+              "months": 8,
+              "price": 4260
+            },
+            {
+              "months": 9,
+              "price": 4172
+            },
+            {
+              "months": 10,
+              "price": 3451
+            },
+            {
+              "months": 11,
+              "price": 4201
+            },
+            {
+              "months": 12,
+              "price": 4217
+            },
+            {
+              "months": 13,
+              "price": 3457
+            },
+            {
+              "months": 14,
+              "price": 3459
+            },
+            {
+              "months": 15,
+              "price": 3452
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "0908",
+          "floorplanName": "1 Bed/1 Bath-1A-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 620,
+          "price": 3180,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3223
+            },
+            {
+              "months": 7,
+              "price": 3204
+            },
+            {
+              "months": 8,
+              "price": 3942
+            },
+            {
+              "months": 9,
+              "price": 3860
+            },
+            {
+              "months": 10,
+              "price": 3181
+            },
+            {
+              "months": 11,
+              "price": 3886
+            },
+            {
+              "months": 12,
+              "price": 3900
+            },
+            {
+              "months": 13,
+              "price": 3185
+            },
+            {
+              "months": 14,
+              "price": 3185
+            },
+            {
+              "months": 15,
+              "price": 3180
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "1407",
+          "floorplanName": "1 Bed/1 Bath-1F",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 690,
+          "price": 3446,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 10,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3487
+            },
+            {
+              "months": 7,
+              "price": 3468
+            },
+            {
+              "months": 8,
+              "price": 4269
+            },
+            {
+              "months": 9,
+              "price": 4181
+            },
+            {
+              "months": 10,
+              "price": 3446
+            },
+            {
+              "months": 11,
+              "price": 4211
+            },
+            {
+              "months": 12,
+              "price": 4227
+            },
+            {
+              "months": 13,
+              "price": 3452
+            },
+            {
+              "months": 14,
+              "price": 3454
+            },
+            {
+              "months": 15,
+              "price": 3447
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "1412",
+          "floorplanName": "1 Bed/1 Bath-1I-2",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 800,
+          "price": 4012,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 13,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 4083
+            },
+            {
+              "months": 7,
+              "price": 4064
+            },
+            {
+              "months": 8,
+              "price": 4971
+            },
+            {
+              "months": 9,
+              "price": 4872
+            },
+            {
+              "months": 10,
+              "price": 4030
+            },
+            {
+              "months": 11,
+              "price": 4875
+            },
+            {
+              "months": 12,
+              "price": 4943
+            },
+            {
+              "months": 13,
+              "price": 4012
+            },
+            {
+              "months": 14,
+              "price": 4018
+            },
+            {
+              "months": 15,
+              "price": 4013
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "1510",
+          "floorplanName": "1 Bed/1 Bath-1D-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 660,
+          "price": 3234,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3276
+            },
+            {
+              "months": 7,
+              "price": 3258
+            },
+            {
+              "months": 8,
+              "price": 4009
+            },
+            {
+              "months": 9,
+              "price": 3925
+            },
+            {
+              "months": 10,
+              "price": 3235
+            },
+            {
+              "months": 11,
+              "price": 3952
+            },
+            {
+              "months": 12,
+              "price": 3967
+            },
+            {
+              "months": 13,
+              "price": 3240
+            },
+            {
+              "months": 14,
+              "price": 3240
+            },
+            {
+              "months": 15,
+              "price": 3234
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "1612",
+          "floorplanName": "1 Bed/1 Bath-1I-2",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 800,
+          "price": 4063,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 10,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 4103
+            },
+            {
+              "months": 7,
+              "price": 4084
+            },
+            {
+              "months": 8,
+              "price": 5012
+            },
+            {
+              "months": 9,
+              "price": 4911
+            },
+            {
+              "months": 10,
+              "price": 4063
+            },
+            {
+              "months": 11,
+              "price": 4948
+            },
+            {
+              "months": 12,
+              "price": 4968
+            },
+            {
+              "months": 13,
+              "price": 4073
+            },
+            {
+              "months": 14,
+              "price": 4076
+            },
+            {
+              "months": 15,
+              "price": 4069
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "1713",
+          "floorplanName": "Studio-S1",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 505,
+          "price": 2575,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 14,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 2687
+            },
+            {
+              "months": 7,
+              "price": 2616
+            },
+            {
+              "months": 8,
+              "price": 4403
+            },
+            {
+              "months": 9,
+              "price": 3736
+            },
+            {
+              "months": 10,
+              "price": 3315
+            },
+            {
+              "months": 11,
+              "price": 3275
+            },
+            {
+              "months": 12,
+              "price": 2682
+            },
+            {
+              "months": 13,
+              "price": 2869
+            },
+            {
+              "months": 14,
+              "price": 2575
+            },
+            {
+              "months": 15,
+              "price": 2589
+            }
+          ],
+          "availableDate": "2027-01-28",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2202",
+          "floorplanName": "1 Bed/1 Bath-1B-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 625,
+          "price": 3338,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3379
+            },
+            {
+              "months": 7,
+              "price": 3361
+            },
+            {
+              "months": 8,
+              "price": 4136
+            },
+            {
+              "months": 9,
+              "price": 4049
+            },
+            {
+              "months": 10,
+              "price": 3338
+            },
+            {
+              "months": 11,
+              "price": 4079
+            },
+            {
+              "months": 12,
+              "price": 4094
+            },
+            {
+              "months": 13,
+              "price": 3343
+            },
+            {
+              "months": 14,
+              "price": 3344
+            },
+            {
+              "months": 15,
+              "price": 3338
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2210",
+          "floorplanName": "1 Bed/1 Bath-1D-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 660,
+          "price": 3336,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3415
+            },
+            {
+              "months": 7,
+              "price": 4273
+            },
+            {
+              "months": 8,
+              "price": 4163
+            },
+            {
+              "months": 9,
+              "price": 3371
+            },
+            {
+              "months": 10,
+              "price": 4132
+            },
+            {
+              "months": 11,
+              "price": 4197
+            },
+            {
+              "months": 12,
+              "price": 3349
+            },
+            {
+              "months": 13,
+              "price": 3344
+            },
+            {
+              "months": 14,
+              "price": 3340
+            },
+            {
+              "months": 15,
+              "price": 3336
+            }
+          ],
+          "availableDate": "2027-01-27",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2302",
+          "floorplanName": "1 Bed/1 Bath-1B-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 625,
+          "price": 3371,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3450
+            },
+            {
+              "months": 7,
+              "price": 4317
+            },
+            {
+              "months": 8,
+              "price": 4207
+            },
+            {
+              "months": 9,
+              "price": 3406
+            },
+            {
+              "months": 10,
+              "price": 4175
+            },
+            {
+              "months": 11,
+              "price": 4241
+            },
+            {
+              "months": 12,
+              "price": 3384
+            },
+            {
+              "months": 13,
+              "price": 3379
+            },
+            {
+              "months": 14,
+              "price": 3375
+            },
+            {
+              "months": 15,
+              "price": 3371
+            }
+          ],
+          "availableDate": "2027-01-28",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2412",
+          "floorplanName": "1 Bed/1 Bath-1I-1",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 785,
+          "price": 3895,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 4137
+            },
+            {
+              "months": 7,
+              "price": 4095
+            },
+            {
+              "months": 8,
+              "price": 5041
+            },
+            {
+              "months": 9,
+              "price": 4912
+            },
+            {
+              "months": 10,
+              "price": 4005
+            },
+            {
+              "months": 11,
+              "price": 4906
+            },
+            {
+              "months": 12,
+              "price": 4902
+            },
+            {
+              "months": 13,
+              "price": 3946
+            },
+            {
+              "months": 14,
+              "price": 3925
+            },
+            {
+              "months": 15,
+              "price": 3895
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2513",
+          "floorplanName": "Studio-S1",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 505,
+          "price": 2597,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3393
+            },
+            {
+              "months": 7,
+              "price": 2692
+            },
+            {
+              "months": 8,
+              "price": 2630
+            },
+            {
+              "months": 9,
+              "price": 4268
+            },
+            {
+              "months": 10,
+              "price": 3672
+            },
+            {
+              "months": 11,
+              "price": 3289
+            },
+            {
+              "months": 12,
+              "price": 3258
+            },
+            {
+              "months": 13,
+              "price": 2699
+            },
+            {
+              "months": 14,
+              "price": 2879
+            },
+            {
+              "months": 15,
+              "price": 2597
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2603",
+          "floorplanName": "1 Bed/1 Bath-1H-2",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 760,
+          "price": 3679,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 3758
+            },
+            {
+              "months": 7,
+              "price": 4706
+            },
+            {
+              "months": 8,
+              "price": 4586
+            },
+            {
+              "months": 9,
+              "price": 3714
+            },
+            {
+              "months": 10,
+              "price": 4554
+            },
+            {
+              "months": 11,
+              "price": 4627
+            },
+            {
+              "months": 12,
+              "price": 3692
+            },
+            {
+              "months": 13,
+              "price": 3687
+            },
+            {
+              "months": 14,
+              "price": 3683
+            },
+            {
+              "months": 15,
+              "price": 3679
+            }
+          ],
+          "availableDate": "2027-01-25",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "2609",
+          "floorplanName": "3 Bed/2 Bath-3A-2",
+          "beds": 3,
+          "baths": 2,
+          "sqft": 1436,
+          "price": 6790,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 10107
+            },
+            {
+              "months": 7,
+              "price": 10399
+            },
+            {
+              "months": 8,
+              "price": 9965
+            },
+            {
+              "months": 9,
+              "price": 9172
+            },
+            {
+              "months": 10,
+              "price": 6836
+            },
+            {
+              "months": 11,
+              "price": 8722
+            },
+            {
+              "months": 12,
+              "price": 6813
+            },
+            {
+              "months": 13,
+              "price": 6804
+            },
+            {
+              "months": 14,
+              "price": 6797
+            },
+            {
+              "months": 15,
+              "price": 6790
+            }
+          ],
+          "availableDate": "2027-03-07",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "3009",
+          "floorplanName": "3 Bed/2 Bath-3A-2",
+          "beds": 3,
+          "baths": 2,
+          "sqft": 1436,
+          "price": 6259,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 8339
+            },
+            {
+              "months": 7,
+              "price": 6495
+            },
+            {
+              "months": 8,
+              "price": 8310
+            },
+            {
+              "months": 9,
+              "price": 8452
+            },
+            {
+              "months": 10,
+              "price": 8772
+            },
+            {
+              "months": 11,
+              "price": 8618
+            },
+            {
+              "months": 12,
+              "price": 8033
+            },
+            {
+              "months": 13,
+              "price": 6273
+            },
+            {
+              "months": 14,
+              "price": 7766
+            },
+            {
+              "months": 15,
+              "price": 6259
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "3304",
+          "floorplanName": "3 Bed/3 Bath PH-3C",
+          "beds": 3,
+          "baths": 3,
+          "sqft": 1458,
+          "price": 8024,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 14,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 8334
+            },
+            {
+              "months": 7,
+              "price": 10764
+            },
+            {
+              "months": 8,
+              "price": 10912
+            },
+            {
+              "months": 9,
+              "price": 11294
+            },
+            {
+              "months": 10,
+              "price": 11065
+            },
+            {
+              "months": 11,
+              "price": 10291
+            },
+            {
+              "months": 12,
+              "price": 8040
+            },
+            {
+              "months": 13,
+              "price": 9928
+            },
+            {
+              "months": 14,
+              "price": 8024
+            },
+            {
+              "months": 15,
+              "price": 8071
+            }
+          ],
+          "availableDate": "2027-02-01",
+          "availableNow": false,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "3402",
+          "floorplanName": "2 Bed/2 Bath PH-2B",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 1131,
+          "price": 6896,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 6999
+            },
+            {
+              "months": 7,
+              "price": 10003
+            },
+            {
+              "months": 8,
+              "price": 9174
+            },
+            {
+              "months": 9,
+              "price": 8581
+            },
+            {
+              "months": 10,
+              "price": 8727
+            },
+            {
+              "months": 11,
+              "price": 10859
+            },
+            {
+              "months": 12,
+              "price": 6913
+            },
+            {
+              "months": 13,
+              "price": 6906
+            },
+            {
+              "months": 14,
+              "price": 8662
+            },
+            {
+              "months": 15,
+              "price": 6896
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        },
+        {
+          "unitNumber": "3502",
+          "floorplanName": "3 Bed/3 Bath PH-3G",
+          "beds": 3,
+          "baths": 3,
+          "sqft": 2256,
+          "price": 14245,
+          "monthlyFees": {
+            "min": 120,
+            "max": 220
+          },
+          "monthlyFeesUnpriced": [
+            "Renter Provided Liability Insurance: Varies",
+            "Utility - Electric Service: 3rd Party"
+          ],
+          "leaseTermMonths": 15,
+          "leaseTerms": [
+            {
+              "months": 6,
+              "price": 18483
+            },
+            {
+              "months": 7,
+              "price": 14664
+            },
+            {
+              "months": 8,
+              "price": 18462
+            },
+            {
+              "months": 9,
+              "price": 18773
+            },
+            {
+              "months": 10,
+              "price": 19449
+            },
+            {
+              "months": 11,
+              "price": 19138
+            },
+            {
+              "months": 12,
+              "price": 17926
+            },
+            {
+              "months": 13,
+              "price": 14265
+            },
+            {
+              "months": 14,
+              "price": 17381
+            },
+            {
+              "months": 15,
+              "price": 14245
+            }
+          ],
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://bozzuto.apply.get100.com/the-sinclair"
+        }
+      ],
+      "alsoListed": [],
+      "observed": {
+        "lowestPossibleSentences": [
+          "Base Rent shown is the lowest possible rental price for the selected apartment home."
+        ]
+      }
+    },
+    {
+      "buildingId": "exhibit-on-superior",
+      "status": "ok",
+      "source": {
+        "adapter": "sightmap",
+        "fetchedUrl": "https://sightmap.com/app/api/v1/40vl6g8lvle/sightmaps/92401",
+        "requests": 2
+      },
+      "units": [
+        {
+          "unitNumber": "0205",
+          "floorplanName": "2Bd/1Ba",
+          "beds": 2,
+          "baths": 1,
+          "sqft": 821,
+          "price": 3450,
+          "monthlyFees": {
+            "min": 220,
+            "max": 220
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-02-21",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "0208",
+          "floorplanName": "2Bd/2Ba",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 1003,
+          "price": 3999,
+          "monthlyFees": {
+            "min": 245,
+            "max": 245
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "0302",
+          "floorplanName": "Studio",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 448,
+          "price": 2331,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-02-03",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "0804",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 4220,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "0809",
+          "floorplanName": "2 bedroom 1 bathroom",
+          "beds": 2,
+          "baths": 1,
+          "sqft": 779,
+          "price": 3420,
+          "monthlyFees": {
+            "min": 220,
+            "max": 220
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-03-09",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "0910",
+          "floorplanName": "10 Convertible N",
+          "beds": 0,
+          "planType": "Junior Convertible",
+          "baths": 1,
+          "sqft": 478,
+          "price": 2375,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-03-12",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1001",
+          "floorplanName": "2 bedroom 2 bathroom",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 899,
+          "price": 3876,
+          "monthlyFees": {
+            "min": 245,
+            "max": 245
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1007",
+          "floorplanName": "07 1 Bed Park View W",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 665,
+          "price": 2740,
+          "monthlyFees": {
+            "min": 200,
+            "max": 200
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1304",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 4290,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-28",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1307",
+          "floorplanName": "07 1 Bed Park View W",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 665,
+          "price": 2760,
+          "monthlyFees": {
+            "min": 200,
+            "max": 200
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-06",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1404",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 4300,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-10",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1509",
+          "floorplanName": "2 bedroom 1 bathroom",
+          "beds": 2,
+          "baths": 1,
+          "sqft": 779,
+          "price": 3650,
+          "monthlyFees": {
+            "min": 220,
+            "max": 220
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-22",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "1908",
+          "floorplanName": "08 1 Bed City View W",
+          "beds": 1,
+          "baths": 1,
+          "sqft": 645,
+          "price": 2780,
+          "monthlyFees": {
+            "min": 200,
+            "max": 200
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-02-15",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2004",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 4100,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-02-25",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2202",
+          "floorplanName": "Studio",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 554,
+          "price": 2365,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-22",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2304",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 3999,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-09",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2401",
+          "floorplanName": "2 bedroom 2 bathroom",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 899,
+          "price": 3950,
+          "monthlyFees": {
+            "min": 245,
+            "max": 245
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2026-12-24",
+          "availableNow": true,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2703",
+          "floorplanName": "03 Studio East City View",
+          "beds": 0,
+          "baths": 1,
+          "sqft": 484,
+          "price": 2350,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-03-01",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "2904",
+          "floorplanName": "2 Bed 2 Bath plus Den SE",
+          "beds": 2,
+          "baths": 2,
+          "sqft": 983,
+          "price": 4450,
+          "monthlyFees": {
+            "min": 260,
+            "max": 260
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-13",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "3103",
+          "floorplanName": "Junior Convertible",
+          "beds": 0,
+          "planType": "Junior Convertible",
+          "baths": 1,
+          "sqft": 456,
+          "price": 2380,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-02-16",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        },
+        {
+          "unitNumber": "3203",
+          "floorplanName": "Junior Convertible",
+          "beds": 0,
+          "planType": "Junior Convertible",
+          "baths": 1,
+          "sqft": 456,
+          "price": 2398,
+          "monthlyFees": {
+            "min": 170,
+            "max": 170
+          },
+          "leaseTermMonths": 12,
+          "availableDate": "2027-01-27",
+          "availableNow": false,
+          "url": "https://www.rentatexhibit.com/available-units"
+        }
+      ],
+      "alsoListed": [],
+      "observed": {
+        "lowestPossibleSentences": []
+      }
+    }
+  ]
+}
