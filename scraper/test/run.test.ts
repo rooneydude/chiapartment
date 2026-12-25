@@ -8,7 +8,7 @@ import {
   type Snapshot,
   type UnitListing,
 } from "../../shared/src/types";
-import { makeRecorder } from "../src/fixtures";
+import { fixtureClock, makeRecorder } from "../src/fixtures";
 import {
   describeRun,
   flagGroupOutages,
@@ -302,6 +302,66 @@ describe("fixture recorder", () => {
   });
 });
 
+describe("fixture clock", () => {
+  const folder = (name: string, clock?: string): string => {
+    const dir = join(ROOT, name);
+    mkdirSync(dir, { recursive: true });
+    if (clock !== undefined) writeFileSync(join(dir, "clock.json"), clock);
+    return dir;
+  };
+
+  it("is none for a folder without a clock.json: its pages are read by the wall clock, as ever", () => {
+    const dir = folder("clock-none");
+    writeFileSync(join(dir, "manifest.json"), "[]");
+    expect(fixtureClock(dir)).toBeNull();
+    // Nor for a folder that is not there.
+    expect(fixtureClock(join(ROOT, "clock-no-such-folder"))).toBeNull();
+  });
+
+  it("is the instant its clock.json gives, whatever the wall clock says", () => {
+    // The file as it is written next to the saved pages.
+    const at = fixtureClock(folder("clock-good", '{ "now": "2026-12-25T18:00:00Z" }\n'));
+    expect(at).toBeInstanceOf(Date);
+    expect(at!.toISOString()).toBe("2026-12-25T18:00:00.000Z");
+    // With its zone written another way, the same instant; with a fraction, to the fraction.
+    expect(fixtureClock(folder("clock-zone", '{"now":"2026-12-25T12:00:00-06:00"}'))!.toISOString()).toBe("2026-12-25T18:00:00.000Z");
+    expect(fixtureClock(folder("clock-fraction", '{"now":"2026-12-25T18:00:00.250Z"}'))!.toISOString()).toBe("2026-12-25T18:00:00.250Z");
+    // Each call hands over a date of its own: one changed by its reader is not the next reader's.
+    const dir = folder("clock-twice", '{ "now": "2026-12-25T18:00:00Z" }');
+    const first = fixtureClock(dir)!;
+    first.setUTCFullYear(2030);
+    expect(fixtureClock(dir)!.toISOString()).toBe("2026-12-25T18:00:00.000Z");
+  });
+
+  it("refuses a clock.json that is there and gives no instant, naming the file", () => {
+    const bad: [string, string][] = [
+      ["not-json", '{ "now": "2026-12-25T18:00:00Z"'],
+      ["empty", ""],
+      ["no-now", '{ "then": "2026-12-25T18:00:00Z" }'],
+      ["null", "null"],
+      ["a-list", '["2026-12-25T18:00:00Z"]'],
+      ["a-number", '{ "now": 1798221600000 }'],
+      ["words", '{ "now": "Christmas Day" }'],
+      // A day alone, or a time without its zone, is another moment on another machine.
+      ["day-only", '{ "now": "2026-12-25" }'],
+      ["no-zone", '{ "now": "2026-12-25T18:00:00" }'],
+      ["american", '{ "now": "12/25/2026 18:00 UTC" }'],
+      // Days and hours there are none of.
+      ["february-31", '{ "now": "2026-02-31T18:00:00Z" }'],
+      ["hour-25", '{ "now": "2026-12-25T25:00:00Z" }'],
+    ];
+    for (const [name, clock] of bad) {
+      const dir = folder(`clock-bad-${name}`, clock);
+      expect(() => fixtureClock(dir), name).toThrow(join(dir, "clock.json"));
+      expect(() => fixtureClock(dir), name).toThrow(/^The fixture clock /);
+    }
+    // A clock.json that is a folder cannot be read either.
+    const dir = folder("clock-bad-folder");
+    mkdirSync(join(dir, "clock.json"), { recursive: true });
+    expect(() => fixtureClock(dir)).toThrow(`The fixture clock ${join(dir, "clock.json")} cannot be read`);
+  });
+});
+
 describe("describeRun (the CI summary and health check)", () => {
   const snap = (buildings: Snapshot["buildings"]): Snapshot => ({
     schemaVersion: 1,
@@ -442,6 +502,22 @@ describe("one bad row must not cost the whole run", () => {
     ]);
     expect(logs.join("\n")).toContain("unit 0509: the scraper produced a row that does not fit the format (beds:");
     expect(logs.join("\n")).toContain("dropped a malformed also-listed row");
+  });
+
+  it("keeps the mark of a starting price on its listing; one written any other way than true is a row that does not fit", () => {
+    const logs: string[] = [];
+    const out = sanitizeListings(
+      [{ ...unit("0807", 2139), priceFrom: true }, unit("0808", 2200), { ...unit("0809", 2300), priceFrom: false }],
+      [],
+      (m) => logs.push(m),
+    );
+    expect(out.units.map((u) => [u.unitNumber, u.price, u.priceFrom])).toEqual([
+      ["0807", 2139, true],
+      ["0808", 2200, undefined],
+    ]);
+    // A reader marks a starting price or leaves the key out: there is no "not a starting price" to write.
+    expect(out.alsoListed.map((a) => a.unitNumber)).toEqual(["0809"]);
+    expect(logs.join("\n")).toContain("unit 0809: the scraper produced a row that does not fit the format (priceFrom:");
   });
 
   it("turns a building whose entry still does not fit into that building's error, and keeps the rest", () => {

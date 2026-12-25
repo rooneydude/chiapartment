@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isIsoDay } from "../../shared/src/time";
 
 /**
  * Fixture-backed fetch: maps requested URLs to files under
@@ -36,6 +37,38 @@ export function makeFixtureFetch(fixtureDir: string): typeof fetch {
       entry.contentType ?? (entry.file.endsWith(".json") ? "application/json" : "text/html");
     return new Response(body, { status: 200, headers: { "content-type": contentType } });
   };
+}
+
+/** An instant written in full, with its zone: "2026-12-25T18:00:00Z". One without a zone would mean another moment on another machine. */
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * The instant a fixture folder's pages are to be read as of: its clock.json,
+ * `{ "now": "2026-12-25T18:00:00Z" }`, written by hand next to saved pages
+ * that are judged by the day they are read on (how old a listing is, say),
+ * so that they need not turn stale as the calendar moves on. Null for a
+ * folder without one: its pages are read by the wall clock. A clock.json
+ * that is there and cannot be read is an error, not a reason to fall back
+ * on the wall clock: the pages would be judged by the wrong day, and
+ * nothing would say so.
+ */
+export function fixtureClock(fixtureDir: string): Date | null {
+  const path = join(fixtureDir, "clock.json");
+  if (!existsSync(path)) return null;
+  let now: unknown;
+  try {
+    now = (JSON.parse(readFileSync(path, "utf8")) as { now?: unknown } | null)?.now;
+  } catch (err) {
+    throw new Error(`The fixture clock ${path} cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // The day is checked apart: Date takes 31 February for 3 March.
+  const at = typeof now === "string" && INSTANT.test(now) && isIsoDay(now.slice(0, 10)) ? new Date(now) : null;
+  if (at === null || Number.isNaN(at.getTime())) {
+    throw new Error(
+      `The fixture clock ${path} does not give an instant: it is to read { "now": "2026-12-25T18:00:00Z" }, a date and time with its zone`,
+    );
+  }
+  return at;
 }
 
 /** A file the recorder writes: "NN-slug.json" or "NN-slug.html". */

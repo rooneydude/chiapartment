@@ -172,6 +172,13 @@ export const BuildingConfigSchema = z.object({
   lon: z.number(),
   /** Leasing / availability page. */
   url: z.string().url(),
+  /**
+   * The listing site the tracker reads in place of the building's own
+   * leasing site: its name as the dashboard says it ("Rentable") and the
+   * page read. `url` stays the building's own leasing site. Absent for a
+   * building read from its own site.
+   */
+  readFrom: z.object({ name: z.string().trim().min(1), url: z.string().url() }).optional(),
   /** Adapter registry key (scraper/src/adapters). */
   adapter: z.string(),
   adapterOptions: z.record(z.unknown()).optional(),
@@ -183,6 +190,8 @@ export const BuildingConfigSchema = z.object({
    * Plain-language notes on what this building's leasing site does and does
    * not publish (shown under its table), so a "—" reads as "the site does
    * not say" rather than as a tracker gap. Audited facts, not marketing.
+   * For a building read from a listing site (readFrom), they describe what
+   * the listing site's page publishes.
    */
   dataNotes: z.array(z.string()).optional(),
   /**
@@ -191,7 +200,8 @@ export const BuildingConfigSchema = z.object({
    * cell: "the site does not publish this" (false) versus "not recorded in
    * this snapshot" (true, or not stated), and to say when the site itself
    * qualifies the rent it advertises (rentIsLowest). Never used to hide
-   * anything.
+   * anything. For a building read from a listing site (readFrom), it says
+   * what the listing site's page publishes.
    */
   publishes: z
     .object({
@@ -378,6 +388,12 @@ export const UnitListingSchema = z.object({
   /** Top of the site's advertised range, when it prints one. */
   priceMax: z.number().positive().optional(),
   /**
+   * The source printed this rent as a starting price ("$2,139+"): the rent
+   * for a given move-in date and lease length can be higher. Set only where
+   * the source prints the rent so, never worked out.
+   */
+  priceFrom: z.literal(true).optional(),
+  /**
    * Mandatory monthly charges on top of base rent, when the site publishes
    * them (1225 Old Town: a $100–$230 utility bundle — the site headlines
    * rent + this). Usage-based and third-party costs are not included.
@@ -475,10 +491,19 @@ export const BuildingSnapshotSchema = z.object({
   error: z.string().optional(),
   /**
    * With status "error": the site answered with its bot protection (a
-   * challenge / "access denied" page) rather than failing or changing. Such
-   * a refusal is recorded and left alone — never retried in the same run.
+   * challenge / "access denied" page) rather than failing or changing, or
+   * its robots.txt asks programs not to read the page. Such a refusal is
+   * recorded and left alone — never retried in the same run.
    */
   blocked: z.boolean().optional(),
+  /**
+   * With status "error": this run did not ask the source at all. Its reader
+   * had been refused on an earlier run and waits for a person (the runner's
+   * policy for a reader that asks once: Adapter.asksOnce in
+   * scraper/src/adapters/types.ts). Never with `blocked`: this run was not
+   * refused, it did not ask.
+   */
+  notAsked: z.literal(true).optional(),
   source: z.object({
     adapter: z.string(),
     /**
@@ -776,7 +801,7 @@ export interface WeekdayBriefBuilding {
    * tracker): a notice or a date missing for that reason was not withdrawn.
    */
   gaps?: string[];
-  /** With status "error": the site's bot protection refused the request. */
+  /** With status "error": the site refused the tracker (see BuildingSnapshot.blocked). */
   blocked?: boolean;
   /** Rows that appeared on the site without a price or bed count since the prior day. */
   newUnpriced?: AlsoListedCompiled[];
@@ -918,10 +943,16 @@ export interface BuildingHistory {
     timestamp: string;
     status: "ok" | "error";
     error?: string;
-    /** The site's bot protection refused the request (see BuildingSnapshot.blocked). */
+    /** The site refused the tracker (see BuildingSnapshot.blocked). */
     blocked?: boolean;
     /** How many scrape attempts in a row have failed, this one included. */
     failedRuns?: number;
+    /**
+     * The building's reader has stopped asking: its source refused it in the
+     * run of that timestamp, and it asks again only when a person names the
+     * building in a refresh (see BuildingSnapshot.notAsked).
+     */
+    stopped?: { since: string };
   } | null;
   /**
    * Calendar-day diff on focus.beds (Chicago timezone). Additive field for

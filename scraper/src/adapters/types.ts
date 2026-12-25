@@ -2,7 +2,11 @@ import type { AlsoListed, BuildingConfig, UnitListing } from "../../../shared/sr
 import type { Observed } from "../observed";
 
 export interface AdapterContext {
-  /** HTTP client — browser-like in live mode, fixture-backed in --fixtures. */
+  /**
+   * HTTP client — in live mode browser-like (httpFetch), or, for an adapter
+   * that asks once (Adapter.asksOnce), one that says it is a program
+   * (plainFetch); fixture-backed in --fixtures.
+   */
   fetch: typeof fetch;
   log: (msg: string) => void;
   /** Present in --capture mode: persist a raw payload as a fixture. */
@@ -43,10 +47,13 @@ export interface AdapterContext {
 }
 
 /**
- * The site answered with its bot protection (a challenge / "access denied"
- * page, or a flat 401 / 403 / 429) instead of the page. Thrown so the run
- * records the refusal as such and does not ask again in the same run: a
- * site that has said no is left alone until the next scheduled scrape.
+ * The site refused the tracker: it answered with its bot protection (a
+ * challenge / "access denied" page, or a flat 401 / 403 / 429) instead of
+ * the page, or its robots.txt asks programs not to read the page. Thrown so
+ * the run records the refusal as such and does not ask again in the same
+ * run: a site that has said no is left alone until the next scheduled
+ * scrape, and one read by an adapter that asks once (Adapter.asksOnce,
+ * below) until a person asks again.
  */
 export class SiteBlockedError extends Error {
   constructor(message: string) {
@@ -65,5 +72,23 @@ export interface Adapter {
    * elsewhere nothing would check them.
    */
   readsSmallPrint?: true;
+  /**
+   * The runner's policy for a reader of a source whose terms do not welcome
+   * programs, read by the owner's decision (refresh and scrapeOne in
+   * ../run.ts). Such a reader asks once per refresh, says it is a program,
+   * and stops when refused:
+   *   - in a live run its requests go through plainFetch (../http.ts): the
+   *     tracker's own User-Agent, one request each, nothing tried again;
+   *   - a run calls it once: it is left out of the retry pass and of the
+   *     second look, whatever it returned;
+   *   - once its source has refused it (SiteBlockedError), no run calls it
+   *     for that building, and each records the building as not asked
+   *     (BuildingSnapshot.notAsked), until a person starts a refresh that
+   *     names the building (--buildings). After one that is refused too, or
+   *     fails for another reason, the refusal still stands (standingRefusal
+   *     in ../refusal.ts); after one that reads the source, runs ask again
+   *     by themselves.
+   */
+  asksOnce?: true;
   scrape(building: BuildingConfig, ctx: AdapterContext): Promise<UnitListing[]>;
 }
