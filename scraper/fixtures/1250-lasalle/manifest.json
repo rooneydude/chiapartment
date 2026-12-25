@@ -1,0 +1,12 @@
+[
+  {
+    "match": "https://www.rentable.co/robots.txt",
+    "file": "robots.txt",
+    "contentType": "text/plain"
+  },
+  {
+    "match": "https://www.rentable.co/chicago-il/1250-lasalle",
+    "file": "listing.html",
+    "contentType": "text/html"
+  }
+]

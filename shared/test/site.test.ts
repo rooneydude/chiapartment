@@ -12,6 +12,7 @@ import {
   type SkylineCollection,
   type SkylineFeature,
 } from "../src/types";
+import { layoutListings, markPositionNote } from "../src/unitLayout";
 import { inBand, pointsOut } from "./helpers/band";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -246,7 +247,7 @@ describe("the city around a tower", () => {
 
   it("draws each tracked tower on its own outline at its configured height", () => {
     expect(site.tracked.map((t) => t.building.id).sort()).toEqual(
-      ["1225-old-town", "exhibit-on-superior", "old-town-park-1", "old-town-park-2", "old-town-park-3", "the-leo", "the-sinclair"].sort(),
+      ["1225-old-town", "1250-lasalle", "exhibit-on-superior", "old-town-park-1", "old-town-park-2", "old-town-park-3", "the-leo", "the-sinclair"].sort(),
     );
     for (const t of site.tracked) {
       expect(t.height, t.building.id).toBe(configuredHeight(t.building));
@@ -255,7 +256,7 @@ describe("the city around a tower", () => {
   });
 
   it("leaves a tower's own OSM outline out of the city, and keeps a lot as the base at the base's height", () => {
-    for (const towerOsm of [210680449, 405410178, 590824742, 718976937]) expect(byId.has(towerOsm), String(towerOsm)).toBe(false);
+    for (const towerOsm of [210679443, 210680449, 405410178, 590824742, 718976937]) expect(byId.has(towerOsm), String(towerOsm)).toBe(false);
     for (const [osmId, heightM, id] of [
       [210717478, 15.6, "1225-old-town"],
       [389457630, 20.5, "the-sinclair"],
@@ -282,7 +283,7 @@ describe("the city around a tower", () => {
   });
 
   it("rings the ground the building covers, its tower and base joined into one outline, for the halo", () => {
-    for (const id of ["the-sinclair", "exhibit-on-superior", "1225-old-town", "the-leo"]) {
+    for (const id of ["the-sinclair", "exhibit-on-superior", "1225-old-town", "the-leo", "1250-lasalle"]) {
       const s = resolveSite(building(id), config.buildings, skyline);
       const parts = [s.ring, ...(s.outline.base ? [s.outline.base.ring] : [])];
       expect(ringSignedArea(s.groundRing), id).toBeGreaterThan(0);
@@ -349,9 +350,9 @@ describe("the city around a tower", () => {
     const others = (fs: readonly { geometry: { type: string }; properties: object }[]) =>
       fs.filter((f) => !("height" in f.properties)).length;
     expect(others(site.cityFeatures)).toBe(others(skyline.features));
-    expect(buildingsIn.length).toBe(skyline.features.filter(isBuildingFeature).length - 4);
+    expect(buildingsIn.length).toBe(skyline.features.filter(isBuildingFeature).length - 5);
     expect([...site.trackedOsmIds].sort()).toEqual(
-      [210680449, 210717478, 380661007, 389457630, 405410178, 590824742, 718976937].sort(),
+      [210679443, 210680449, 210717478, 380661007, 389457630, 405410178, 590824742, 718976937].sort(),
     );
   });
 
@@ -427,5 +428,62 @@ describe("the city around a tower", () => {
     expect(alone.cityFeatures).toEqual([]);
     expect(alone.trackedOsmIds.size).toBe(0);
     expect(alone.outline.source).toBe("footprint");
+  });
+});
+
+describe("a tower whose listing site gives no position for an apartment: 1250 LaSalle", () => {
+  const WAY = 210679443;
+  const b = building("1250-lasalle");
+  const site = resolveSite(b, config.buildings, skyline);
+
+  it("stands on its own OSM outline, with no base, as tall as the map data says the outline is", () => {
+    expect(site.outline).toMatchObject({ source: "osm", base: null });
+    expect(site.feature?.properties.osmId).toBe(WAY);
+    expect(site.ring).toEqual(normalizeRing(osmFeature(WAY).geometry.coordinates[0]!));
+    // 18 floors of 2.6 m above 2.2 m.
+    expect(osmFeature(WAY).properties.height).toBe(49);
+    expect(site.height).toBeCloseTo(49, 6);
+    // Its lat/lon is the outline's centre.
+    const address = makeProjector(skyline.meta.origin).toLocal(b.lon, b.lat);
+    const centre = ringCentroid(site.ring);
+    expect(pointInRing(address, site.ring)).toBe(true);
+    expect(Math.hypot(address[0] - centre[0], address[1] - centre[1])).toBeLessThan(1);
+    // Drawn once: as a tower in its own scene and in another's, its outline not also among the city's buildings.
+    for (const page of [b, building("the-leo")]) {
+      const s = resolveSite(page, config.buildings, skyline);
+      expect(s.tracked.filter((t) => t.building.id === b.id), page.id).toHaveLength(1);
+      expect(s.cityFeatures.some((f) => isBuildingFeature(f) && f.properties.osmId === WAY), page.id).toBe(false);
+      expect(s.trackedOsmIds.has(WAY), page.id).toBe(true);
+      expect(s.baseOsmIds.has(WAY), page.id).toBe(false);
+    }
+  });
+
+  it("draws each apartment as a band round its floor, the side unknown", () => {
+    // The eleven apartments offered on the page kept in scraper/fixtures/1250-lasalle.
+    const offered = ["0807", "1005", "0412", "1012", "0604", "0511", "0612", "1712", "0408", "1008", "1713"];
+    const marks = layoutListings({
+      listings: offered.map((unitNumber) => ({ unitNumber, floorplanName: "1 Bed", beds: 1 })),
+      mapping: b.unitMapping,
+      geometry: b.geometry,
+      ring: site.ring,
+    });
+    expect(marks.map((m) => [m.unitNumber, m.kind, m.confidence, m.floor])).toEqual(
+      offered.map((unitNumber) => [unitNumber, "belt", "floor-only", Number(unitNumber.slice(0, 2))]),
+    );
+    // No side, no spot on a wall: nothing is claimed that the listing site does not say.
+    expect(marks.every((m) => m.facing === null && m.center === null && m.normal === null)).toBe(true);
+    expect(marks.map(markPositionNote)).toEqual(offered.map((unitNumber) => `floor ${Number(unitNumber.slice(0, 2))}, side unknown`));
+    // Each band lies on its own floor, within the tower: floor 17 of 18 ends 2.6 m below the top.
+    for (const m of marks) {
+      expect(m.zMin, m.unitNumber!).toBeCloseTo(2.2 + (m.floor! - 1) * 2.6, 6);
+      expect(m.zMax, m.unitNumber!).toBeCloseTo(2.2 + m.floor! * 2.6, 6);
+    }
+    expect(Math.max(...marks.map((m) => m.zMax!))).toBeCloseTo(site.height - 2.6, 6);
+    // Apartments on one floor share its band.
+    expect(marks.filter((m) => m.floor === 10).map((m) => m.beltSlot)).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+    ]);
   });
 });

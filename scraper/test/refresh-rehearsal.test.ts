@@ -1,11 +1,14 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { chicagoDate } from "../../shared/src/time";
 import { SnapshotSchema, type BuildingHistory, type CompiledConfig, type Snapshot } from "../../shared/src/types";
+import { stopState } from "../src/askOnce";
 import { FALLBACK_TITLE } from "../src/page-alarm";
+import { askHistory, refresh } from "../src/run";
 import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type Step } from "./helpers/workflow";
 
 /**
@@ -28,6 +31,10 @@ import { jobNames, jobSteps, Project, readJob, REPO, stepNamed, type Ran, type S
  * unit map) — for those only the command line is pinned. The first test
  * lists every step and job, so one that is added, removed or made
  * conditional has to be looked at here before the tests pass again.
+ *
+ * One run is not a command: the scrape that saves raw responses asks the
+ * live sites. For the one building whose saved pages such a run must leave
+ * alone, the program's own run is called, with Node's fetch stood in for.
  */
 
 const SCRAPE_JOB = jobSteps("refresh.yml", "scrape");
@@ -155,12 +162,40 @@ const snapshots = (p: Project): string[] => readdirSync(join(p.root, "data", "sn
 const readSnapshot = (p: Project, file: string): Snapshot =>
   SnapshotSchema.parse(JSON.parse(readFileSync(join(p.root, "data", "snapshots", file), "utf8")));
 
-/** The scrape step, kept offline. Its command is pinned first: nothing else is ever run with `--fixtures` added. */
-async function scrapeOffline(p: Project, event: string, flags: Ran): Promise<Ran> {
+/**
+ * The scrape step, kept offline. Its command is pinned first: nothing else is ever run with `--fixtures` added.
+ * `env` is for a stand-in the step is run with (the machine's clock, below).
+ */
+async function scrapeOffline(p: Project, event: string, flags: Ran, env: Record<string, string> = {}): Promise<Ran> {
   const step = stepNamed(SCRAPE_JOB, SCRAPE);
   expect(step.run).toBe("npm run refresh -- $REFRESH_ARGS");
-  return p.run(step, event, flagOutputs(flags), { append: " --fixtures" });
+  return p.run(step, event, flagOutputs(flags), { append: " --fixtures", env });
 }
+
+/**
+ * A stand-in for the machine's clock, for a step: the program's own clock starts at `instant`
+ * (helpers/moved-clock.cjs, loaded into the step's processes before anything else).
+ */
+const clockAt = (instant: string): Record<string, string> => ({
+  NODE_OPTIONS: `--require ${JSON.stringify(join(REPO, "scraper", "test", "helpers", "moved-clock.cjs"))}`,
+  REHEARSAL_CLOCK: instant,
+});
+
+/** 1250 LaSalle is read from a listing site: its page there, the file read before it, and its saved pages here. */
+const LASALLE = "1250-lasalle";
+const LASALLE_PAGE = "https://www.rentable.co/chicago-il/1250-lasalle";
+const LASALLE_ROBOTS = "https://www.rentable.co/robots.txt";
+const LASALLE_SAVED = join(REPO, "scraper", "fixtures", LASALLE);
+/** Every file of a folder, by name: its size and a digest of its bytes. */
+const bytesOf = (dir: string): Record<string, string> =>
+  Object.fromEntries(
+    readdirSync(dir)
+      .sort()
+      .map((name) => {
+        const bytes = readFileSync(join(dir, name));
+        return [name, `${bytes.length} bytes, sha256 ${createHash("sha256").update(bytes).digest("hex")}`];
+      }),
+  );
 
 /** A stand-in for `sleep` that returns at once and only writes down how long it was asked to sleep. */
 function standInForSleep(p: Project): { path: string; slept: string } {
@@ -820,7 +855,7 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const scrape = await scrapeOffline(p, "schedule", flags);
     expect(scrape.code, scrape.stderr).toBe(0);
     const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
-    expect(tracked).toHaveLength(8);
+    expect(tracked).toHaveLength(9);
     expect(scrape.written).toBe(`ok=${tracked.length}\ntotal=${tracked.length}\nfailed=\n`);
     const workflow = readFileSync(join(REPO, ".github", "workflows", "refresh.yml"), "utf8");
     const read = [...workflow.matchAll(/steps\.scrape\.outputs\.([a-z_]+)/g)].map((m) => m[1]!);
@@ -851,6 +886,16 @@ describe("the job from start to compiled data, command by command", { timeout: 3
       "the-sinclair": { lowestPossibleSentences: [sinclairWords] },
     });
     expect(summary).not.toContain("disagrees with buildings.json");
+    // 1250 LaSalle is read from Rentable's listing page, here from the saved copy of it. Its record says that no
+    // site was asked (no later run takes a rehearsal for the day's one reading), names the page, and counts the
+    // two things its reader asks for: the site's robots.txt, then the page. No other building's record is marked.
+    const lasalle = today.buildings.find((b) => b.buildingId === LASALLE)!;
+    expect(lasalle.offline).toBe(true);
+    expect(lasalle.source).toEqual({ adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 });
+    expect(lasalle.units).toHaveLength(11);
+    expect(lasalle.units.every((u) => u.priceFrom === true && u.sqft === null)).toBe(true);
+    expect(today.buildings.filter((b) => b.offline !== undefined || b.askedAt !== undefined || b.notAsked !== undefined).map((b) => b.buildingId)).toEqual([LASALLE]);
+    expect(summary).toContain(`| ${LASALLE} | ok | 11 listed | 2 |`);
 
     // Yesterday's run, so the next steps have something to compare with: the
     // same listings, except one studio or two-bedroom that cost $100 more.
@@ -1483,6 +1528,147 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     expect(existsSync(gh.called)).toBe(false);
   });
 
+  it("reads the saved pages as of the day they were saved, however far the calendar has moved on", async () => {
+    const p = project("years-on");
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const tracked = (JSON.parse(readFileSync(join(p.root, "buildings.json"), "utf8")) as { buildings: { id: string }[] }).buildings.map((b) => b.id);
+
+    // The machine's clock four and a half years on. 1250 LaSalle's page is judged by the day it is read on (a
+    // listing Rentable last updated more than 14 days before is not read): its saved copy carries its own clock
+    // (clock.json, 25 Dec 2026), and is read as of that.
+    const scrape = await scrapeOffline(p, "schedule", flags, clockAt("2031-07-04T15:00:00Z"));
+    expect(scrape.code, scrape.stderr).toBe(0);
+    expect(scrape.written).toBe(`ok=${tracked.length}\ntotal=${tracked.length}\nfailed=\n`);
+    expect(snapshots(p)).toHaveLength(1);
+    const run = readSnapshot(p, snapshots(p)[0]!);
+    // The run is dated by the moved clock: the program did run on it.
+    expect(run.timestamp).toMatch(/^2031-07-04T15:0\d:\d\dZ$/);
+    expect(run.buildings.map((b) => `${b.buildingId}: ${b.status}${b.error ? ` (${b.error})` : ""}`)).toEqual(tracked.map((id) => `${id}: ok`));
+    const lasalle = run.buildings.find((b) => b.buildingId === LASALLE)!;
+    expect(lasalle).toMatchObject({ offline: true, source: { adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 } });
+    expect(lasalle.units).toHaveLength(11);
+    // "Available Now" is the day of the saved page, and nothing is said of the page being old.
+    expect(lasalle.units.filter((u) => u.availableDate === "2026-12-25")).toHaveLength(8);
+    expect(lasalle.gaps).toBeUndefined();
+
+    // The same pages without their clock file, a day later by the moved clock: read by the machine's clock, they
+    // are years too old, and the record says so. (A copy in the throwaway project; the repository's are not touched.)
+    unlinkSync(join(p.root, "scraper", "fixtures"));
+    const copy = join(p.root, "scraper", "fixtures", LASALLE);
+    cpSync(LASALLE_SAVED, copy, { recursive: true });
+    unlinkSync(join(copy, "clock.json"));
+    const only = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "workflow_dispatch", inputs({ buildings: LASALLE, capture: "false", skyline: "false" }));
+    expect(only.code, only.stderr).toBe(0);
+    const unpinned = await scrapeOffline(p, "workflow_dispatch", only, clockAt("2031-07-05T15:00:00Z"));
+    expect(unpinned.code, unpinned.stderr).toBe(0);
+    expect(unpinned.written).toBe(`ok=0\ntotal=1\nfailed=${LASALLE}\n`);
+    expect(snapshots(p)).toHaveLength(2);
+    expect(readSnapshot(p, snapshots(p)[1]!).buildings).toEqual([
+      {
+        buildingId: LASALLE,
+        status: "error",
+        error: "Rentable last updated this listing on 2026-12-25, 1653 days before this reading: too old to be taken as today's prices",
+        offline: true,
+        source: { adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 },
+        units: [],
+      },
+    ]);
+  });
+
+  it("reads 1250 LaSalle's saved page although the snapshots on the branch hold a refusal of it: a rehearsal asks no site, and lifts no stop", async () => {
+    const p = project("refused");
+    // Three days ago Rentable refused the tracker. From then on no run asks it, until a person names the building.
+    const refusedAt = new Date(Date.now() - 3 * 24 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const refusal: Snapshot = {
+      schemaVersion: 1,
+      timestamp: refusedAt,
+      buildings: [
+        {
+          buildingId: LASALLE,
+          status: "error",
+          error: "Rentable refused the tracker's request for the listing page (HTTP 403, text/html, 9 bytes). A listing site that has refused is not asked again until a person asks.",
+          blocked: true,
+          askedAt: refusedAt,
+          source: { adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 },
+          units: [],
+        },
+      ],
+    };
+    writeFileSync(join(p.root, "data", "snapshots", `${refusedAt.replaceAll(":", "-")}.json`), JSON.stringify(SnapshotSchema.parse(refusal)));
+    expect(stopState(askHistory(p.root, LASALLE), "rentable")).toEqual({ why: "refused", since: refusedAt });
+
+    // The scheduled run, kept offline, names no building. On recorded pages the reader runs all the same.
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "schedule", inputs());
+    expect(flags.code, flags.stderr).toBe(0);
+    const scrape = await scrapeOffline(p, "schedule", flags);
+    expect(scrape.code, scrape.stderr).toBe(0);
+    expect(scrape.outputs).toMatchObject({ failed: "" });
+    expect(scrape.stdout).toContain("Scraping 1250 LaSalle (rentable)...");
+    expect(scrape.stdout).not.toContain("Not asking");
+    expect(snapshots(p)).toHaveLength(2);
+    const lasalle = readSnapshot(p, snapshots(p)[1]!).buildings.find((b) => b.buildingId === LASALLE)!;
+    expect(lasalle).toMatchObject({ status: "ok", offline: true, source: { adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 } });
+    expect(lasalle.units).toHaveLength(11);
+    expect(readFileSync(p.summary, "utf8")).toContain(`| ${LASALLE} | ok | 11 listed | 2 |`);
+
+    // And to the runs that do ask, the refusal stands as it stood: the rehearsal's record is passed over.
+    expect(stopState(askHistory(p.root, LASALLE), "rentable")).toEqual({ why: "refused", since: refusedAt });
+  });
+
+  it("a run that saves raw responses leaves 1250 LaSalle's saved pages byte for byte as they are", async () => {
+    // The page is not kept whole in the repository: its reader hands the recorder nothing, and a recorder that was
+    // handed nothing writes nothing. A run that saves responses asks the live sites, so this one is not run as a
+    // command: the program's own run (refresh in ../src/run.ts) is called with what the command line would hand it,
+    // and Node's fetch is stood in for, answering with the saved robots.txt and the saved page. No request is made.
+    const p = project("capture");
+    const flags = await p.run(stepNamed(SCRAPE_JOB, FLAGS), "workflow_dispatch", inputs({ buildings: LASALLE, capture: "true", skyline: "false" }));
+    expect(flags.code, flags.stderr).toBe(0);
+    expect(flags.outputs["refresh_args"]).toBe(`--buildings=${LASALLE} --capture`);
+
+    // The saved pages as a folder of the throwaway project's own, in place of its link to the repository's:
+    // whatever such a run wrote would land in the copy.
+    const before = bytesOf(LASALLE_SAVED);
+    expect(Object.keys(before)).toEqual(["clock.json", "listing.html", "manifest.json", "robots.txt"]);
+    unlinkSync(join(p.root, "scraper", "fixtures"));
+    const folder = join(p.root, "scraper", "fixtures", LASALLE);
+    cpSync(LASALLE_SAVED, folder, { recursive: true });
+    expect(bytesOf(folder)).toEqual(before);
+
+    const saved: Record<string, [file: string, contentType: string]> = {
+      [LASALLE_ROBOTS]: ["robots.txt", "text/plain"],
+      [LASALLE_PAGE]: ["listing.html", "text/html"],
+    };
+    const asked: string[] = [];
+    // A live run reads the page by the machine's clock: here the morning after the page was saved.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T14:20:00Z"));
+    vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const address = input instanceof Request ? input.url : String(input);
+      asked.push(address);
+      const answer = saved[address];
+      if (!answer) return Promise.reject(new Error(`asked for an address this rehearsal does not know: ${address}`));
+      return Promise.resolve(new Response(readFileSync(join(LASALLE_SAVED, answer[0])), { status: 200, headers: { "content-type": answer[1] } }));
+    });
+    for (const level of ["log", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
+    try {
+      const file = await refresh(p.root, { fixtures: false, capture: true, commit: false, buildings: [LASALLE] });
+      expect(asked).toEqual([LASALLE_ROBOTS, LASALLE_PAGE]);
+      const record = SnapshotSchema.parse(JSON.parse(readFileSync(file, "utf8"))).buildings[0]!;
+      expect(record).toMatchObject({ buildingId: LASALLE, status: "ok", askedAt: "2026-12-26T14:20:00Z", source: { adapter: "rentable", fetchedUrl: LASALLE_PAGE, requests: 2 } });
+      expect(record.units).toHaveLength(11);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+
+    // No file added, none changed, none removed; and nothing was written beside the folder.
+    expect(bytesOf(folder)).toEqual(before);
+    expect(readdirSync(join(p.root, "scraper", "fixtures"))).toEqual([LASALLE]);
+    expect(bytesOf(LASALLE_SAVED)).toEqual(before);
+  });
+
   it("a refresh that read no building is not the day's to the first job, unless a site refused the tracker", async () => {
     const p = project("unread");
     mkdirSync(join(p.root, ".github", "scripts"));
@@ -1508,6 +1694,12 @@ describe("the job from start to compiled data, command by command", { timeout: 3
     const file = snapshots(p)[0]!;
     const snap = readSnapshot(p, file);
     expect(snap.buildings.map((b) => `${b.buildingId}: ${b.status}${b.blocked ? ", refused" : ""}`)).toEqual(tracked.map((id) => `${id}: error`));
+    // 1250 LaSalle among them. Its reader stops asking once Rentable has refused it, until a person asks again: a
+    // page missing from the recorded ones is no refusal, and the record of a run on recorded pages says that it
+    // asked no site.
+    const lasalle = snap.buildings.find((b) => b.buildingId === LASALLE)!;
+    expect(lasalle).toMatchObject({ status: "error", offline: true, error: "Rentable no longer has this page (HTTP 404)" });
+    expect(lasalle.blocked).toBeUndefined();
 
     // The next run GitHub starts does not take that for the day's refresh. This is the join between the two
     // programs again: how the scraper writes down a building it could not read is what the first job goes by.

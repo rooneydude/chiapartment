@@ -572,6 +572,38 @@
         "The Rent column here is base rent. The building's feed lists no monthly charges, so each run also reads its Fees page, which requires a Utility & Service Amenity fee ($95–$195 a month by floor plan) and Zentro internet ($75–$95 a month, no opt-out) on top of rent: a row's detail adds the two for its floor plan ($170–$290 a month). ComEd electricity and renter's insurance are extra."
       ],
       "publishes": {"leaseLength": true, "leaseTable": false, "moveInDate": true, "sqft": true}
+    },
+    {
+      "id": "1250-lasalle",
+      "name": "1250 LaSalle",
+      "address": "1250 N LaSalle Dr, Chicago, IL 60610",
+      "lat": 41.90528,
+      "lon": -87.6335,
+      "url": "https://www.1250lasalle.com/",
+      "adapter": "rentable",
+      "readFrom": {
+        "name": "Rentable",
+        "url": "https://www.rentable.co/chicago-il/1250-lasalle"
+      },
+      "geometry": {
+        "floors": 18,
+        "floorHeightM": 2.6,
+        "groundFloorOffsetM": 2.2,
+        "osmWayId": 210679443
+      },
+      "unitMapping": {
+        "scheme": "floor-prefix",
+        "stackDigits": 2,
+        "stacks": {}
+      },
+      "neighborhood": "Old Town",
+      "dataNotes": [
+        "The building’s own leasing site answers programs with a check for humans, which the tracker never goes around. Its rents are read instead from the building’s listing on Rentable, a listing site.",
+        "Rentable prints each apartment’s rent as a starting price (“$2,139+”): the rent for a given move-in date and lease length can be higher. It gives no lease lengths and no monthly charges, and the tracker records no apartment sizes from it; ask the leasing office for those. Apartments it shows as rented are left out.",
+        "Rentable’s terms of use do not allow programs to read its pages. The tracker reads this one page by its owner’s decision. By itself it asks at most once a day; it says that it is a program; and it first reads the file in which Rentable tells programs what they may read (robots.txt). If Rentable refuses, or if five readings in a row fail, it stops asking until a person asks again.",
+        "Rentable gives no position for an apartment, so each one is drawn as a band round its floor, the side unknown."
+      ],
+      "publishes": {"leaseLength": false, "leaseTable": false, "moveInDate": true, "sqft": false}
     }
   ]
 }
