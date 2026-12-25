@@ -483,6 +483,86 @@ describe("describeRun (the CI summary and health check)", () => {
     expect(run.ok).toBe(0);
     expect(run.failed).toEqual(["a"]);
   });
+
+  it("names a building the run did not ask as not asked, with the reason, and counts it apart from those that failed", () => {
+    const LISTING = "https://www.rentable.co/chicago-il/1250-lasalle";
+    const again = "To ask again, start the “Refresh prices” run by hand with this building named (buildings: 1250-lasalle).";
+    // The sentences a run writes into such a record (notAskedRecord in ../src/run.ts), with the id of the building they are for.
+    const sentences = {
+      refused: `Rentable refused the tracker on 2026-11-14; a listing site that has refused is not asked again until a person asks. Nothing was requested in this run. ${again}`,
+      failing: `Five readings of Rentable in a row had failed by 2026-11-14; the reader stopped asking until a person asks. Nothing was requested in this run. ${again}`,
+      "asked-today": "Rentable was already asked on 2026-11-16 at 8:20 AM, Chicago time; this reader asks at most once a day. Nothing was requested in this run.",
+      "history-unreadable": "The record of earlier readings could not be read, so Rentable was not asked.",
+    } as const;
+    const notAsked = (buildingId: string, why: keyof typeof sentences, since?: string): Snapshot["buildings"][number] => ({
+      buildingId,
+      status: "error",
+      notAsked: { why, ...(since !== undefined ? { since } : {}) },
+      error: sentences[why],
+      source: { adapter: "rentable", fetchedUrl: LISTING, requests: 0 },
+      units: [],
+    });
+    const run = describeRun(
+      snap([
+        { buildingId: "a", ...ok([unit("101", 2000)]) },
+        { buildingId: "b", status: "error", error: "fetch failed", source: { adapter: "x", fetchedUrl: "https://b/" }, units: [] },
+        notAsked("1250-lasalle", "refused", "2026-11-14T14:20:00Z"),
+        notAsked("stopped-failing", "failing", "2026-11-14T14:20:00Z"),
+        notAsked("asked-today", "asked-today", "2026-11-16T14:20:00Z"),
+        notAsked("no-record", "history-unreadable"),
+      ]),
+      [{ id: "a" }, { id: "b" }, { id: "1250-lasalle" }, { id: "stopped-failing" }, { id: "asked-today" }, { id: "no-record" }],
+    );
+    expect(run).toMatchObject({
+      ok: 1,
+      total: 6,
+      // What the workflow's health check is handed: the building that was asked and could not be read, and no other.
+      failed: ["b"],
+      notAsked: ["1250-lasalle", "stopped-failing", "asked-today", "no-record"],
+    });
+    const lines = run.markdown.split("\n");
+    expect(lines[0]).toBe("### Scrape 2026-11-16T14:20:00Z: 1/6 buildings ok, 4 not asked");
+    // Each sentence whole: the way to ask again is at its end, and a cell holds 300 characters.
+    expect(lines).toContain(`| 1250-lasalle | not asked: refused earlier | ${sentences.refused} | 0 |`);
+    expect(lines).toContain(`| stopped-failing | not asked: its readings kept failing | ${sentences.failing} | 0 |`);
+    expect(lines).toContain(`| asked-today | not asked: already asked today | ${sentences["asked-today"]} | 0 |`);
+    expect(lines).toContain(`| no-record | not asked: the record of earlier readings could not be read | ${sentences["history-unreadable"]} | 0 |`);
+    expect(lines).toContain("| b | FAILED | fetch failed | ? |");
+    expect(lines.filter((line) => /FAILED|refused by the site/.test(line))).toEqual(["| b | FAILED | fetch failed | ? |"]);
+  });
+
+  it("marks a building that was asked again because a person named it, although its reader had stopped; and says nothing new of a run without one", () => {
+    const buildings = snap([
+      { buildingId: "a", ...ok([unit("101", 2000)]) },
+      { buildingId: "b", status: "error", error: "fetch failed", source: { adapter: "x", fetchedUrl: "https://b/", requests: 2 }, units: [] },
+      { buildingId: "c", status: "error", error: "HTTP 403", blocked: true, source: { adapter: "x", fetchedUrl: "https://c/", requests: 1 }, units: [] },
+      { buildingId: "d", ...ok([unit("101", 2000)]) },
+    ]);
+    const config = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+    const marked = describeRun(buildings, config, { askedAgain: ["a", "b", "c"] });
+    expect(marked.markdown.split("\n").slice(0, 8)).toEqual([
+      "### Scrape 2026-11-16T14:20:00Z: 2/4 buildings ok",
+      "",
+      "| Building | Result | Detail | Requests |",
+      "| --- | --- | --- | --- |",
+      "| a | ok, asked again by name although its reader had stopped | 1 listed | ? |",
+      "| b | FAILED, asked again by name although its reader had stopped | fetch failed | 2 |",
+      "| c | refused by the site, asked again by name although its reader had stopped | HTTP 403 | 1 |",
+      "| d | ok | 1 listed | ? |",
+    ]);
+    expect(marked).toMatchObject({ ok: 2, total: 4, failed: ["b", "c"], notAsked: [] });
+
+    // No notes, or empty ones: the summary of every run before these were there, to the letter.
+    const plain = describeRun(buildings, config);
+    expect(plain.markdown).toBe(describeRun(buildings, config, { askedAgain: [] }).markdown);
+    expect(plain.markdown.split("\n").slice(4, 8)).toEqual([
+      "| a | ok | 1 listed | ? |",
+      "| b | FAILED | fetch failed | 2 |",
+      "| c | refused by the site | HTTP 403 | 1 |",
+      "| d | ok | 1 listed | ? |",
+    ]);
+    expect(plain.markdown.split("\n")[0]).toBe("### Scrape 2026-11-16T14:20:00Z: 2/4 buildings ok");
+  });
 });
 
 describe("one bad row must not cost the whole run", () => {
@@ -535,6 +615,31 @@ describe("one bad row must not cost the whole run", () => {
       ["b", "error", 0],
     ]);
     expect(snap.buildings[1]!.error).toMatch(/does not fit the snapshot format \(units\.0\.price/);
+  });
+
+  it("keeps, in such an error, what the entry says of its reading: made on recorded pages, or over at which instant", () => {
+    // Written for a building whose reader asks once, whose asks are counted from its records: the reading was made,
+    // or was not, whatever became of what it read.
+    const bad = ok([{ ...unit("201", 3000), price: -5 }]);
+    const snap = {
+      schemaVersion: 1 as const,
+      timestamp: "2026-11-16T05:59:00Z",
+      buildings: [
+        { buildingId: "a", ...bad, askedAt: "2026-11-16T06:02:00Z" },
+        { buildingId: "b", ...bad, offline: true },
+        { buildingId: "c", ...bad },
+      ],
+    } as Snapshot;
+    expect(quarantineInvalidBuildings(snap)).toEqual(["a", "b", "c"]);
+    const error = expect.stringMatching(/does not fit the snapshot format \(units\.0\.price/);
+    const source = { adapter: "oldtownpark", fetchedUrl: "https://oldtownpark.com/" };
+    expect(snap.buildings).toEqual([
+      { buildingId: "a", status: "error", error, askedAt: "2026-11-16T06:02:00Z", source, units: [] },
+      { buildingId: "b", status: "error", error, offline: true, source, units: [] },
+      // Every other building's is as it always was.
+      { buildingId: "c", status: "error", error, source, units: [] },
+    ]);
+    expect(Object.keys(snap.buildings[2]!)).toEqual(["buildingId", "status", "error", "source", "units"]);
   });
 });
 

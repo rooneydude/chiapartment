@@ -105,7 +105,16 @@ jobs:
       total: ${{ steps.scrape.outputs.total }}
       failed: ${{ steps.scrape.outputs.failed }}
     steps:
+      # The branch as it is now, as in the job before, not the commit GitHub
+      # started this run from: a run that waited its turn, or was run again
+      # from its page, must scrape from the branch as it is by then, so that
+      # it sees the readings and the refusals recorded since it was started.
+      # A reader that asks its source at most once a day, and not at all
+      # after a refusal, goes by those records. (The job's token stays in
+      # this checkout: the commit step pushes from it.)
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

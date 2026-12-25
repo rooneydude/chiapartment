@@ -24,13 +24,18 @@ afterAll(() => {
   for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });
 });
 
-/** How a building fared in a snapshot: read, failed (a dead network, a page the scraper could not make out), or refused by the site's bot protection. */
-type Fared = "read" | "failed" | "refused";
+/**
+ * How a building fared in a snapshot: read, failed (a dead network, a page the scraper could not make out), refused
+ * by the site's bot protection, or not asked at all (its reader asks its source once a day at most, and not once it
+ * has stopped: BuildingSnapshot.notAsked).
+ */
+type Fared = "read" | "failed" | "refused" | "not asked";
 /**
  * A snapshot on the branch: when it was taken, and (unless every building) which buildings it covers, how each
- * fared (unless said: all read but The Leo, which failed), or its text as it stands.
+ * fared (unless said: all read but The Leo, which failed), or its text as it stands. `notAsked` is what the record
+ * of a building that was not asked gives as the reason (unless said: its reader was refused a week before).
  */
-type Taken = string | { at: string; buildings?: string[]; fared?: (id: string) => Fared; text?: string };
+type Taken = string | { at: string; buildings?: string[]; fared?: (id: string) => Fared; text?: string; notAsked?: { why: string; since?: string } };
 const fileName = (at: string): string => `${at.replace(/:/g, "-")}.json`;
 
 /** A project with these snapshots, and this list of buildings (null: no readable list). */
@@ -43,9 +48,16 @@ function tree(taken: Taken[], buildings: string[] | null = ALL): string {
     const at = typeof t === "string" ? t : t.at;
     const covered = typeof t === "string" ? ALL : (t.buildings ?? ALL);
     const fared = (typeof t !== "string" ? t.fared : undefined) ?? ((id: string): Fared => (id === "the-leo" ? "failed" : "read"));
+    const notAsked = (typeof t !== "string" ? t.notAsked : undefined) ?? { why: "refused", since: "2026-11-24T14:20:00Z" };
     const building = (buildingId: string) => {
       const how = fared(buildingId);
-      return { buildingId, status: how === "read" ? "ok" : "error", ...(how === "refused" ? { blocked: true } : {}) };
+      return {
+        buildingId,
+        status: how === "read" ? "ok" : "error",
+        ...(how === "refused" ? { blocked: true } : {}),
+        // As a run writes it: an error that is not `blocked`, the reason, and a count of requests that is 0.
+        ...(how === "not asked" ? { notAsked, source: { adapter: "rentable", fetchedUrl: "https://www.rentable.co/chicago-il/1250-lasalle", requests: 0 }, units: [] } : {}),
+      };
     };
     const text = typeof t !== "string" && t.text !== undefined ? t.text : JSON.stringify({ schemaVersion: 1, timestamp: at, buildings: covered.map(building) });
     writeFileSync(join(root, "data", "snapshots", fileName(at)), text);
@@ -251,6 +263,53 @@ describe("a run GitHub started on the schedule", () => {
     // One site refusing and the others failing: the same. Another try would ask the site that refused a second time.
     const one = tree([YESTERDAY, { at: THIS_MORNING, fared: (id) => (id === "the-leo" ? "refused" : "failed") }]);
     expect((await ask(one, "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
+  });
+
+  it("does not take a building the run did not ask for one that was read, nor for one a site refused: its record is there so that the snapshot covers every building, and for no more", async () => {
+    // Nine buildings, the ninth read from a listing site by a reader that asks at most once a day, and not at all once it has stopped.
+    const NINE = [...ALL, "the-sinclair", "exhibit-on-superior", "1250-lasalle"];
+    const before = { at: YESTERDAY, buildings: NINE };
+    const withNinth = (others: Fared) => (id: string): Fared => (id === "1250-lasalle" ? "not asked" : others);
+    const reasons = [
+      { why: "refused", since: "2026-11-24T14:20:00Z" },
+      { why: "failing", since: "2026-11-24T14:20:00Z" },
+      { why: "asked-today", since: "2026-12-01T14:05:00Z" },
+      { why: "history-unreadable" },
+    ];
+    for (const notAsked of reasons) {
+      // 8:12 AM: eight buildings asked and none read (a dead network), the ninth not asked. No building was read and no
+      // site said no, so the morning is tried once more, as it is without a ninth building.
+      const unread = tree([before, { at: THIS_MORNING, buildings: NINE, fared: withNinth("failed"), notAsked }], NINE);
+      const again = await ask(unread, "2026-12-01T15:17:00Z");
+      expect(again.wrote, notAsked.why).toBe("due=true\n");
+      expect(again.said, notAsked.why).toContain("A refresh is due: the refresh taken at Dec 1, 8:12 AM read none of the buildings (it is tried once more).");
+
+      // The second try fares the same: that is all for today, as for any two tries that read nothing.
+      const twice = tree([before, { at: THIS_MORNING, buildings: NINE, fared: withNinth("failed"), notAsked }, { at: "2026-12-01T15:20:00Z", buildings: NINE, fared: withNinth("failed"), notAsked }], NINE);
+      const stopped = await ask(twice, "2026-12-01T16:17:00Z");
+      expect(stopped.wrote, notAsked.why).toBe("due=false\n");
+      expect(stopped.said, notAsked.why).toContain("Nothing to do: 2 refreshes for Tue, Dec 1 read none of the buildings");
+
+      // The other buildings read (The Leo failing, as on any morning), the ninth not asked: the day's refresh is done.
+      const done = tree([before, { at: THIS_MORNING, buildings: NINE, notAsked, fared: (id) => (id === "1250-lasalle" ? "not asked" : id === "the-leo" ? "failed" : "read") }], NINE);
+      const nothing = await ask(done, "2026-12-01T15:17:00Z");
+      expect(nothing.wrote, notAsked.why).toBe("due=false\n");
+      expect(nothing.said, notAsked.why).toContain("Nothing to do: the refresh for Tue, Dec 1 was done at Dec 1, 8:12 AM, Chicago time (2026-12-01T14-12-05Z.json).");
+    }
+
+    // The same snapshots with the ninth building left out, as if a run that did not ask wrote nothing for it: neither
+    // covers every building, so neither is the day's refresh, and one would be asked for every hour of the day.
+    for (const others of ["failed", "read"] as const) {
+      const partial = tree([before, { at: THIS_MORNING, buildings: NINE.slice(0, 8), fared: () => others }], NINE);
+      const run = await ask(partial, "2026-12-01T15:17:00Z");
+      expect(run.wrote, others).toBe("due=true\n");
+      expect(run.said, others).toContain("A refresh is due: no snapshot of every building has been taken yet for Tue, Dec 1 (what was taken covers only some of them, or cannot be read).");
+    }
+
+    // And had the record of not asking been marked as a refusal is (`blocked`), the morning on which nothing was read
+    // would have passed for the day's refresh, and the eight buildings would not have been tried again.
+    const asRefused = tree([before, { at: THIS_MORNING, buildings: NINE, fared: (id) => (id === "1250-lasalle" ? "refused" : "failed") }], NINE);
+    expect((await ask(asRefused, "2026-12-01T15:17:00Z")).wrote).toBe("due=false\n");
   });
 
   it("goes by any snapshot of the day when the list of buildings cannot be read, and says so", async () => {

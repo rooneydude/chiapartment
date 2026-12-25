@@ -98,7 +98,7 @@ main() {
     # (the ${x[@]+…} form: an empty list is nothing at all, in every version of bash)
     if ! git ${merging[@]+"${merging[@]}"} pull --rebase origin "${branch}"; then
       git rebase --abort 2> /dev/null || true # back on this run's commit, for whoever looks
-      echo "::error::Today's snapshot was not pushed: the push was rejected, and replaying this run's commit on top of origin/${branch} failed (git's message above). Start a new run: a re-run of this one would start from the same commit."
+      echo "::error::Today's snapshot was not pushed: the push was rejected, and replaying this run's commit on top of origin/${branch} failed (git's message above). Start a new run, or run this one again: either starts from the branch as it is by then."
       exit 1
     fi
   done

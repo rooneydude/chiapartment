@@ -410,6 +410,38 @@ describe("the refresh workflow keeps no logic of its own", () => {
     expect(existsSync(join(REPO, ".github", "scripts", "refresh-due.mjs"))).toBe(true);
   });
 
+  it("the scrape job reads the branch as it is when its turn comes too, not the commit the run was started from", () => {
+    // A run that waited its turn, or that somebody started again from its
+    // page, has to scrape from the branch as it is by then: a reader that
+    // asks its source at most once a day, and not at all once it has been
+    // refused, goes by the readings and the refusals in data/snapshots, and
+    // those recorded since the run was started are only on the branch.
+    const scrape = readJob("refresh.yml", "scrape");
+    const checkout = scrape.steps[0]!;
+    expect(checkout.keys).toEqual({ uses: "actions/checkout@v4" });
+    // The branch, as the first job's checkout has it, and nothing more: the
+    // job's token stays in this checkout, because the commit step pushes
+    // from it (the first job's is the one that leaves it out).
+    expect(checkout.with).toEqual({ ref: "${{ github.ref_name }}" });
+    expect(readJob("refresh.yml", "due").steps[0]!.with["ref"]).toBe(checkout.with["ref"]);
+    // The one checkout of the job, and its first step: a second one further
+    // down would put the tree back, and take the run's own snapshot with it.
+    expect(scrape.steps.map((s) => s.keys["uses"] ?? "").filter((uses) => uses.startsWith("actions/checkout"))).toEqual(["actions/checkout@v4"]);
+    // The rest of what the job's `uses:` steps are handed, as it was.
+    expect(scrape.steps.filter((s) => s.keys["uses"] !== undefined).map((s) => [s.keys["uses"], s.with])).toEqual([
+      ["actions/checkout@v4", { ref: "${{ github.ref_name }}" }],
+      ["actions/setup-node@v4", { "node-version": "22", cache: "npm" }],
+      ["actions/cache@v4", { path: "~/.cache/ms-playwright", key: "playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}" }],
+    ]);
+    // And the words beside it say why, so that the next reader of the file does not take it out.
+    const comments = refreshJobText("scrape")
+      .split("\n")
+      .filter((line) => line.trim().startsWith("#"))
+      .map((line) => line.trim().slice(1).trim())
+      .join(" ");
+    expect(comments).toContain("so that it sees the readings and the refusals recorded since it was started");
+  });
+
   it("the site is built by one command, whose first half this file runs, and then looked at", () => {
     expect(jobNames("deploy.yml")).toEqual(["publish", "verify", "alarm"]);
     // Started three ways and no other — by a push to the published branch, by

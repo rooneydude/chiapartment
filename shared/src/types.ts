@@ -390,7 +390,9 @@ export const UnitListingSchema = z.object({
   /**
    * The source printed this rent as a starting price ("$2,139+"): the rent
    * for a given move-in date and lease length can be higher. Set only where
-   * the source prints the rent so, never worked out.
+   * the source prints the rent so, never worked out. A record of what was
+   * printed: the "+" a rent is shown with goes by the building (rentPlus in
+   * ./source.ts), not by this.
    */
   priceFrom: z.literal(true).optional(),
   /**
@@ -497,21 +499,66 @@ export const BuildingSnapshotSchema = z.object({
    */
   blocked: z.boolean().optional(),
   /**
-   * With status "error": this run did not ask the source at all. Its reader
-   * had been refused on an earlier run and waits for a person (the runner's
-   * policy for a reader that asks once: Adapter.asksOnce in
-   * scraper/src/adapters/types.ts). Never with `blocked`: this run was not
-   * refused, it did not ask.
+   * With status "error": this run did not ask the source at all, and why.
+   * Its reader had stopped, after a refusal ("refused") or after five
+   * readings in a row that failed ("failing"), and waits for a person; or it
+   * had already asked that day ("asked-today"); or the record of its earlier
+   * readings could not be read ("history-unreadable"). `since` is the
+   * timestamp of the run that settles it: the refusal, the fifth failure in
+   * a row, or the earlier ask of the same day (none for
+   * "history-unreadable"). The runner's policy for a reader that asks once:
+   * Adapter.asksOnce in scraper/src/adapters/types.ts.
+   *
+   * Never with `blocked`. `blocked` keeps its one meaning, "the source
+   * answered no in this run", and the scheduler relies on it
+   * (.github/scripts/refresh-due.mjs): a refresh in which a site refused
+   * counts as the day's, while one that read no building and was refused by
+   * none is tried again. A record of not asking must not make a day on which
+   * nothing could be read pass for the first kind.
    */
-  notAsked: z.literal(true).optional(),
+  notAsked: z
+    .object({
+      why: z.enum(["refused", "failing", "asked-today", "history-unreadable"]),
+      since: z.string().optional(),
+    })
+    .optional(),
+  /**
+   * This record was read from recorded pages (a --fixtures run): no source
+   * was asked, whatever `status` and `blocked` say. Written only for a
+   * building whose reader asks once (Adapter.asksOnce in
+   * scraper/src/adapters/types.ts), whose asks are counted from its records:
+   * the rules that count them pass such a record over, so a run on recorded
+   * pages neither lifts a stop, nor counts as the day's reading, nor as a
+   * reading that failed. Every other building's record is as it always was.
+   */
+  offline: z.literal(true).optional(),
+  /**
+   * The instant this run's reading of the source was over, where the
+   * building's reader asks once and the run asked: what the day's one
+   * reading is counted from. The snapshot's `timestamp` is the time its run
+   * started, and a run takes minutes to reach each building, so the two can
+   * lie on either side of midnight. Never with `notAsked` or `offline`:
+   * such a run asked nothing.
+   */
+  askedAt: z.string().optional(),
   source: z.object({
     adapter: z.string(),
     /**
-     * The page the data was read from (the first URL the adapter requested).
-     * Snapshots before 2026-11-15 carry the building's home page here.
+     * The page the data was read from: the first URL the adapter requested
+     * or, for a building read from a listing site (BuildingConfig.readFrom),
+     * that listing page in every record, whatever came of the run (its
+     * reader asks for the site's robots.txt first, and a run that did not
+     * ask requested nothing: `requests: 0` is valid). Snapshots before
+     * 2026-11-15 carry the building's home page here.
      */
     fetchedUrl: z.string(),
-    /** How many requests the scrape made to the site. */
+    /**
+     * How many requests the scrape made to the site. For a building read
+     * from a listing site the count is written where it is 0 as well: where
+     * the run did not ask (notAsked), and where the reading failed before
+     * its first request. For any other building it is left out where nothing
+     * was requested.
+     */
     requests: z.number().int().nonnegative().optional(),
   }),
   units: z.array(UnitListingSchema),
@@ -560,6 +607,8 @@ export const BuildingSnapshotSchema = z.object({
     .optional(),
 });
 export type BuildingSnapshot = z.infer<typeof BuildingSnapshotSchema>;
+/** Why a run did not ask a building's source (BuildingSnapshot.notAsked). */
+export type NotAskedWhy = NonNullable<BuildingSnapshot["notAsked"]>["why"];
 
 export const SnapshotSchema = z.object({
   schemaVersion: z.literal(1),
@@ -948,11 +997,13 @@ export interface BuildingHistory {
     /** How many scrape attempts in a row have failed, this one included. */
     failedRuns?: number;
     /**
-     * The building's reader has stopped asking: its source refused it in the
-     * run of that timestamp, and it asks again only when a person names the
-     * building in a refresh (see BuildingSnapshot.notAsked).
+     * The building's reader has stopped asking its source, since the run of
+     * that timestamp: the run its source refused it in ("refused"), or the
+     * fifth in a row of readings that failed ("failing"). It asks again only
+     * when a person names the building in a refresh (see
+     * BuildingSnapshot.notAsked).
      */
-    stopped?: { since: string };
+    stopped?: { since: string; why: "refused" | "failing" };
   } | null;
   /**
    * Calendar-day diff on focus.beds (Chicago timezone). Additive field for

@@ -2,18 +2,20 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SnapshotSchema, type BuildingsConfig } from "../../shared/src/types";
 import { buildData, loadSnapshots } from "./build-data";
-import { describeFlags, flagOutputs, resolveRefreshFlags, type RefreshRequest } from "./ci-flags";
-import { describeRun, loadConfig, refresh } from "./run";
+import { describeFlags, flagOutputs, resolveRefreshFlags, triggerTextAt, type RefreshRequest } from "./ci-flags";
+import { describeRun, loadConfig, refresh, type RunNotes } from "./run";
 
 /**
  * Tell the CI run what happened, where a person will see it: a per-building
  * table on the run's summary page, and step outputs (`ok`, `total`,
  * `failed`) the workflow uses to fail loudly when nothing could be scraped.
- * A no-op outside GitHub Actions.
+ * A building the run did not ask is not among the failed. `notes` is what
+ * the run did that its snapshot has no place for. A no-op outside GitHub
+ * Actions.
  */
-function reportRun(snapshotFile: string, config: BuildingsConfig): void {
+function reportRun(snapshotFile: string, config: BuildingsConfig, notes: RunNotes): void {
   const snap = SnapshotSchema.parse(JSON.parse(readFileSync(snapshotFile, "utf8")));
-  const run = describeRun(snap, config.buildings);
+  const run = describeRun(snap, config.buildings, notes);
   if (process.env["GITHUB_OUTPUT"]) {
     appendFileSync(
       process.env["GITHUB_OUTPUT"],
@@ -59,16 +61,21 @@ try {
   switch (command) {
     case "refresh": {
       const buildingsFlag = flags.get("buildings");
-      const file = await refresh(root, {
-        fixtures: flags.get("fixtures") === true,
-        capture: flags.get("capture") === true,
-        commit: flags.get("commit") === true,
-        buildings:
-          typeof buildingsFlag === "string" && buildingsFlag.length > 0
-            ? buildingsFlag.split(",").map((s) => s.trim())
-            : null,
-      });
-      reportRun(file, loadConfig(root));
+      const notes: RunNotes = { askedAgain: [] };
+      const file = await refresh(
+        root,
+        {
+          fixtures: flags.get("fixtures") === true,
+          capture: flags.get("capture") === true,
+          commit: flags.get("commit") === true,
+          buildings:
+            typeof buildingsFlag === "string" && buildingsFlag.length > 0
+              ? buildingsFlag.split(",").map((s) => s.trim())
+              : null,
+        },
+        notes,
+      );
+      reportRun(file, loadConfig(root), notes);
       break;
     }
     case "build-data":
@@ -78,14 +85,20 @@ try {
     // Prints it, and writes the step outputs the workflow reads.
     case "ci-flags": {
       const triggerFile = join(root, ".github", "refresh-trigger");
+      const event = process.env["GITHUB_EVENT_NAME"] ?? "";
+      // On GitHub a run started by a commit to the trigger file goes by that commit's file: the folder holds the
+      // branch as it is by now, and a later commit's words are for the run that commit starts (triggerTextAt).
+      // Anywhere else, and for a run started any other way (which takes no flags from the file), the folder's file.
+      const startedBy = event === "push" ? (process.env["GITHUB_SHA"] ?? "") : "";
+      if (startedBy !== "") console.log(`The trigger file is read as it is in ${startedBy}, the commit this run was started by.`);
       const request: RefreshRequest = {
-        event: process.env["GITHUB_EVENT_NAME"] ?? "",
+        event,
         inputs: {
           buildings: process.env["INPUT_BUILDINGS"],
           capture: process.env["INPUT_CAPTURE"],
           skyline: process.env["INPUT_SKYLINE"],
         },
-        triggerText: existsSync(triggerFile) ? readFileSync(triggerFile, "utf8") : null,
+        triggerText: startedBy !== "" ? triggerTextAt(root, startedBy) : existsSync(triggerFile) ? readFileSync(triggerFile, "utf8") : null,
       };
       const resolved = resolveRefreshFlags(
         request,

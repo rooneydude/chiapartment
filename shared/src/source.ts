@@ -1,4 +1,4 @@
-import type { BuildingConfig, UnitListing } from "./types";
+import type { BuildingConfig } from "./types";
 
 /**
  * Where a building's rents are read from, and what a sentence calls it:
@@ -25,9 +25,16 @@ export function sourceOf(b: Pick<BuildingConfig, "url" | "readFrom">): Source {
     : { listing: false, site: "the site", Site: "The site", url: b.url };
 }
 
-/** The "+" a starting price is written with ("$2,139+"); nothing after any other rent. */
-export function rentPlus(u: Pick<UnitListing, "priceFrom">): "+" | "" {
-  return u.priceFrom === true ? "+" : "";
+/**
+ * The "+" every rent of a building read from a listing site is written with
+ * ("$2,139+"): what such a site lists are starting prices. It goes by the
+ * building, not by the number: a rent the listing site happened to print
+ * without its plus (UnitListing.priceFrom records which it printed with one)
+ * is written with one all the same, so that no rent of such a building can
+ * be shown bare. Nothing after a rent read from a building's own site.
+ */
+export function rentPlus(s: Source): "+" | "" {
+  return s.listing ? "+" : "";
 }
 
 /** What a starting price means, in the source's name: the note that goes with each one shown. */

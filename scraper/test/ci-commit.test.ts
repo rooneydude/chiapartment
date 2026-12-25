@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { triggerTextAt } from "../src/ci-flags";
 
 /**
  * The step of the refresh job that commits the day's snapshot and pushes it,
@@ -403,6 +404,51 @@ describe("the refresh job's commit step", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("in a checkout into which the flags step fetched the commit that started the run", () => {
+    // A run started by a commit to the trigger file reads that commit's file (triggerTextAt in ci-flags.ts). Where
+    // the branch had moved on before the job checked it out, the commit is fetched into the checkout by the step
+    // before the scrape: one more commit there, on no branch. The commit step is run in what that leaves.
+    const NOTHING_OF_THE_MACHINES = Object.entries(ISOLATED);
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("commits and pushes as ever, and replays this run's commit on what landed meanwhile", () => {
+      const { origin, other } = world("after-the-flags-step");
+      const started = lands(other, "a refresh asked for by a commit", { ".github/refresh-trigger": "buildings=the-leo\n" });
+      const newest = lands(other, "and something else after it", { "README.md": "tracker, improved\n" });
+      // The job's checkout: one commit deep, of the branch as it is when the job's turn comes.
+      const checkout = join(SANDBOX, "after-the-flags-step", "checkout");
+      git(SANDBOX, "clone", "-q", "--depth", "1", `file://${origin}`, checkout);
+      expect(git(checkout, "rev-parse", "HEAD")).toBe(newest);
+
+      for (const [name, value] of NOTHING_OF_THE_MACHINES) vi.stubEnv(name, value);
+      expect(triggerTextAt(checkout, started)).toBe("buildings=the-leo\n");
+      // Fetched, and on no branch: the checkout is where it was.
+      expect(readFileSync(join(checkout, ".git", "FETCH_HEAD"), "utf8")).toContain(started);
+      expect(git(checkout, "rev-parse", "HEAD")).toBe(newest);
+      expectTidy(checkout);
+
+      // The scrape wrote its snapshot; another run's landed first.
+      write(checkout, TODAY, PRICES);
+      lands(other, "data: snapshot 2026-11-19T22:05:00Z", { [EARLIER]: THEIR_PRICES });
+      const run = commitResults(checkout);
+      expect(run.code, run.output).toBe(0);
+      expect(run.output.match(/Push rejected/g)).toHaveLength(1);
+      expect(remoteFile(origin, TODAY)).toBe(PRICES);
+      expect(remoteFile(origin, EARLIER)).toBe(THEIR_PRICES);
+      expect(remoteFile(origin, ".github/refresh-trigger")).toBe("buildings=the-leo\n");
+      expect(subjects(origin).slice(1)).toEqual(["data: snapshot 2026-11-19T22:05:00Z", "and something else after it", "a refresh asked for by a commit", "seed"]);
+      expect(git(origin, "rev-list", "--merges", "--count", "main")).toBe("0");
+      expectTidy(checkout);
+
+      // And with nothing landing meanwhile: the next day's snapshot goes straight on top.
+      write(checkout, "data/snapshots/2026-11-20T22-11-27Z.json", PRICES);
+      const next = commitResults(checkout);
+      expect(next.code, next.output).toBe(0);
+      expect(next.output).not.toContain("Push rejected");
+      expect(remoteFile(origin, "data/snapshots/2026-11-20T22-11-27Z.json")).toBe(PRICES);
+    });
+  });
+
   describe("a unit map that cannot be merged does not hold up the prices", () => {
     /**
      * The day's prices are on the branch, on top of what landed, exactly as
@@ -454,7 +500,7 @@ describe("the refresh job's commit step", { timeout: 60_000 }, () => {
     function expectStopped(run: Ran, origin: string, runner: string, landed: string, thisRunsFiles: string[]): void {
       expect(run.code).toBe(1);
       expect(run.output).toContain(
-        "::error::Today's snapshot was not pushed: the push was rejected, and replaying this run's commit on top of origin/main failed (git's message above). Start a new run: a re-run of this one would start from the same commit.",
+        "::error::Today's snapshot was not pushed: the push was rejected, and replaying this run's commit on top of origin/main failed (git's message above). Start a new run, or run this one again: either starts from the branch as it is by then.",
       );
       expect(run.output).not.toContain("::warning::");
       // at once: one push was rejected, and no other was tried on a commit that does not go on top

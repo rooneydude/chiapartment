@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 /**
  * What the "Refresh prices" job is being asked to do, worked out from how it
  * was started.
@@ -15,7 +17,72 @@
  *   Only a push run reads the file — a scheduled or manual run must not
  *   inherit flags somebody left in it.
  * - No list of buildings means all of them.
+ *
+ * The file is read as the commit that started the run has it
+ * (triggerTextAt, below), not as the job's folder has it. The job checks
+ * out the branch as it is when its turn comes, which may be past that
+ * commit: of two commits to the file, one soon after the other, the first
+ * one's run would else carry out the second one's words, and the second
+ * one's run would carry them out again. A building named once must not be
+ * read by name twice.
  */
+
+const TRIGGER_FILE = ".github/refresh-trigger";
+
+/** A commit's id written out in full: the only form GitHub gives one in, and nothing git could take for an option. */
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The text of `.github/refresh-trigger` in the commit `sha`, or null when
+ * that commit has no such file: what a run started by that commit is asked
+ * to do. `root` is the job's checkout, which holds one commit, the newest
+ * of the branch; where that is not the commit asked for, the one commit is
+ * fetched from where the checkout came from (nothing is checked out, and
+ * the branch stays where it is).
+ *
+ * @throws when the commit cannot be had, or its file cannot be read: the
+ *   run then stops before it scrapes, rather than go by another commit's
+ *   words.
+ */
+export function triggerTextAt(root: string, sha: string): string | null {
+  if (!COMMIT_ID.test(sha)) throw new Error(`The commit this run was started by is not named by a commit's id: ${JSON.stringify(sha)}.`);
+  const git = (args: string[], timeout?: number): string =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      // Never a question on a terminal nobody watches.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      ...(timeout === undefined ? {} : { timeout }),
+    });
+  const said = (err: unknown): string => {
+    const stderr = (err as { stderr?: unknown } | null)?.stderr;
+    const words = typeof stderr === "string" && stderr.trim() !== "" ? stderr : err instanceof Error ? err.message : String(err);
+    return words.trim().replace(/\s*\n\s*/g, " ");
+  };
+  const cannot = (what: string, err: unknown): Error =>
+    new Error(`The trigger file is read as it is in the commit this run was started by (${sha}), and ${what}: ${said(err)}`);
+  let have = true;
+  try {
+    git(["cat-file", "-e", `${sha}^{commit}`]);
+  } catch {
+    have = false;
+  }
+  if (!have) {
+    try {
+      git(["fetch", "--quiet", "--no-tags", "--depth=1", "origin", sha], 120_000);
+    } catch (err) {
+      throw cannot("that commit could not be fetched", err);
+    }
+  }
+  try {
+    // Nothing listed: the commit has no such file, which is no flags at all.
+    if (git(["ls-tree", sha, "--", TRIGGER_FILE]).trim() === "") return null;
+    return git(["cat-file", "blob", `${sha}:${TRIGGER_FILE}`]);
+  } catch (err) {
+    throw cannot("the file could not be read from it", err);
+  }
+}
 
 export interface RefreshRequest {
   /** How the job was started: GitHub's event name ("push", "schedule", "workflow_dispatch"). */
